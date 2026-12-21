@@ -1,7 +1,6 @@
 package com.xiaonongxingchen.emotodash;
 
 import android.app.Activity;
-import android.app.AlertDialog;
 import android.content.Intent;
 import android.net.Uri;
 import android.os.Bundle;
@@ -350,11 +349,13 @@ public class SettingsActivity extends Activity {
         input.setSingleLine(true);
         input.setTextColor(Ui.TEXT);
         input.setHintTextColor(Ui.SUB);
-        new AlertDialog.Builder(this)
-                .setTitle("自定义图源")
-                .setMessage("填写 XYZ 瓦片地址模板，必须包含 {z}、{x}、{y}。留空保存则清除。坐标系按 WGS-84 处理。")
-                .setView(input)
-                .setPositiveButton("保存", (d, w) -> {
+        input.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 15);
+        input.setBackground(Ui.rounded(Ui.withAlpha(Ui.BTN, 0xCC), Ui.GLASS_EDGE, 12, this));
+        input.setPadding(Ui.dp(this, 14), Ui.dp(this, 12), Ui.dp(this, 14), Ui.dp(this, 12));
+        new GlassDialog(this).title("自定义图源")
+                .message("填写 XYZ 瓦片地址模板，必须包含 {z}、{x}、{y}。留空保存则清除。坐标系按 WGS-84 处理。")
+                .view(input)
+                .positive("保存", () -> {
                     String u = input.getText().toString().trim();
                     if (!u.isEmpty() && !TileMath.isValidCustomTemplate(u)) {
                         Toast.makeText(this, "地址无效：需 http(s) 开头且包含 {z}/{x}/{y}",
@@ -367,7 +368,7 @@ public class SettingsActivity extends Activity {
                     Toast.makeText(this, u.isEmpty() ? "已清除自定义图源"
                             : "已保存并切换为自定义图源，返回主页生效", Toast.LENGTH_LONG).show();
                 })
-                .setNegativeButton("取消", null)
+                .negative("取消", null)
                 .show();
     }
 
@@ -616,9 +617,13 @@ public class SettingsActivity extends Activity {
     // ---------------- 关于 ----------------
     private void buildAboutSection() {
         LinearLayout card = Ui.card(this);
-        card.addView(Ui.iconRow(this, Icons.INFO, "电摩仪表 EmotoDash v2.5",
+        card.addView(Ui.iconRow(this, Icons.INFO, "电摩仪表 EmotoDash v2.16",
                 "速度/倾角/G 值由手机 GPS 与传感器估算，仅供参考，不能替代车辆法定仪表。骑行中请勿操作手机。",
                 null, null));
+        card.addView(Ui.divider(this));
+        card.addView(Ui.iconRow(this, Icons.BOOK, "使用说明书",
+                "快速开始、填 Key、手势、音乐/红绿灯/记录、常见问题与安全隐私",
+                null, v -> safeStart(new android.content.Intent(this, ManualActivity.class))));
         card.addView(Ui.divider(this));
         card.addView(Ui.iconRow(this, Icons.SHIELD, "隐私",
                 "轨迹与设置保存在本机；高德服务会向高德发送位置请求；备用地图瓦片请求会向所选图源暴露大致区域与 IP。",
@@ -647,11 +652,9 @@ public class SettingsActivity extends Activity {
     }
 
     private void confirm(String title, String msg, Runnable action) {
-        new AlertDialog.Builder(this).setTitle(title).setMessage(msg)
-                .setPositiveButton("确定", (d, w) -> {
-                    try { action.run(); } catch (Throwable ignored) {}
-                })
-                .setNegativeButton("取消", null).show();
+        GlassDialog.confirm(this, title, msg, "确定", false, () -> {
+            try { action.run(); } catch (Throwable ignored) {}
+        });
     }
 
     private void safeStart(Intent i) {

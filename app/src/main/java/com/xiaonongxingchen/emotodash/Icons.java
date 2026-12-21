@@ -20,7 +20,8 @@ public final class Icons {
             MUSIC = 6, HISTORY = 7, SEARCH = 8, TIMER = 9, EYE = 10, RAIN = 11,
             INFO = 12, GEAR = 13, CHART = 14, KEY = 15, TRASH = 16, COMPASS = 17,
             PIN = 18, SUN = 19, PHONE = 20, ROUTE = 21, SHIELD = 22, DATABASE = 23,
-            COMPASS2 = 24, RULER = 25;
+            COMPASS2 = 24, RULER = 25, BOLT = 26, FUEL = 27, PARK = 28,
+            WRENCH = 29, WC = 30, STORE = 31, BOOK = 32;
 
     public static class IconView extends View {
         private final int type;
@@ -264,6 +265,84 @@ public final class Icons {
                         cv.drawLine(cx + t * u, cy - t * u + u * 0.28f,
                                 cx + t * u + u * 0.22f, cy - t * u + u * 0.5f, stroke);
                     }
+                    break;
+                case BOLT: // charging bolt
+                    p.moveTo(cx + u * 0.25f, cy - u);
+                    p.lineTo(cx - u * 0.55f, cy + u * 0.15f);
+                    p.lineTo(cx - u * 0.02f, cy + u * 0.15f);
+                    p.lineTo(cx - u * 0.25f, cy + u);
+                    p.lineTo(cx + u * 0.55f, cy - u * 0.15f);
+                    p.lineTo(cx + u * 0.02f, cy - u * 0.15f);
+                    p.close();
+                    cv.drawPath(p, fill);
+                    break;
+                case FUEL: // fuel pump
+                    oval.set(cx - u * 0.75f, cy - u, cx + u * 0.35f, cy + u);
+                    cv.drawRoundRect(oval, u * 0.15f, u * 0.15f, stroke);
+                    oval.set(cx - u * 0.5f, cy - u * 0.7f, cx + u * 0.1f, cy - u * 0.15f);
+                    cv.drawRoundRect(oval, u * 0.1f, u * 0.1f, fill);
+                    p.moveTo(cx + u * 0.35f, cy - u * 0.4f);
+                    p.lineTo(cx + u * 0.75f, cy - u * 0.1f);
+                    p.lineTo(cx + u * 0.75f, cy + u * 0.55f);
+                    cv.drawPath(p, stroke);
+                    break;
+                case PARK: // P sign
+                    oval.set(cx - u * 0.85f, cy - u * 0.85f, cx + u * 0.85f, cy + u * 0.85f);
+                    cv.drawRoundRect(oval, u * 0.3f, u * 0.3f, stroke);
+                    p.moveTo(cx - u * 0.3f, cy + u * 0.55f);
+                    p.lineTo(cx - u * 0.3f, cy - u * 0.55f);
+                    p.lineTo(cx + u * 0.15f, cy - u * 0.55f);
+                    p.arcTo(new RectF(cx - u * 0.3f, cy - u * 0.55f,
+                            cx + u * 0.45f, cy + u * 0.05f), -90, 180, false);
+                    p.lineTo(cx - u * 0.3f, cy + u * 0.05f);
+                    cv.drawPath(p, stroke);
+                    break;
+                case WRENCH: // repair wrench
+                    p.moveTo(cx + u * 0.55f, cy - u * 0.95f);
+                    p.arcTo(new RectF(cx - u * 0.1f, cy - u, cx + u * 0.95f, cy + u * 0.05f),
+                            -60, 240, false);
+                    p.lineTo(cx - u * 0.75f, cy + u * 0.75f);
+                    cv.drawPath(p, stroke);
+                    cv.drawLine(cx - u * 0.75f, cy + u * 0.75f,
+                            cx - u * 0.45f, cy + u * 0.95f, stroke);
+                    break;
+                case WC: // restroom person
+                    cv.drawCircle(cx, cy - u * 0.68f, u * 0.3f, fill);
+                    p.moveTo(cx, cy - u * 0.3f);
+                    p.lineTo(cx, cy + u * 0.25f);
+                    p.moveTo(cx - u * 0.55f, cy - u * 0.05f);
+                    p.lineTo(cx + u * 0.55f, cy - u * 0.05f);
+                    p.moveTo(cx, cy + u * 0.25f);
+                    p.lineTo(cx - u * 0.45f, cy + u);
+                    p.moveTo(cx, cy + u * 0.25f);
+                    p.lineTo(cx + u * 0.45f, cy + u);
+                    cv.drawPath(p, stroke);
+                    break;
+                case STORE: // shop awning
+                    p.moveTo(cx - u * 0.85f, cy - u * 0.25f);
+                    p.lineTo(cx - u * 0.6f, cy - u * 0.85f);
+                    p.lineTo(cx + u * 0.6f, cy - u * 0.85f);
+                    p.lineTo(cx + u * 0.85f, cy - u * 0.25f);
+                    p.arcTo(new RectF(cx + u * 0.28f, cy - u * 0.55f,
+                            cx + u * 0.85f, cy + u * 0.05f), 0, 180, false);
+                    p.arcTo(new RectF(cx - u * 0.28f, cy - u * 0.55f,
+                            cx + u * 0.28f, cy + u * 0.05f), 0, 180, false);
+                    p.arcTo(new RectF(cx - u * 0.85f, cy - u * 0.55f,
+                            cx - u * 0.28f, cy + u * 0.05f), 0, 180, false);
+                    cv.drawPath(p, stroke);
+                    oval.set(cx - u * 0.62f, cy + u * 0.15f, cx + u * 0.62f, cy + u);
+                    cv.drawRect(oval, stroke);
+                    break;
+                case BOOK: // manual
+                    p.moveTo(cx, cy - u * 0.8f);
+                    p.quadTo(cx - u * 0.5f, cy - u, cx - u * 0.85f, cy - u * 0.8f);
+                    p.lineTo(cx - u * 0.85f, cy + u * 0.8f);
+                    p.quadTo(cx - u * 0.5f, cy + u * 0.6f, cx, cy + u * 0.8f);
+                    p.quadTo(cx + u * 0.5f, cy + u * 0.6f, cx + u * 0.85f, cy + u * 0.8f);
+                    p.lineTo(cx + u * 0.85f, cy - u * 0.8f);
+                    p.quadTo(cx + u * 0.5f, cy - u, cx, cy - u * 0.8f);
+                    cv.drawPath(p, stroke);
+                    cv.drawLine(cx, cy - u * 0.8f, cx, cy + u * 0.8f, stroke);
                     break;
                 default:
                     cv.drawCircle(cx, cy, u * 0.7f, stroke);

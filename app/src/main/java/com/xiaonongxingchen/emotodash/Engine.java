@@ -75,6 +75,7 @@ public class Engine implements LocationListener {
     public boolean leanValid;
     public float maxLeanL, maxLeanR, maxG;
     public float rideMaxLeanL, rideMaxLeanR;
+    public float rideMaxG;
 
     private Engine(Context app) {
         this.app = app;
@@ -232,7 +233,7 @@ public class Engine implements LocationListener {
                         loc.getLongitude()});
                 if (rideId > 0) RideStore.get(app).addPoint(rideId,
                         loc.getLatitude(), loc.getLongitude(),
-                        now, spd, altitudeM);
+                        now, spd, altitudeM, leanValid ? leanDeg : Double.NaN);
                 lastPointLoc = loc;
                 lastPointMs = now;
             }
@@ -281,7 +282,7 @@ public class Engine implements LocationListener {
         rideStartTripM = tripM;
         rideStartMovingMs = movingMs;
         rideMaxSpeed = 0;
-        rideMaxLeanL = 0; rideMaxLeanR = 0;
+        rideMaxLeanL = 0; rideMaxLeanR = 0; rideMaxG = 0;
         trackWgs.clear();
         lastPointLoc = null; lastPointMs = 0;
         rideId = RideStore.get(app).createRide(rideStartMs);
@@ -312,7 +313,7 @@ public class Engine implements LocationListener {
         double dist = rideDistanceM();
         double avg = DashMath.avgSpeedKmh(dist, moving, rideMaxSpeed);
         if (id > 0) RideStore.get(app).finishRide(id, System.currentTimeMillis(), dist, duration,
-                moving, avg, rideMaxSpeed, rideMaxLeanL, rideMaxLeanR);
+                moving, avg, rideMaxSpeed, rideMaxLeanL, rideMaxLeanR, rideMaxG);
         recState = 0;
         autoPaused = false;
         rideId = -1;
@@ -379,6 +380,9 @@ public class Engine implements LocationListener {
         } else {
             leanCandidateCount = 0;
         }
-        if (g >= 0 && g < 5) maxG = Math.max(maxG, g);
+        if (g >= 0 && g < 5) {
+            maxG = Math.max(maxG, g);
+            if (recState == 1 && !stationary) rideMaxG = Math.max(rideMaxG, g);
+        }
     }
 }

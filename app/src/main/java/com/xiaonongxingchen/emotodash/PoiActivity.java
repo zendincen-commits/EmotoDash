@@ -1,7 +1,6 @@
 package com.xiaonongxingchen.emotodash;
 
 import android.app.Activity;
-import android.app.AlertDialog;
 import android.content.Intent;
 import android.net.Uri;
 import android.os.Bundle;
@@ -255,11 +254,10 @@ public class PoiActivity extends Activity {
             Toast.makeText(this, "地点坐标无效", Toast.LENGTH_SHORT).show();
             return;
         }
-        new AlertDialog.Builder(this)
-                .setTitle(row[0])
-                .setMessage(row[1])
-                .setPositiveButton("高德导航（骑行）", (d, w) -> navigate(lat, lon, row[0]))
-                .setNeutralButton("在仪表地图显示", (d, w) -> {
+        new GlassDialog(this).title(row[0])
+                .message(row[1])
+                .positive("高德导航（骑行）", () -> navigate(lat, lon, row[0]))
+                .neutral("在仪表地图显示", () -> {
                     Intent result = new Intent();
                     result.putExtra("dest_lat", lat);
                     result.putExtra("dest_lon", lon);
@@ -267,7 +265,7 @@ public class PoiActivity extends Activity {
                     setResult(RESULT_OK, result);
                     finish();
                 })
-                .setNegativeButton("取消", null)
+                .negative("取消", null)
                 .show();
     }
 

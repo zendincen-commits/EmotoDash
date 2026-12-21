@@ -2,7 +2,6 @@ package com.xiaonongxingchen.emotodash;
 
 import android.Manifest;
 import android.app.Activity;
-import android.app.AlertDialog;
 import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
@@ -746,12 +745,11 @@ public class MainActivity extends Activity implements Engine.Listener, MapPane.H
         try {
             if (!Diag.hasUnseenCrash(this)) return;
             Diag.markCrashSeen(this);
-            new AlertDialog.Builder(this)
-                    .setTitle("上次运行异常退出")
-                    .setMessage("已保存崩溃日志，可在「更多 → 诊断日志」查看并复制发给开发者排查。")
-                    .setPositiveButton("查看诊断", (d, w) ->
+            new GlassDialog(this).title("上次运行异常退出")
+                    .message("已保存崩溃日志，可在「更多 → 诊断日志」查看并复制发给开发者排查。")
+                    .positive("查看诊断", () ->
                             startActivity(new Intent(this, DiagActivity.class)))
-                    .setNegativeButton("知道了", null)
+                    .negative("知道了", null)
                     .show();
         } catch (Throwable ignored) {}
     }
@@ -2117,49 +2115,86 @@ public class MainActivity extends Activity implements Engine.Listener, MapPane.H
 
     private void onStopButton() {
         if (engine.recState == 0) return;
-        new AlertDialog.Builder(this)
-                .setTitle("结束本次记录？")
-                .setMessage("里程 " + Util.fmtKm(engine.rideDistanceM())
-                        + "，时长 " + Util.fmtDuration(engine.rideElapsedMs()))
-                .setPositiveButton("结束并保存", (d, w) -> {
+        new GlassDialog(this).title("结束本次记录？")
+                .message("里程 " + Util.fmtKm(engine.rideDistanceM())
+                        + "，时长 " + Util.fmtDuration(engine.rideElapsedMs())
+                        + "\n保存后可在「历史」查看轨迹、速度曲线并导出 GPX。")
+                .positive("结束并保存", () -> {
                     engine.stopRide();
                     startService(new Intent(this, RideService.class).setAction(RideService.ACTION_STOP));
                     Toast.makeText(this, "已保存，可在「历史」查看/导出 GPX", Toast.LENGTH_LONG).show();
                     updateTelemetryViews();
                 })
-                .setNegativeButton("取消", null)
+                .negative("取消", null)
                 .show();
     }
 
     // ================= menus =================
     private void showPoiMenu() {
-        String[] items = {"充电站", "加油站", "停车场", "电动车维修", "厕所", "便利店", "搜目的地"};
-        String[] keywords = {"充电站", "加油站", "停车场", "电动车维修", "厕所", "便利店", ""};
-        if (!Prefs.hasKey(this) || !Prefs.privacyConsent(this)) {
-            // No Gaode key: hand the search to an installed maps app / browser
-            // instead of dead-ending. Only the keyword + rough area are shared,
-            // and only when the user taps a category.
-            new AlertDialog.Builder(this)
-                    .setTitle("周边（无高德 Key）")
-                    .setMessage("应用内周边搜索和天气需要高德 Key。没有 Key 时，点下面分类会打开手机上的地图应用/浏览器帮你搜附近；"
-                            + "备用地图本身可正常看位置和轨迹。")
-                    .setItems(items, (d, which) -> openExternalPoiSearch(keywords[which]))
-                    .setNegativeButton("去设置填 Key", (d, w) -> openSettings())
-                    .show();
-            return;
-        }
-        new AlertDialog.Builder(this)
-                .setTitle("周边")
-                .setItems(items, (d, which) -> {
-                    Intent i = new Intent(this, PoiActivity.class);
-                    i.putExtra("keyword", keywords[which]);
-                    if (engine.lastLoc != null) {
-                        i.putExtra("lat", engine.lastLoc.getLatitude());
-                        i.putExtra("lon", engine.lastLoc.getLongitude());
+        final String[] items = {"充电站", "加油站", "停车场", "电动车维修", "厕所", "便利店", "搜目的地"};
+        final String[] keywords = {"充电站", "加油站", "停车场", "电动车维修", "厕所", "便利店", ""};
+        final int[] icons = {Icons.BOLT, Icons.FUEL, Icons.PARK, Icons.WRENCH,
+                Icons.WC, Icons.STORE, Icons.SEARCH};
+        final boolean noKey = !Prefs.hasKey(this) || !Prefs.privacyConsent(this);
+        LinearLayout grid = new LinearLayout(this);
+        grid.setOrientation(LinearLayout.VERTICAL);
+        final android.app.Dialog[] holder = new android.app.Dialog[1];
+        for (int row = 0; row < 2; row++) {
+            LinearLayout line = new LinearLayout(this);
+            line.setOrientation(LinearLayout.HORIZONTAL);
+            for (int col = 0; col < 4; col++) {
+                final int idx = row * 4 + col;
+                if (idx >= items.length) {
+                    line.addView(new View(this), Ui.weight(1, Ui.dp(this, 96)));
+                    continue;
+                }
+                LinearLayout tile = new LinearLayout(this);
+                tile.setOrientation(LinearLayout.VERTICAL);
+                tile.setGravity(Gravity.CENTER);
+                tile.setBackground(Ui.pressable(this, 16, Ui.glass(this, 16)));
+                tile.setPadding(0, Ui.dp(this, 12), 0, Ui.dp(this, 10));
+                Icons.IconView iv = new Icons.IconView(this, icons[idx],
+                        Ui.chipColor(icons[idx] * 7 + items[idx].length()));
+                tile.addView(iv, new LinearLayout.LayoutParams(Ui.dp(this, 46), Ui.dp(this, 46)));
+                TextView lab = Ui.text(this, items[idx], 15, Ui.TEXT, true);
+                lab.setGravity(Gravity.CENTER);
+                lab.setPadding(0, Ui.dp(this, 7), 0, 0);
+                tile.addView(lab);
+                tile.setClickable(true);
+                tile.setOnClickListener(v -> {
+                    if (holder[0] != null) holder[0].dismiss();
+                    if (noKey) {
+                        openExternalPoiSearch(keywords[idx]);
+                    } else {
+                        Intent i = new Intent(this, PoiActivity.class);
+                        i.putExtra("keyword", keywords[idx]);
+                        if (engine.lastLoc != null) {
+                            i.putExtra("lat", engine.lastLoc.getLatitude());
+                            i.putExtra("lon", engine.lastLoc.getLongitude());
+                        }
+                        safeStartForResult(i, 42);
                     }
-                    safeStartForResult(i, 42);
-                })
-                .show();
+                });
+                LinearLayout.LayoutParams lp = Ui.weight(1, Ui.dp(this, 104));
+                if (col > 0) lp.leftMargin = Ui.dp(this, 10);
+                line.addView(tile, lp);
+            }
+            if (row > 0) {
+                LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
+                lp.topMargin = Ui.dp(this, 10);
+                grid.addView(line, lp);
+            } else grid.addView(line);
+        }
+        GlassDialog g = new GlassDialog(this)
+                .title(noKey ? "周边（无高德 Key）" : "周边")
+                .widthFrac(0.78f)
+                .view(grid);
+        if (noKey) {
+            g.message("应用内周边搜索和天气需要高德 Key。没有 Key 时，点分类会打开手机上的地图应用/浏览器帮你搜附近；"
+                    + "备用地图本身可正常看位置和轨迹。");
+            g.negative("去设置填 Key", this::openSettings);
+        }
+        holder[0] = g.show();
     }
 
     private void openExternalPoiSearch(String keyword) {
@@ -2433,26 +2468,26 @@ public class MainActivity extends Activity implements Engine.Listener, MapPane.H
 
     // ================= privacy + permissions =================
     public void showPrivacyDialog() {
-        new AlertDialog.Builder(this)
-                .setTitle("隐私说明")
-                .setMessage("电摩仪表使用你的位置信息显示速度、里程并记录骑行轨迹，数据保存在本机。\n\n"
+        new GlassDialog(this).title("隐私说明")
+                .message("电摩仪表使用你的位置信息显示速度、里程并记录骑行轨迹，数据保存在本机。\n\n"
                         + "地图、定位地址、天气与周边搜索由高德地图 SDK 提供；同意后，高德 SDK 会按其隐私政策处理位置等信息以提供这些服务。"
                         + "还没有高德 Key 时，同意后会先用备用地图（OpenTopoMap 等图源，可在设置/地图上切换）："
                         + "应用会向所选图源服务器请求你所在区域的地图瓦片（对方能看到请求的大致区域与 IP），填上 Key 后自动切换高德地图。"
                         + "不同意也可以正常使用仪表盘与轨迹记录，只是地图等联网服务不可用。\n\n"
                         + "骑行中请勿操作手机，注意安全。")
-                .setPositiveButton("同意", (d, w) -> {
+                .positive("同意", () -> {
                     Prefs.setPrivacy(this, true);
                     App.applyGaodePrivacyAndKey(this);
                     recreate(); // new instance requests permissions in onCreate
                 })
-                .setNegativeButton("不同意，仅用仪表盘", (d, w) -> {
+                .negative("不同意，仅用仪表盘", () -> {
                     Prefs.setPrivacy(this, false);
                     App.applyGaodePrivacyAndKey(this);
                     requestPermissionsIfNeeded();
                     updateTelemetryViews();
                 })
-                .setCancelable(false)
+                .cancelable(false)
+                .widthFrac(0.72f)
                 .show();
     }
 

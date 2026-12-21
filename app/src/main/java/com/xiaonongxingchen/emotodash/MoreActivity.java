@@ -1,7 +1,6 @@
 package com.xiaonongxingchen.emotodash;
 
 import android.app.Activity;
-import android.app.AlertDialog;
 import android.content.Intent;
 import android.media.AudioManager;
 import android.os.Bundle;
@@ -217,14 +216,13 @@ public class MoreActivity extends Activity {
     }
 
     private void showAbout() {
-        new AlertDialog.Builder(this)
-                .setTitle("关于与安全说明")
-                .setMessage("电摩仪表 EmotoDash v2.3\n\n"
+        new GlassDialog(this).title("关于与安全说明")
+                .message("电摩仪表 EmotoDash v2.16\n\n"
                         + "速度、倾角、G 值由手机 GPS 与传感器估算，仅供参考，"
                         + "不能替代车辆法定仪表。骑行中请勿操作手机，注意安全。\n\n"
                         + "轨迹与设置保存在本机。高德地图/地址/天气/周边搜索会向高德发送位置请求；"
                         + "无 Key 时备用地图瓦片来自所选图源，请求时会暴露大致区域与 IP。")
-                .setPositiveButton("知道了", null)
+                .positive("知道了", null)
                 .show();
     }
 }

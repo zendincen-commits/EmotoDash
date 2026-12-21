@@ -18,28 +18,40 @@ public class RideStore extends SQLiteOpenHelper {
         return instance;
     }
 
-    private RideStore(Context c) { super(c, "emotodash.db", null, 1); }
+    private RideStore(Context c) { super(c, "emotodash.db", null, 2); }
 
     @Override
     public void onCreate(SQLiteDatabase db) {
         db.execSQL("CREATE TABLE rides(id INTEGER PRIMARY KEY AUTOINCREMENT," +
                 "start_ms INTEGER,end_ms INTEGER,distance_m REAL,duration_ms INTEGER," +
-                "moving_ms INTEGER,avg_kmh REAL,max_kmh REAL,max_lean_l REAL,max_lean_r REAL)");
+                "moving_ms INTEGER,avg_kmh REAL,max_kmh REAL,max_lean_l REAL,max_lean_r REAL," +
+                "max_g REAL)");
         db.execSQL("CREATE TABLE points(id INTEGER PRIMARY KEY AUTOINCREMENT,ride_id INTEGER," +
-                "lat REAL,lon REAL,time_ms INTEGER,speed_kmh REAL,alt REAL)");
+                "lat REAL,lon REAL,time_ms INTEGER,speed_kmh REAL,alt REAL,lean REAL)");
         db.execSQL("CREATE INDEX idx_points_ride ON points(ride_id)");
     }
 
     @Override
-    public void onUpgrade(SQLiteDatabase db, int oldV, int newV) { /* v1 */ }
+    public void onUpgrade(SQLiteDatabase db, int oldV, int newV) {
+        // v1 -> v2 (v2.16): max G per ride + lean per track point.
+        // Old rows keep NULLs, read back as NaN ("no data").
+        if (oldV < 2) {
+            try { db.execSQL("ALTER TABLE rides ADD COLUMN max_g REAL"); }
+            catch (Throwable ignored) {}
+            try { db.execSQL("ALTER TABLE points ADD COLUMN lean REAL"); }
+            catch (Throwable ignored) {}
+        }
+    }
 
     public static class Ride {
         public long id, startMs, endMs, durationMs, movingMs;
         public double distanceM, avgKmh, maxKmh, maxLeanL, maxLeanR;
+        public double maxG = Double.NaN; // NaN = recorded before v2.16
     }
 
     public static class Pt {
         public double lat, lon, speedKmh, alt;
+        public double lean = Double.NaN; // NaN = recorded before v2.16
         public long timeMs;
     }
 
@@ -50,19 +62,43 @@ public class RideStore extends SQLiteOpenHelper {
     }
 
     public void addPoint(long rideId, double lat, double lon, long timeMs, double speedKmh, double alt) {
+        addPoint(rideId, lat, lon, timeMs, speedKmh, alt, Double.NaN);
+    }
+
+    public void addPoint(long rideId, double lat, double lon, long timeMs,
+                         double speedKmh, double alt, double lean) {
         ContentValues v = new ContentValues();
         v.put("ride_id", rideId); v.put("lat", lat); v.put("lon", lon);
         v.put("time_ms", timeMs); v.put("speed_kmh", speedKmh); v.put("alt", alt);
-        getWritableDatabase().insert("points", null, v);
+        if (!Double.isNaN(lean)) v.put("lean", lean);
+        try { getWritableDatabase().insert("points", null, v); }
+        catch (Throwable t) {
+            // pre-v2 schema without lean column: retry without it
+            v.remove("lean");
+            getWritableDatabase().insert("points", null, v);
+        }
     }
 
     public void finishRide(long id, long endMs, double distanceM, long durationMs, long movingMs,
                            double avgKmh, double maxKmh, double maxLeanL, double maxLeanR) {
+        finishRide(id, endMs, distanceM, durationMs, movingMs, avgKmh, maxKmh,
+                maxLeanL, maxLeanR, Double.NaN);
+    }
+
+    public void finishRide(long id, long endMs, double distanceM, long durationMs, long movingMs,
+                           double avgKmh, double maxKmh, double maxLeanL, double maxLeanR,
+                           double maxG) {
         ContentValues v = new ContentValues();
         v.put("end_ms", endMs); v.put("distance_m", distanceM); v.put("duration_ms", durationMs);
         v.put("moving_ms", movingMs); v.put("avg_kmh", avgKmh); v.put("max_kmh", maxKmh);
         v.put("max_lean_l", maxLeanL); v.put("max_lean_r", maxLeanR);
-        getWritableDatabase().update("rides", v, "id=?", new String[]{String.valueOf(id)});
+        if (!Double.isNaN(maxG)) v.put("max_g", maxG);
+        try {
+            getWritableDatabase().update("rides", v, "id=?", new String[]{String.valueOf(id)});
+        } catch (Throwable t) {
+            v.remove("max_g");
+            getWritableDatabase().update("rides", v, "id=?", new String[]{String.valueOf(id)});
+        }
     }
 
     public List<Ride> listRides() {
@@ -81,6 +117,8 @@ public class RideStore extends SQLiteOpenHelper {
             r.maxKmh = cur.getDouble(cur.getColumnIndexOrThrow("max_kmh"));
             r.maxLeanL = cur.getDouble(cur.getColumnIndexOrThrow("max_lean_l"));
             r.maxLeanR = cur.getDouble(cur.getColumnIndexOrThrow("max_lean_r"));
+            int gi = cur.getColumnIndex("max_g");
+            r.maxG = gi >= 0 && !cur.isNull(gi) ? cur.getDouble(gi) : Double.NaN;
             out.add(r);
         }
         cur.close();
@@ -98,6 +136,8 @@ public class RideStore extends SQLiteOpenHelper {
             p.timeMs = cur.getLong(cur.getColumnIndexOrThrow("time_ms"));
             p.speedKmh = cur.getDouble(cur.getColumnIndexOrThrow("speed_kmh"));
             p.alt = cur.getDouble(cur.getColumnIndexOrThrow("alt"));
+            int li = cur.getColumnIndex("lean");
+            p.lean = li >= 0 && !cur.isNull(li) ? cur.getDouble(li) : Double.NaN;
             out.add(p);
         }
         cur.close();
