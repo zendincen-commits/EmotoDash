@@ -49,6 +49,7 @@ public class MusicFullView extends View {
     public long durationMs = -1;
     public long positionMs;
     public float speedKmh;
+    public int speedDigit = -1; // v2.18 anti-flicker digit (km/h)
     public boolean mph;
     // v2.15: wave glow colour sampled from the album art
     public int waveColorTarget = MusicState.WAVE_FALLBACK;
@@ -185,7 +186,8 @@ public class MusicFullView extends View {
         cv.drawLine(ccx + cr, ccy - cr, ccx - cr, ccy + cr, stroke);
 
         // small speed chip top-centre (riding context kept)
-        String spd = Math.round(Util.kmhToDisplay(speedKmh, mph))
+        String spd = Math.round(Util.kmhToDisplay(
+                        speedDigit >= 0 ? speedDigit : speedKmh, mph))
                 + " " + Util.speedUnit(mph);
         text.setTypeface(Typeface.DEFAULT_BOLD);
         text.setTextSize(17f * s);

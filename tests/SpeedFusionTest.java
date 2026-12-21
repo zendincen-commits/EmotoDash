@@ -1,0 +1,147 @@
+import com.xiaonongxingchen.emotodash.DashMath;
+import com.xiaonongxingchen.emotodash.SpeedFusion;
+
+/** Desktop JVM checks for v2.18 IMU-led fusion.
+ *  javac -encoding UTF-8 -d /tmp/tm \
+ *    app/src/main/java/com/xiaonongxingchen/emotodash/DashMath.java \
+ *    app/src/main/java/com/xiaonongxingchen/emotodash/Sensitivity.java \
+ *    app/src/main/java/com/xiaonongxingchen/emotodash/SpeedFusion.java \
+ *    tests/SpeedFusionTest.java
+ *  java -cp /tmp/tm SpeedFusionTest */
+public class SpeedFusionTest {
+    static int checks;
+    static void ok(boolean v, String what) {
+        checks++;
+        if (!v) throw new AssertionError(what);
+    }
+    static void near(float v, float want, float tol, String what) {
+        ok(Math.abs(v - want) <= tol, what + " got=" + v + " want~" + want);
+    }
+
+    /** Simulate riding: IMU at 100 Hz, GPS anchor at 1 Hz.
+     *  accelProfile(tSec) in km/h/s; returns fused speed at end. */
+    interface Profile { float accelAt(float t); }
+    static SpeedFusion ride(Profile p, float seconds, float startKmh,
+                            float imuBiasMs2, float imuScaleErr) {
+        SpeedFusion f = new SpeedFusion();
+        float truth = startKmh;
+        f.onGps(truth, 6f, true, 75, 0f);
+        int steps = (int) (seconds * 100);
+        for (int i = 1; i <= steps; i++) {
+            float t = i / 100f;
+            float a = p.accelAt(t);
+            truth = Math.max(0f, truth + a * 0.01f);
+            float imuMs2 = (a / 3.6f) * imuScaleErr + imuBiasMs2;
+            f.onImu(imuMs2, 0.01f, truth > 0.5f || a > 0, 75);
+            // GPS accel is a difference over the past second, not instant
+            if (i % 100 == 0) f.onGps(truth, 6f, truth > 0.5f, 75,
+                    p.accelAt(Math.max(0f, t - 0.5f)));
+        }
+        return f;
+    }
+
+    public static void main(String[] args) {
+        // ---- IMU-led: number moves BEFORE the next GPS fix
+        SpeedFusion f = new SpeedFusion();
+        f.onGps(30f, 6f, true, 75, 0f);
+        for (int i = 0; i < 30; i++) // 0.3 s of +8 km/h/s throttle
+            f.onImu(8f / 3.6f, 0.01f, true, 75);
+        ok(f.speedKmh() > 31.5f,
+                "IMU integration lifts speed pre-GPS: " + f.speedKmh());
+        ok(f.accelKmhS(true) > 4f, "fused accel responds: " + f.accelKmhS(true));
+
+        // braking likewise drops pre-GPS (from the accel peak)
+        float peak = f.speedKmh();
+        for (int i = 0; i < 50; i++)
+            f.onImu(-6f / 3.6f, 0.01f, true, 75);
+        ok(f.speedKmh() < peak - 1.2f, "brake drops fused speed: " + peak + "->" + f.speedKmh());
+        ok(f.accelKmhS(true) < -3f, "fused decel: " + f.accelKmhS(true));
+
+        // ---- full ride profiles with biased, mis-scaled IMU:
+        // drift stays bounded thanks to GPS anchoring + learning
+        SpeedFusion accel = ride(t -> t < 4 ? 7f : 0f, 8f, 0f, 0.15f, 1.15f);
+        near(accel.speedKmh(), 28f, 3.5f, "accel+cruise bounded");
+        SpeedFusion brake = ride(t -> t < 3 ? -6f : 0f, 6f, 40f, -0.12f, 0.85f);
+        near(brake.speedKmh(), 22f, 3.5f, "brake+cruise bounded");
+        SpeedFusion cruise = ride(t -> 0f, 20f, 45f, 0.2f, 1f);
+        near(cruise.speedKmh(), 45f, 2.5f, "20s cruise drift bounded");
+
+        // ---- axis sign self-calibration: flipped mount converges
+        SpeedFusion flip = ride(t -> (t % 4 < 2) ? 6f : -6f, 24f, 30f, 0f, -1f);
+        ok(flip.scale() < -0.4f, "flipped axis learned: " + flip.scale());
+
+        // ---- ZUPT: parked pins 0 and relearns bias
+        SpeedFusion parked = new SpeedFusion();
+        parked.onGps(0f, 30f, false, 75, 0f);
+        for (int i = 0; i < 500; i++)
+            parked.onImu(0.25f, 0.01f, false, 75); // tilted mount
+        ok(parked.speedKmh() == 0f, "parked hard zero");
+        ok(Math.abs(parked.biasKmhS() - 0.25f * 3.6f) < 0.35f,
+                "bias relearned at rest: " + parked.biasKmhS());
+        ok(parked.accelKmhS(true) == 0f
+                || Math.abs(parked.accelKmhS(true)) < 0.5f,
+                "parked accel ~0");
+
+        // ---- digit anti-flicker
+        SpeedFusion.Digit d = new SpeedFusion.Digit();
+        ok(d.update(30.4f, 0, 6f) == 30, "digit init");
+        // rapid wobble across .5 must not strobe
+        for (int i = 1; i <= 40; i++) {
+            float v = (i % 2 == 0) ? 30.65f : 30.35f;
+            ok(d.update(v, i * 50L, 6f) == 30, "wobble held at " + i);
+        }
+        // sustained real rise crosses after sustain time
+        ok(d.update(30.9f, 3000, 6f) == 30, "sustain pending");
+        ok(d.update(30.9f, 3050, 6f) == 30, "sustain pending 2");
+        ok(d.update(30.9f, 3200, 6f) == 31, "sustained switch");
+        // real acceleration moves immediately, rate limited
+        int before = d.shown();
+        int after = d.update(38f, 3300, 6f);
+        ok(after > before && after <= before + 3,
+                "fast rise moves but rate-limited: " + before + "->" + after);
+        for (int i = 1; i <= 10; i++) d.update(38f, 3300 + i * 100L, 6f);
+        ok(d.shown() == 38, "digit settles at truth");
+        // poor accuracy: wider band holds longer
+        SpeedFusion.Digit d2 = new SpeedFusion.Digit();
+        d2.update(30f, 0, 40f);
+        ok(d2.update(30.8f, 100, 40f) == 30, "poor-acc band holds");
+        ok(d2.update(30.8f, 400, 40f) == 30, "poor-acc still holds");
+        // parked -> 0 promptly
+        ok(d2.update(0.2f, 500, 40f) == 0, "digit zero parked");
+
+        // ---- e-moto brake/accel effect thresholds
+        ok(SpeedFusion.brakeTarget(0f, 40f) == 0f, "cruise no red");
+        ok(SpeedFusion.brakeTarget(3f, 40f) == 0f, "accel no red");
+        ok(SpeedFusion.brakeTarget(-3f, 1f) == 0f, "parked no red");
+        float b1 = SpeedFusion.brakeTarget(-1f, 40f);
+        float b2 = SpeedFusion.brakeTarget(-2f, 40f);
+        float b8 = SpeedFusion.brakeTarget(-8f, 40f);
+        float b15 = SpeedFusion.brakeTarget(-15f, 40f);
+        ok(b1 > 0.05f && b1 < b2, "coast faint red " + b1);
+        ok(b2 > 0.2f, "light brake -2 clearly visible " + b2);
+        ok(b8 > 0.6f && b8 < 1f, "strong brake -8 " + b8);
+        ok(b15 == 1f, "full brake -15");
+        ok(DashMath.brakeIntensity(-2f) > 0.2f, "DashMath brake -2 visible");
+        ok(DashMath.brakeIntensity(0f) == 0f, "DashMath cruise no brake");
+        float a2 = SpeedFusion.accelTarget(2f);
+        ok(a2 > 0.25f, "gentle throttle answers " + a2);
+        ok(SpeedFusion.accelTarget(12f) == 1f, "full accel");
+        ok(SpeedFusion.accelTarget(-3f) == 0f, "brake no accel effect");
+        ok(DashMath.effectTarget(30f, 2f, 1.5f) > 0.35f,
+                "effect target light throttle");
+        // brake envelope: red arrives fast at light decel
+        float brakeEnv = 0f;
+        for (int i = 0; i < 30; i++)
+            brakeEnv = DashMath.brakeEnvelopeStep(brakeEnv, -2.5f, 1f / 60f, 0.5f);
+        ok(brakeEnv > 0.15f, "red envelope up in 0.5s light brake: " + brakeEnv);
+        // release: light brake lingers longer than hard brake settle
+        float light = 0.8f, hard = 0.8f;
+        for (int i = 0; i < 60; i++) {
+            light = DashMath.envelopeStep(light, 0.1f, -2f, 1f / 60f, 0.5f);
+            hard = DashMath.envelopeStep(hard, 0.1f, -15f, 1f / 60f, 0.5f);
+        }
+        ok(light > hard, "light-brake afterglow outlives hard brake");
+
+        System.out.println("SpeedFusionTest OK (" + checks + " checks)");
+    }
+}

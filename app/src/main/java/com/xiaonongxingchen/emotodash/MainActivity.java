@@ -180,6 +180,9 @@ public class MainActivity extends Activity implements Engine.Listener, MapPane.H
 
     private final Handler handler = new Handler(Looper.getMainLooper());
     private float displaySpeedKmh;
+    private final SpeedFusion.Digit speedDigitStabilizer =
+            new SpeedFusion.Digit();
+    private int speedDigit;
     private boolean frameRunning;
     private long lastUiMs, lastOverspeedTtsMs;
     private TextToSpeech tts;
@@ -231,13 +234,17 @@ public class MainActivity extends Activity implements Engine.Listener, MapPane.H
             float target = demoMode ? demoSpeedKmh
                     : engine.displaySpeedKmh();
             float diff = target - displaySpeedKmh;
-            float tau = Sensitivity.speedTau(Prefs.speedSensitivity(MainActivity.this));
+            // v2.18: fused speed is already IMU-smooth; only a
+            // light display layer remains (was double-smoothing).
+            float tau = Sensitivity.speedTau(Prefs.speedSensitivity(MainActivity.this)) * 0.45f;
             if (target == 0f && displaySpeedKmh < 10f) tau *= 0.55f;
             float k = DashMath.smoothAlpha(1f / 60f, tau);
             displaySpeedKmh += diff * k;
             if (Math.abs(diff) < 0.05f
                     || (target == 0f && displaySpeedKmh < 0.6f))
                 displaySpeedKmh = target;
+            speedDigit = speedDigitStabilizer.update(displaySpeedKmh,
+                    System.currentTimeMillis(), engine.accuracyM);
             if (demoMode && demoInMap && mapPane != null) {
                 double tSec = (System.currentTimeMillis() - demoStartMs) / 1000.0;
                 double[] tr = DashMath.demoTrackAt(tSec, demoBaseLat, demoBaseLon);
@@ -301,6 +308,7 @@ public class MainActivity extends Activity implements Engine.Listener, MapPane.H
             dashView.maxLeanL = 34; dashView.maxLeanR = 34;
         } else {
             dashView.targetSpeedKmh = engine.displaySpeedKmh();
+            dashView.speedDigit = speedDigit;
             dashView.leanDeg = engine.leanDeg;
             dashView.pitchDeg = engine.pitchDeg;
             dashView.leanValid = engine.leanValid;
@@ -344,6 +352,7 @@ public class MainActivity extends Activity implements Engine.Listener, MapPane.H
         mapDash.mph = Prefs.useMph(this);
         mapDash.maxKmh = Prefs.gaugeMaxKmh(this);
         mapDash.speedKmh = displaySpeedKmh;
+        mapDash.speedDigit = speedDigit;
         mapDash.fxSens = Prefs.fxSensitivity(this);
         mapDash.accelKmhS = engine.accelKmhS();
         if (demoMode && demoInMap) {
@@ -580,6 +589,7 @@ public class MainActivity extends Activity implements Engine.Listener, MapPane.H
         musicView.advance(frameNs);
         if (speedPill != null) {
             speedPill.speedKmh = displaySpeedKmh;
+            speedPill.speedDigit = speedDigit;
             speedPill.mph = Prefs.useMph(this);
             speedPill.overspeed = !demoMode
                     && engine.speedKmh > Prefs.overspeedKmh(this);
@@ -658,6 +668,7 @@ public class MainActivity extends Activity implements Engine.Listener, MapPane.H
         musicFullView.positionMs = musicController.positionMs();
         musicFullView.waveColorTarget = musicController.waveColor;
         musicFullView.speedKmh = displaySpeedKmh;
+        musicFullView.speedDigit = speedDigit;
         musicFullView.mph = Prefs.useMph(this);
         musicFullView.advance(frameNs);
     }
@@ -2354,7 +2365,8 @@ public class MainActivity extends Activity implements Engine.Listener, MapPane.H
             } else if (accel != null) {
                 sensorManager.registerListener(this, accel, SensorManager.SENSOR_DELAY_GAME);
             }
-            if (linear != null) sensorManager.registerListener(this, linear, SensorManager.SENSOR_DELAY_GAME);
+            // 100 Hz linear accel: IMU-led speed integration (v2.18)
+            if (linear != null) sensorManager.registerListener(this, linear, 10000);
             else if (accel != null && (rot != null || grav != null))
                 sensorManager.registerListener(this, accel, SensorManager.SENSOR_DELAY_GAME);
         } catch (Throwable ignored) {}
@@ -2486,6 +2498,7 @@ public class MainActivity extends Activity implements Engine.Listener, MapPane.H
             return;
         }
         Prefs.setLeanCal(this, engine.rawLeanDeg, engine.rawPitchDeg);
+        engine.onLeanCalibrated(); // upright+still: snap IMU bias
         engine.maxLeanL = 0; engine.maxLeanR = 0;
         leanSmoothInit = false;
         Toast.makeText(this, "倾角已校准为 0°（请保持车身扶正、手机固定）", Toast.LENGTH_LONG).show();

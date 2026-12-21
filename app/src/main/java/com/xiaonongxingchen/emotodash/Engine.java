@@ -57,30 +57,45 @@ public class Engine implements LocationListener {
     // longitudinal) driving lead-predicted display speed and the
     // effect envelope, instead of deriving accel from the laggy
     // display spring in the view layer.
-    private float gpsAccelKmhS, imuAccelKmhS;
+    private float gpsAccelKmhS;
     private long imuAccelMs;
     private double prevFixSpeedKmh = -1;
     private long prevFixSpeedMs;
+    // v2.18 IMU-led fusion: accelerometer integrates between GPS
+    // fixes at sensor rate, GPS anchors drift. See SpeedFusion.
+    private final SpeedFusion fusion = new SpeedFusion();
+    private long lastImuFeedMs, lastImuCalSaveMs;
     public float accelKmhS() {
         boolean imuFresh = imuAccelMs != 0
-                && System.currentTimeMillis() - imuAccelMs < 600;
-        return Sensitivity.fuseAccel(gpsAccelKmhS, imuAccelKmhS,
-                imuFresh, !stationary);
+                && System.currentTimeMillis() - imuAccelMs < 800;
+        if (stationary) return 0f;
+        return fusion.accelKmhS(imuFresh);
     }
     /** IMU longitudinal acceleration (m/s^2, + = speeding up),
-     *  fed by MainActivity from linear-acceleration projected on
-     *  the heading axis. Light EMA; fusion deadband is in
-     *  Sensitivity.fuseAccel. */
+     *  fed by MainActivity at sensor rate from linear-acceleration
+     *  projected on the heading axis. Integrates fused speed. */
     public void onForwardAccel(float ms2) {
         if (Float.isNaN(ms2) || Float.isInfinite(ms2)) return;
-        float kmhS = Math.max(-16f, Math.min(16f, ms2 * 3.6f));
-        imuAccelKmhS += 0.25f * (kmhS - imuAccelKmhS);
-        imuAccelMs = System.currentTimeMillis();
+        long now = System.currentTimeMillis();
+        float dt = lastImuFeedMs == 0 ? 0.02f
+                : (now - lastImuFeedMs) / 1000f;
+        lastImuFeedMs = now;
+        imuAccelMs = now;
+        fusion.onImu(ms2, dt, !stationary, Prefs.speedSensitivity(app));
     }
-    /** Display speed with lead prediction between GPS fixes.
-     *  Parked is hard 0 (stationary filter owns that decision). */
+    /** Lean-calibration moment (upright + still): snap IMU bias. */
+    public void onLeanCalibrated() {
+        fusion.snapBiasToRest();
+        Prefs.setImuCal(app, fusion.scale(), fusion.biasKmhS());
+    }
+    /** Display speed: IMU-integrated fused speed while the IMU is
+     *  fresh (near follow-the-hand); GPS lead prediction as the
+     *  fallback when sensors are unavailable. Parked hard 0. */
     public float displaySpeedKmh() {
         if (stationary) return 0f;
+        boolean imuFresh = imuAccelMs != 0
+                && System.currentTimeMillis() - imuAccelMs < 1500;
+        if (imuFresh && fusion.imuSeen()) return fusion.speedKmh();
         float age = lastLocMs == 0 ? 0f
                 : (System.currentTimeMillis() - lastLocMs) / 1000f;
         return Sensitivity.predictSpeed((float) speedKmh, accelKmhS(),
@@ -135,6 +150,7 @@ public class Engine implements LocationListener {
             movingMs = 0;
             if (maxSpeedKmh > 180) maxSpeedKmh = 0;
         }
+        fusion.restoreCalibration(Prefs.imuScale(app), Prefs.imuBias(app));
         persistStats();
     }
 
@@ -242,6 +258,14 @@ public class Engine implements LocationListener {
         }
         prevFixSpeedKmh = mr.moving ? spd : -1;
         prevFixSpeedMs = now;
+        // v2.18: GPS anchors the IMU-integrated speed + learns
+        // axis scale/bias; persist calibration at most 1/min.
+        fusion.onGps((float) spd, accuracyM, mr.moving,
+                Prefs.speedSensitivity(app), gpsAccelKmhS);
+        if (now - lastImuCalSaveMs > 60000) {
+            lastImuCalSaveMs = now;
+            Prefs.setImuCal(app, fusion.scale(), fusion.biasKmhS());
+        }
         if (mr.moving && loc.hasBearing() && spd > 2)
             headingDeg = loc.getBearing();
         if (mr.distanceM > 0) {

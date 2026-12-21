@@ -201,7 +201,7 @@ public final class Prefs {
                 .apply();
     }
 
-    /** v2.17 responsiveness sliders 0..100 (default 65/65 =
+    /** v2.17 responsiveness sliders 0..100 (default 75/75 since v2.18 =
      *  均衡偏灵敏， already much faster than v2.16). See Sensitivity. */
     public static int speedSensitivity(Context c) {
         return Sensitivity.clamp(get(c).getInt("speed_sens", Sensitivity.DEFAULT_SPEED));
@@ -214,6 +214,14 @@ public final class Prefs {
     }
     public static void setFxSensitivity(Context c, int s) {
         get(c).edit().putInt("fx_sens", Sensitivity.clamp(s)).apply();
+    }
+
+    /** v2.18 IMU axis self-calibration (signed scale + bias),
+     *  learned during GPS acceleration segments / at rest. */
+    public static float imuScale(Context c) { return get(c).getFloat("imu_scale", 1f); }
+    public static float imuBias(Context c) { return get(c).getFloat("imu_bias", 0f); }
+    public static void setImuCal(Context c, float scale, float bias) {
+        get(c).edit().putFloat("imu_scale", scale).putFloat("imu_bias", bias).apply();
     }
 
     public static float leanCalTheta(Context c) { return get(c).getFloat("lean_cal2_theta", 0f); }

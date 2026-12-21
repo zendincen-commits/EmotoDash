@@ -33,6 +33,7 @@ public class DashView extends View {
     // ---- fed by MainActivity ----
     public int style = DashMath.STYLE_MOON;
     public float targetSpeedKmh, maxKmh = 120f;
+    public int speedDigit = -1; // v2.18 anti-flicker digit (km/h)
     public boolean mph, gpsReady, overspeed, demo;
     public float leanDeg, pitchDeg;
     public boolean leanValid;
@@ -221,7 +222,7 @@ public class DashView extends View {
         menuSpring[0] = DashMath.clamp(menuSpring[0], 0f, 1f);
 
         if (!Float.isNaN(accelOverride)) {
-            accel += DashMath.smoothAlpha(dt, 0.22f) * (accelOverride - accel);
+            accel += DashMath.smoothAlpha(dt, 0.10f) * (accelOverride - accel);
         } else {
             accel = DashMath.accelStep(accel, prevSpeedForAccel,
                     speedSpring[0], dt, Sensitivity.accelTau(speedSens));
@@ -1373,7 +1374,9 @@ public class DashView extends View {
                             float s, int acc) {
         float disp = (float) Util.kmhToDisplay(speedSpring[0], mph);
         String numTxt = gpsReady || demo
-                ? String.valueOf(Math.round(disp)) : "--";
+                ? String.valueOf(speedDigit >= 0
+                        ? Math.round(Util.kmhToDisplay(speedDigit, mph))
+                        : Math.round(disp)) : "--";
         boolean speed = style == DashMath.STYLE_SPEED;
         // v2.3 big number; 极速 also grows with speed + elastic accel
         // pulse, skews harder, glows/chromatic-splits and jitters a

@@ -56,14 +56,18 @@ public final class DashMath {
     /** Particle intensity 0..1: mostly acceleration, some speed.
      *  Cruise at 60 -> ~0.25; hard accel +18 km/h/s -> ~1; braking -> low. */
     public static float particleIntensity(float speedKmh, float accelKmhS) {
-        float byAccel = clamp(accelKmhS / 16f, 0f, 1f);
+        // v2.18 e-moto scale: gentle throttle already answers
+        float byAccel = SpeedFusion.accelTarget(accelKmhS);
         float bySpeed = clamp(speedKmh / 110f, 0f, 1f) * 0.35f;
         return clamp(byAccel * 0.85f + bySpeed - brakeIntensity(accelKmhS) * 0.18f, 0f, 1f);
     }
 
-    /** Braking strength 0..1 (decel beyond -6 km/h/s). */
+    /** Braking strength 0..1, e-moto scale (v2.18): any sustained
+     *  slowdown past ~0.8 km/h/s tints, -2 light brake visible,
+     *  -8 strong, -15 full. The old law (nothing before -5, full
+     *  at -19) never triggered on a city e-moto. */
     public static float brakeIntensity(float accelKmhS) {
-        return clamp((-accelKmhS - 5f) / 14f, 0f, 1f);
+        return SpeedFusion.brakeTarget(accelKmhS, 99f);
     }
 
     // ================= v2.4 effect envelope (braking afterglow) =================
@@ -79,7 +83,7 @@ public final class DashMath {
     public static float effectTarget(float speedKmh, float accelKmhS,
                                      float gain) {
         float g = clamp(finiteOr(gain, 1f), 0.2f, 4f);
-        float byAccel = clamp(accelKmhS * g / 16f, 0f, 1f);
+        float byAccel = SpeedFusion.accelTarget(accelKmhS * g);
         float bySpeed = clamp(speedKmh / 110f, 0f, 1f) * 0.35f;
         return clamp(0.055f + byAccel * 0.85f + bySpeed, 0f, 1f);
     }
@@ -90,7 +94,7 @@ public final class DashMath {
      *  (decel >= 20) -> tau 0.45 s, fast but still smooth, never a cut. */
     public static float envelopeDecayTau(float accelKmhS) {
         float decel = Math.max(0f, -accelKmhS);
-        return clamp(4.8f * (float) Math.exp(-decel / 7f), 0.45f, 4.8f);
+        return clamp(3.2f * (float) Math.exp(-decel / 5f), 0.35f, 3.2f);
     }
 
     /** One envelope step: fast attack when the target rises, decay tau
@@ -125,8 +129,8 @@ public final class DashMath {
         float cur = clamp(finiteOr(current, 0f), 0f, 1f);
         float tgt = brakeIntensity(accelKmhS);
         float scale = clamp(finiteOr(tauScale, 1f), 0.1f, 4f);
-        float tau = (tgt > cur ? 0.12f
-                : clamp(envelopeDecayTau(accelKmhS) * 0.7f, 0.4f, 3.2f)) * scale;
+        float tau = (tgt > cur ? 0.09f
+                : clamp(envelopeDecayTau(accelKmhS) * 0.55f, 0.3f, 1.8f)) * scale;
         return cur + smoothAlpha(dtSec, tau) * (tgt - cur);
     }
 
@@ -148,7 +152,7 @@ public final class DashMath {
         float ratio = clamp(finiteOr(speedKmh, 0f) / max, 0f, 1f);
         float bySpeed = (float) Math.sqrt(ratio) * 0.92f;
         float g = clamp(finiteOr(gain, 1f), 0.2f, 4f);
-        float surge = clamp(finiteOr(accelKmhS, 0f) * g / 16f, 0f, 1f) * 0.22f;
+        float surge = SpeedFusion.accelTarget(finiteOr(accelKmhS, 0f) * g) * 0.22f;
         return clamp(0.04f + bySpeed + surge, 0.04f, 1f);
     }
 

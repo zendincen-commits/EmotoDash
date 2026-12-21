@@ -18,7 +18,7 @@ package com.xiaonongxingchen.emotodash;
  *  - effect sensitivity: envelope attack/decay tau scale and the
  *    gain mapping acceleration -> particle intensity/flow, tunnel
  *    rings, arc fill, waveform and moon/lean spring stiffness.
- * Defaults (65/65, "均衡偏灵敏") are already much faster than
+ * Defaults (75/75, "均衡偏灵敏", raised a notch in v2.18) are already much faster than
  * v2.16; 100 is near follow-the-hand, 0 is the old calm feel.
  * Stationary safety does NOT depend on these: parked display is
  * hard-zeroed by MotionFilter at every setting.
@@ -26,10 +26,10 @@ package com.xiaonongxingchen.emotodash;
 public final class Sensitivity {
     private Sensitivity() {}
 
-    public static final int DEFAULT_SPEED = 65;
-    public static final int DEFAULT_FX = 65;
+    public static final int DEFAULT_SPEED = 75;
+    public static final int DEFAULT_FX = 75;
     /** Presets {稳定， 均衡， 灵敏} applied to both sliders. */
-    public static final int[] PRESETS = {35, 65, 90};
+    public static final int[] PRESETS = {35, 75, 95};
     public static final String[] PRESET_NAMES = {"稳定", "均衡", "灵敏"};
 
     public static int clamp(int s) { return Math.max(0, Math.min(100, s)); }

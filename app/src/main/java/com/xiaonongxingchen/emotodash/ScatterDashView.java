@@ -40,6 +40,7 @@ public class ScatterDashView extends View {
     // telemetry, copied from MapDashView each frame (single feed path)
     public int style = DashMath.STYLE_MOON;
     public float speedKmh, maxKmh = 120f, accelKmhS;
+    public int speedDigit = -1; // v2.18 anti-flicker digit (km/h)
     public boolean mph, gpsReady, overspeed, leanValid;
     public float leanDeg, headingDeg = -1, altitudeM, gForce, maxG;
     public float maxLeanL, maxLeanR;
@@ -107,6 +108,7 @@ public class ScatterDashView extends View {
 
     public void copyFrom(MapDashView m) {
         style = m.style; speedKmh = m.speedKmh; maxKmh = m.maxKmh;
+        speedDigit = m.speedDigit;
         accelKmhS = m.accelKmhS; mph = m.mph; gpsReady = m.gpsReady;
         overspeed = m.overspeed; leanValid = m.leanValid;
         leanDeg = m.leanDeg; headingDeg = m.headingDeg;
@@ -466,7 +468,9 @@ public class ScatterDashView extends View {
         }
         // big number (dynamic in 极速 style, same law as cabin)
         String numTxt = gpsReady
-                ? String.valueOf(Math.round(Util.kmhToDisplay(speedKmh, mph)))
+                ? String.valueOf(speedDigit >= 0
+                        ? Math.round(Util.kmhToDisplay(speedDigit, mph))
+                        : Math.round(Util.kmhToDisplay(speedKmh, mph)))
                 : "--";
         boolean speed = style == DashMath.STYLE_SPEED;
         float size = 66f * s;

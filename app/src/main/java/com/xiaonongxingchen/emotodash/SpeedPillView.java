@@ -16,6 +16,7 @@ import android.view.View;
  */
 public class SpeedPillView extends View {
     public float speedKmh;
+    public int speedDigit = -1; // v2.18 anti-flicker digit (km/h)
     public boolean mph;
     public boolean overspeed;
     public int accent = 0xFF22E6A8;
@@ -45,7 +46,9 @@ public class SpeedPillView extends View {
                 (int) (140 * alpha)));
         cv.drawRoundRect(rect, h / 2f, h / 2f, stroke);
 
-        float shown = mph ? speedKmh * 0.621371f : speedKmh;
+        float shown = speedDigit >= 0
+                ? (mph ? speedDigit * 0.621371f : speedDigit)
+                : (mph ? speedKmh * 0.621371f : speedKmh);
         String num = String.valueOf(Math.round(shown));
         String unit = mph ? "mph" : "km/h";
         String state = speedKmh < 1f ? "驻车" : "巡航";

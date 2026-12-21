@@ -106,7 +106,7 @@ public class SensitivityTest {
         ok(atkFast > atkSlow + 0.3f, "attack much faster at high sens");
         // gain: same accel -> higher target/flow at high sens
         ok(DashMath.effectTarget(40, 8, Sensitivity.fxGain(90))
-                > DashMath.effectTarget(40, 8, Sensitivity.fxGain(35)) + 0.15f,
+                > DashMath.effectTarget(40, 8, Sensitivity.fxGain(35)) + 0.08f,
                 "effect target gain");
         ok(DashMath.particleFlow(50, 0.7f, 0f, Sensitivity.fxGain(90))
                 > DashMath.particleFlow(50, 0.7f, 0f, Sensitivity.fxGain(35)) * 1.3f,

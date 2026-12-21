@@ -321,7 +321,7 @@ public class DashMathTest {
                 && DashMath.effectTarget(0, 0) < 0.10f,
                 "parked idle drift floor");
         ok(DashMath.effectTarget(66, 14) > 0.85f, "surge target high");
-        ok(DashMath.envelopeDecayTau(-3) > 2.5f, "light brake slow decay");
+        ok(DashMath.envelopeDecayTau(-3) > 1.4f, "light brake slow decay (v2.18 clock)");
         ok(DashMath.envelopeDecayTau(-20) < 0.6f, "hard brake fast decay");
         ok(DashMath.envelopeDecayTau(-6) > DashMath.envelopeDecayTau(-14),
                 "decay tau monotonic in decel");

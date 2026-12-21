@@ -24,6 +24,7 @@ import java.util.Random;
 public class MapDashView extends View {
     public int style = DashMath.STYLE_MOON;
     public float speedKmh, maxKmh = 120f, accelKmhS;
+    public int speedDigit = -1; // v2.18 anti-flicker digit (km/h)
     public boolean mph, gpsReady, overspeed, leanValid;
     public float leanDeg, headingDeg = -1, altitudeM, gForce, maxG, maxLeanL, maxLeanR;
     public double tripM, odoM, avgKmh, maxSpeedKmh;
@@ -490,7 +491,9 @@ public class MapDashView extends View {
     private void drawCentre(Canvas cv, float cx, float cy, float r, float s, int acc) {
         float disp = (float) Util.kmhToDisplay(speedKmh, mph);
         num.setColor(overspeed ? 0xFFFF5252 : Ui.TEXT);
-        String numTxt = gpsReady ? String.valueOf(Math.round(disp)) : "--";
+        String numTxt = gpsReady ? String.valueOf(speedDigit >= 0
+                ? Math.round(Util.kmhToDisplay(speedDigit, mph))
+                : Math.round(disp)) : "--";
         boolean speed = style == DashMath.STYLE_SPEED;
         float size = DashMath.fittedNumberSize(r, style, numTxt.length());
         float jx = 0f, jy = 0f;

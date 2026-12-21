@@ -1,0 +1,219 @@
+package com.xiaonongxingchen.emotodash;
+
+/**
+ * v2.18 IMU-led speed fusion (pure Java, desktop-testable).
+ *
+ * Rider feedback on v2.17: speed still felt laggy, the digit
+ * sometimes flickered rapidly, and the braking particle effect
+ * never appeared because an e-moto simply does not decelerate
+ * hard enough to reach the old G-based threshold. Asked: "can
+ * speed be computed from sensors only?"
+ *
+ * Answer implemented here: not sensors ONLY — integrating an
+ * accelerometer drifts within seconds (bias, tilt, vibration).
+ * Instead the IMU leads and GPS anchors (complementary filter):
+ *  - between GPS fixes (~1 Hz) the longitudinal accelerometer is
+ *    integrated at sensor rate (~50-100 Hz), so throttle/brake
+ *    moves the number within a frame or two;
+ *  - each GPS fix pulls the fused speed back toward truth with a
+ *    gain that grows with fix quality and speed sensitivity, and
+ *    nudges the IMU bias estimate so drift stays bounded;
+ *  - the longitudinal axis scale/sign self-calibrates during
+ *    clear GPS acceleration segments (mount orientation varies),
+ *    persisted across restarts;
+ *  - parked = zero-velocity update (ZUPT): speed is pinned to 0
+ *    and the bias relearns the at-rest reading, so stationary
+ *    steady-0 and no-drift-mileage never regress. Mileage itself
+ *    still comes from GPS displacement in MotionFilter only.
+ */
+public final class SpeedFusion {
+    private float vKmh;          // fused speed
+    private float accelKmhS;     // fused acceleration (IMU-led)
+    private float imuRawEma;     // raw forward accel EMA, km/h/s
+    private float biasKmhS;      // learned at-rest offset
+    private float scale = 1f;    // signed axis calibration
+    private float gpsAccelKmhS;  // last GPS-difference accel
+    private boolean imuSeen;
+    private boolean gpsAnchored;
+
+    public float speedKmh() { return vKmh; }
+    public float biasKmhS() { return biasKmhS; }
+    public float scale() { return scale; }
+    public boolean imuSeen() { return imuSeen; }
+
+    public void restoreCalibration(float savedScale, float savedBias) {
+        if (Float.isFinite(savedScale) && Math.abs(savedScale) >= 0.4f
+                && Math.abs(savedScale) <= 1.8f) scale = savedScale;
+        if (Float.isFinite(savedBias))
+            biasKmhS = DashMath.clamp(savedBias, -6f, 6f);
+    }
+
+    /** Lean calibration moment: bike upright and still, so the
+     *  current IMU reading is pure bias — snap to it. */
+    public void snapBiasToRest() {
+        if (imuSeen) biasKmhS = DashMath.clamp(scale * imuRawEma, -6f, 6f);
+    }
+
+    /**
+     * One IMU sample. rawForwardMs2 is linear acceleration
+     * projected on the heading axis (+ = speeding up).
+     */
+    public void onImu(float rawForwardMs2, float dtSec,
+                      boolean moving, int speedSens) {
+        if (!Float.isFinite(rawForwardMs2)) return;
+        float raw = DashMath.clamp(rawForwardMs2 * 3.6f, -30f, 30f);
+        float dt = DashMath.clamp(DashMath.finiteOr(dtSec, 0.02f), 0f, 0.1f);
+        imuSeen = true;
+        // Fast EMA: mount vibration averaged, throttle step kept.
+        float tau = 0.05f + 0.10f * (1f - Sensitivity.clamp(speedSens) / 100f);
+        imuRawEma += DashMath.smoothAlpha(Math.max(dt, 0.005f), tau)
+                * (raw - imuRawEma);
+        float a = scale * imuRawEma - biasKmhS;
+        if (!moving) {
+            // ZUPT: pin speed, relearn bias from the rest reading.
+            vKmh = 0f;
+            accelKmhS += DashMath.smoothAlpha(Math.max(dt, 0.005f), 0.08f)
+                    * (0f - accelKmhS);
+            biasKmhS += 0.02f * (scale * imuRawEma - biasKmhS);
+            biasKmhS = DashMath.clamp(biasKmhS, -6f, 6f);
+            return;
+        }
+        if (Math.abs(a) < 0.45f) a = 0f; // vibration/tilt deadband
+        a = DashMath.clamp(a, -25f, 25f);
+        vKmh = DashMath.clamp(vKmh + a * dt, 0f, 220f);
+        float aTau = Sensitivity.accelTau(speedSens) * 0.55f;
+        accelKmhS += DashMath.smoothAlpha(Math.max(dt, 0.005f), aTau)
+                * (a - accelKmhS);
+    }
+
+    /**
+     * GPS anchor. gpsAccelKmhS is the GPS-difference acceleration
+     * estimate (for axis self-calibration); accuracyM < 0 unknown.
+     */
+    public void onGps(float gpsKmh, float accuracyM, boolean moving,
+                      int speedSens, float gpsAccel) {
+        gpsAccelKmhS = DashMath.clamp(
+                DashMath.finiteOr(gpsAccel, 0f), -45f, 45f);
+        if (!moving) { vKmh = 0f; accelKmhS = 0f; return; }
+        float gps = DashMath.clamp(DashMath.finiteOr(gpsKmh, 0f), 0f, 220f);
+        float sensF = Sensitivity.clamp(speedSens) / 100f;
+        float k = 0.40f + 0.45f * sensF;         // 0.40..0.85
+        if (accuracyM > 30f) k *= 0.45f;
+        else if (accuracyM > 15f) k *= 0.7f;
+        else if (accuracyM < 0f) k *= 0.8f;
+        float err = gps - vKmh;
+        if (!gpsAnchored) k = 1f;
+        else if (Math.abs(err) > 25f) k = Math.max(k, 0.92f);
+        gpsAnchored = true;
+        vKmh = DashMath.clamp(vKmh + k * err, 0f, 220f);
+        // Bias learning: fused speed persistently above GPS means
+        // the IMU over-reads; raise bias (subtracted) to compensate.
+        biasKmhS = DashMath.clamp(biasKmhS - 0.03f * err, -6f, 6f);
+        // Axis self-calibration on clear acceleration segments:
+        // scale that maps raw IMU onto GPS acceleration, sign
+        // included (a flipped mount converges to negative scale).
+        if (imuSeen && Math.abs(gpsAccelKmhS) > 2.5f
+                && Math.abs(imuRawEma) > Math.max(2f, 0.6f * Math.abs(gpsAccelKmhS))) {
+            float inst = (gpsAccelKmhS + biasKmhS) / imuRawEma;
+            if (Math.abs(inst) >= 0.4f && Math.abs(inst) <= 1.8f) {
+                scale += 0.10f * (inst - scale);
+                // magnitude floor, but never block a sign flip
+                // being learned (flipped mount crossing zero)
+                if (Math.abs(scale) < 0.4f && (scale < 0) == (inst < 0))
+                    scale = (scale < 0 ? -0.4f : 0.4f);
+            }
+            scale = DashMath.clamp(scale, -1.8f, 1.8f);
+        }
+    }
+
+    /** Fused acceleration for effects: IMU-led, GPS keeps honest. */
+    public float accelKmhS(boolean imuFresh) {
+        if (!imuFresh) return gpsAccelKmhS;
+        return DashMath.clamp(0.78f * accelKmhS + 0.22f * gpsAccelKmhS,
+                -45f, 45f);
+    }
+
+    // ---------- e-moto effect thresholds (v2.18) ----------
+    /**
+     * Braking-effect strength 0..1 on an e-moto scale. The old
+     * law needed decel beyond 5 km/h/s before ANY red appeared
+     * and ~19 for full — a city e-moto braking normally lives at
+     * 2-8, so the rider never saw it. Now: any sustained slowdown
+     * past ~0.8 km/h/s (incl. throttle-off coast) tints faintly,
+     * -2 light brake is clearly visible, -8 strong, -15 full.
+     */
+    public static float brakeTarget(float accelKmhS, float speedKmh) {
+        float decel = -DashMath.finiteOr(accelKmhS, 0f);
+        if (speedKmh < 2f || decel < 0.8f) return 0f;
+        float f = DashMath.clamp((decel - 0.8f) / 14.2f, 0f, 1f);
+        return (float) Math.sqrt(f); // lift the light end
+    }
+
+    /** Acceleration-effect strength 0..1, same e-moto scale:
+     *  a gentle throttle twist (+2) already answers. */
+    public static float accelTarget(float accelKmhS) {
+        float a = DashMath.finiteOr(accelKmhS, 0f);
+        if (a < 0.6f) return 0f;
+        float f = DashMath.clamp((a - 0.6f) / 11.4f, 0f, 1f);
+        return (float) Math.sqrt(f);
+    }
+
+    // ---------- digit anti-flicker ----------
+    /**
+     * Integer speed digit with hysteresis + sustain + rate limit.
+     * The continuous value (arc/needle) stays smooth; only the
+     * printed digit is stabilised, so 30.4<->30.7 GPS wobble no
+     * longer strobes 30/31, while real acceleration (digit must
+     * move several km/h) passes immediately.
+     */
+    public static final class Digit {
+        private int shown = -1;
+        private int candidate = -1;
+        private long candidateSinceMs;
+        private long lastSwitchMs;
+
+        public int update(float vKmh, long nowMs, float accuracyM) {
+            float v = DashMath.clamp(DashMath.finiteOr(vKmh, 0f), 0f, 220f);
+            if (shown < 0 || v < 0.6f) {
+                shown = Math.round(v);
+                candidate = -1;
+                lastSwitchMs = nowMs;
+                return shown;
+            }
+            int want = Math.round(v);
+            if (want == shown) { candidate = -1; return shown; }
+            float dist = Math.abs(v - shown);
+            if (dist >= 2.2f) {
+                // Real speed change: move now, rate-limited to a
+                // plausible e-moto slew (~14 km/h per second).
+                long elapsed = Math.max(0, nowMs - lastSwitchMs);
+                int allowed = 1 + (int) (elapsed / 70);
+                int step = Math.min(Math.abs(want - shown), allowed);
+                shown += want > shown ? step : -step;
+                candidate = -1;
+                lastSwitchMs = nowMs;
+                return shown;
+            }
+            // ±1 zone: require crossing a hysteresis band beyond
+            // the .5 boundary, sustained briefly. Poor accuracy
+            // widens the band and the sustain time.
+            boolean poor = accuracyM > 25f;
+            float band = poor ? 0.85f : 0.72f;
+            long sustainMs = poor ? 190 : 110;
+            if (dist < band) { candidate = -1; return shown; }
+            if (candidate != want) {
+                candidate = want;
+                candidateSinceMs = nowMs;
+                return shown;
+            }
+            if (nowMs - candidateSinceMs >= sustainMs) {
+                shown = want;
+                candidate = -1;
+                lastSwitchMs = nowMs;
+            }
+            return shown;
+        }
+
+        public int shown() { return Math.max(0, shown); }
+    }
+}
