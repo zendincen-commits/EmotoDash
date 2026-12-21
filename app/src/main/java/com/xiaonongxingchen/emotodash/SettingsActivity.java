@@ -434,6 +434,43 @@ public class SettingsActivity extends Activity {
                 DashMath.PARTICLE_LEVEL_NAMES, Prefs.particleLevel(this),
                 idx -> Prefs.setParticleLevel(this, idx)));
         card.addView(Ui.divider(this));
+
+        // v2.17 responsiveness: presets + two sliders. Sliders save
+        // immediately; long-press demo on the home page previews the
+        // feel at the current setting.
+        final SeekBar[] sensBars = new SeekBar[2];
+        int presetSel = 1;
+        for (int i = 0; i < Sensitivity.PRESETS.length; i++)
+            if (Prefs.speedSensitivity(this) == Sensitivity.PRESETS[i]
+                    && Prefs.fxSensitivity(this) == Sensitivity.PRESETS[i])
+                presetSel = i;
+        card.addView(segmentedRow("灵敏度预设",
+                "稳定 = 数字稳、动效柔和；均衡 = 默认，明显快于旧版；灵敏 = 近乎跟手。点预设同时设置下面两个滑杆",
+                Sensitivity.PRESET_NAMES, presetSel, idx -> {
+                    int v = Sensitivity.PRESETS[idx];
+                    Prefs.setSpeedSensitivity(this, v);
+                    Prefs.setFxSensitivity(this, v);
+                    if (sensBars[0] != null) sensBars[0].setProgress(v);
+                    if (sensBars[1] != null) sensBars[1].setProgress(v);
+                    Toast.makeText(this, Sensitivity.PRESET_NAMES[idx]
+                            + "灵敏度，返回主页生效；长按速度盘可演示预览",
+                            Toast.LENGTH_SHORT).show();
+                }));
+        card.addView(Ui.divider(this));
+        LinearLayout speedSensRow = sliderRow(Icons.GAUGE, "速度灵敏度",
+                "越高速度数字跟得越紧、起步确认越快；太高时数字可能轻微跳动。静止仍稳稳为 0",
+                0, 100, 5, Prefs.speedSensitivity(this), "",
+                v -> Prefs.setSpeedSensitivity(this, v));
+        sensBars[0] = findSeekBar(speedSensRow);
+        card.addView(speedSensRow);
+        card.addView(Ui.divider(this));
+        LinearLayout fxSensRow = sliderRow(Icons.BOLT, "动效灵敏度",
+                "粒子/隧道光圈/竖弧填充/波形/月球摆动的响应速度：越高加速冲得越快、减速退得越快",
+                0, 100, 5, Prefs.fxSensitivity(this), "",
+                v -> Prefs.setFxSensitivity(this, v));
+        sensBars[1] = findSeekBar(fxSensRow);
+        card.addView(fxSensRow);
+        card.addView(Ui.divider(this));
         card.addView(switchRow(Icons.MOON, "外太空背景",
                 "月球风格全屏深空：星云、满天繁星、远处行星，背景随倾角小幅视差",
                 Prefs.spaceBg(this), on -> Prefs.setSpaceBg(this, on)));
@@ -511,6 +548,13 @@ public class SettingsActivity extends Activity {
     }
 
     private interface OnSlider { void onValue(int v); }
+
+    private static SeekBar findSeekBar(LinearLayout wrap) {
+        for (int i = 0; i < wrap.getChildCount(); i++)
+            if (wrap.getChildAt(i) instanceof SeekBar)
+                return (SeekBar) wrap.getChildAt(i);
+        return null;
+    }
 
     private LinearLayout sliderRow(int icon, String title, String sub,
                                    int min, int max, int step, int value,
@@ -617,7 +661,7 @@ public class SettingsActivity extends Activity {
     // ---------------- 关于 ----------------
     private void buildAboutSection() {
         LinearLayout card = Ui.card(this);
-        card.addView(Ui.iconRow(this, Icons.INFO, "电摩仪表 EmotoDash v2.16",
+        card.addView(Ui.iconRow(this, Icons.INFO, "电摩仪表 EmotoDash v2.17",
                 "速度/倾角/G 值由手机 GPS 与传感器估算，仅供参考，不能替代车辆法定仪表。骑行中请勿操作手机。",
                 null, null));
         card.addView(Ui.divider(this));

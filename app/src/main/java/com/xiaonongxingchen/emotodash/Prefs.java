@@ -201,6 +201,21 @@ public final class Prefs {
                 .apply();
     }
 
+    /** v2.17 responsiveness sliders 0..100 (default 65/65 =
+     *  均衡偏灵敏， already much faster than v2.16). See Sensitivity. */
+    public static int speedSensitivity(Context c) {
+        return Sensitivity.clamp(get(c).getInt("speed_sens", Sensitivity.DEFAULT_SPEED));
+    }
+    public static void setSpeedSensitivity(Context c, int s) {
+        get(c).edit().putInt("speed_sens", Sensitivity.clamp(s)).apply();
+    }
+    public static int fxSensitivity(Context c) {
+        return Sensitivity.clamp(get(c).getInt("fx_sens", Sensitivity.DEFAULT_FX));
+    }
+    public static void setFxSensitivity(Context c, int s) {
+        get(c).edit().putInt("fx_sens", Sensitivity.clamp(s)).apply();
+    }
+
     public static float leanCalTheta(Context c) { return get(c).getFloat("lean_cal2_theta", 0f); }
     public static float leanCalPitch(Context c) { return get(c).getFloat("lean_cal2_pitch", 0f); }
     public static void setLeanCal(Context c, float theta, float pitch) {

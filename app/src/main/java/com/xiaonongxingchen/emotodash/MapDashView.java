@@ -34,6 +34,7 @@ public class MapDashView extends View {
     public String addressText = "", weatherText = "", statusText = "";
     public int recState;
     public boolean spaceBg = true, asteroidBelt = true, tunnelRings = true;
+    public int fxSens = Sensitivity.DEFAULT_FX; // v2.17
 
     private float phase, wavePhase, intensity, brake;
     private float jitterPhase, pulse;
@@ -82,12 +83,17 @@ public class MapDashView extends View {
                 ? DashMath.clamp(accelKmhS / 18f, 0f, 1f) : 0f;
         // v2.4 afterglow envelope, same law as the pure dashboard
         float pulseTau = pulseT > pulse ? 0.10f
-                : DashMath.envelopeDecayTau(accelKmhS) * 0.55f;
+                : DashMath.envelopeDecayTau(accelKmhS) * 0.55f
+                        * Sensitivity.fxTauScale(fxSens);
         pulse += DashMath.smoothAlpha(dt, pulseTau) * (pulseT - pulse);
-        float ti = DashMath.effectTarget(speedKmh, accelKmhS);
-        intensity = DashMath.envelopeStep(intensity, ti, accelKmhS, dt);
-        brake = DashMath.brakeEnvelopeStep(brake, accelKmhS, dt);
-        float flow = DashMath.particleFlow(speedKmh, intensity, brake);
+        float ti = DashMath.effectTarget(speedKmh, accelKmhS,
+                Sensitivity.fxGain(fxSens));
+        intensity = DashMath.envelopeStep(intensity, ti, accelKmhS, dt,
+                Sensitivity.fxTauScale(fxSens));
+        brake = DashMath.brakeEnvelopeStep(brake, accelKmhS, dt,
+                Sensitivity.fxTauScale(fxSens));
+        float flow = DashMath.particleFlow(speedKmh, intensity, brake,
+                Sensitivity.fxGain(fxSens));
         float signed = flow * (1f - 1.75f * brake);
         wavePhase += dt * (0.10f + flow * 0.55f) * (1f - 1.45f * brake);
         if (style == DashMath.STYLE_SPEED) {

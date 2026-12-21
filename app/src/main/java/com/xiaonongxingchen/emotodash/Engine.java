@@ -53,6 +53,39 @@ public class Engine implements LocationListener {
      *  together (v2.4 fix for the 726 km/h restart bug). */
     public double avgBaseTripM;
     private final MotionFilter motion = new MotionFilter();
+    // v2.17 responsiveness: fused acceleration (GPS diff + IMU
+    // longitudinal) driving lead-predicted display speed and the
+    // effect envelope, instead of deriving accel from the laggy
+    // display spring in the view layer.
+    private float gpsAccelKmhS, imuAccelKmhS;
+    private long imuAccelMs;
+    private double prevFixSpeedKmh = -1;
+    private long prevFixSpeedMs;
+    public float accelKmhS() {
+        boolean imuFresh = imuAccelMs != 0
+                && System.currentTimeMillis() - imuAccelMs < 600;
+        return Sensitivity.fuseAccel(gpsAccelKmhS, imuAccelKmhS,
+                imuFresh, !stationary);
+    }
+    /** IMU longitudinal acceleration (m/s^2, + = speeding up),
+     *  fed by MainActivity from linear-acceleration projected on
+     *  the heading axis. Light EMA; fusion deadband is in
+     *  Sensitivity.fuseAccel. */
+    public void onForwardAccel(float ms2) {
+        if (Float.isNaN(ms2) || Float.isInfinite(ms2)) return;
+        float kmhS = Math.max(-16f, Math.min(16f, ms2 * 3.6f));
+        imuAccelKmhS += 0.25f * (kmhS - imuAccelKmhS);
+        imuAccelMs = System.currentTimeMillis();
+    }
+    /** Display speed with lead prediction between GPS fixes.
+     *  Parked is hard 0 (stationary filter owns that decision). */
+    public float displaySpeedKmh() {
+        if (stationary) return 0f;
+        float age = lastLocMs == 0 ? 0f
+                : (System.currentTimeMillis() - lastLocMs) / 1000f;
+        return Sensitivity.predictSpeed((float) speedKmh, accelKmhS(),
+                age, Prefs.speedSensitivity(app), true);
+    }
     private long lastMovingTickMs;
     // accelerometer stillness (fed by onLeanG): EMA of linear-accel
     // magnitude deviation; parked phone ~0, riding vibration higher
@@ -122,11 +155,14 @@ public class Engine implements LocationListener {
         if (!motion.isMoving()) speedKmh = 0;
         try {
             if (lm.isProviderEnabled(LocationManager.GPS_PROVIDER))
-                lm.requestLocationUpdates(LocationManager.GPS_PROVIDER, 500, 0, this, Looper.getMainLooper());
+                // 200 ms request: most chipsets still deliver ~1 Hz,
+                // some deliver faster; minTime only ever gates, and
+                // every extra fix directly cuts display latency.
+                lm.requestLocationUpdates(LocationManager.GPS_PROVIDER, 200, 0, this, Looper.getMainLooper());
         } catch (Exception ignored) {}
         try {
             if (lm.isProviderEnabled(LocationManager.NETWORK_PROVIDER))
-                lm.requestLocationUpdates(LocationManager.NETWORK_PROVIDER, 2000, 0, this, Looper.getMainLooper());
+                lm.requestLocationUpdates(LocationManager.NETWORK_PROVIDER, 1000, 0, this, Looper.getMainLooper());
         } catch (Exception ignored) {}
         try {
             gnssCallback = new GnssStatus.Callback() {
@@ -183,6 +219,8 @@ public class Engine implements LocationListener {
         // 8 km/h, trip growing while switching pages) counts for
         // nothing; motion must be proven before speed/distance/max
         // move. See MotionFilter for the confirmation rules.
+        motion.setConfirmFixes(Sensitivity.confirmFixes(
+                Prefs.speedSensitivity(app)));
         boolean accelKnown = accelDevEma >= 0;
         boolean accelStill = accelKnown && accelDevEma < 0.035f;
         MotionFilter.Result mr = motion.onFix(loc.getLatitude(),
@@ -191,6 +229,19 @@ public class Engine implements LocationListener {
         double spd = mr.speedKmh;
         speedKmh = spd;
         stationary = !mr.moving;
+        // GPS-difference acceleration with sensitivity-chosen tau
+        // (was: derived in DashView from the display spring with a
+        // fixed 0.35 s layer on top of the spring lag).
+        if (mr.moving && prevFixSpeedKmh >= 0 && prevFixSpeedMs != 0) {
+            float dtFix = (now - prevFixSpeedMs) / 1000f;
+            gpsAccelKmhS = DashMath.accelStep(gpsAccelKmhS,
+                    (float) prevFixSpeedKmh, (float) spd, dtFix,
+                    Sensitivity.accelTau(Prefs.speedSensitivity(app)));
+        } else if (!mr.moving) {
+            gpsAccelKmhS = 0f;
+        }
+        prevFixSpeedKmh = mr.moving ? spd : -1;
+        prevFixSpeedMs = now;
         if (mr.moving && loc.hasBearing() && spd > 2)
             headingDeg = loc.getBearing();
         if (mr.distanceM > 0) {

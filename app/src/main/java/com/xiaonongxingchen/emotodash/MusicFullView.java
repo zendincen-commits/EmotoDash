@@ -44,6 +44,7 @@ public class MusicFullView extends View {
     public long[] lyricTimes = new long[0];
     public Bitmap art;
     public boolean playing;
+    public int fxSens = Sensitivity.DEFAULT_FX; // v2.17
     public boolean canSeek;
     public long durationMs = -1;
     public long positionMs;
@@ -86,7 +87,8 @@ public class MusicFullView extends View {
         float dt = lastNs == 0 ? 0.016f : (frameNs - lastNs) / 1e9f;
         lastNs = frameNs;
         dt = DashMath.clamp(dt, 0.001f, 0.05f);
-        waveAmp = MusicState.waveAmpStep(waveAmp, playing, dt);
+        waveAmp = MusicState.waveAmpStep(waveAmp, playing, dt,
+                Sensitivity.waveRateScale(fxSens));
         waveTime += dt;
         waveColor = MusicState.lerpColor(waveColor, waveColorTarget,
                 1f - (float) Math.exp(-dt * 3f));

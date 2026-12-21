@@ -44,6 +44,8 @@ public class DashView extends View {
     public int recState; public String recText = "";
     public float accelOverride = Float.NaN; // demo profile accel
     public int particleLevel = 2;           // 0低 1中 2高 3极致
+    public int speedSens = Sensitivity.DEFAULT_SPEED; // v2.17
+    public int fxSens = Sensitivity.DEFAULT_FX;
     // v2.4 effect switches (Settings, default on)
     public boolean spaceBg = true, asteroidBelt = true;
     public boolean meteors = true, tunnelRings = true;
@@ -204,7 +206,8 @@ public class DashView extends View {
             quality = DashMath.adaptiveQuality(quality, frameMsEma);
         }
 
-        DashMath.spring(speedSpring, targetSpeedKmh, 26f, 0.92f, dt);
+        DashMath.spring(speedSpring, targetSpeedKmh,
+                Sensitivity.speedSpringK(speedSens), 0.95f, dt);
         if (speedSpring[0] < 0) { speedSpring[0] = 0; speedSpring[1] = 0; }
         // parked: settle to exactly 0 promptly instead of lingering
         // at 1-2 km/h (v2.10 stationary filter already zeroes target)
@@ -212,30 +215,34 @@ public class DashView extends View {
             speedSpring[0] = 0; speedSpring[1] = 0;
         }
         float leanTarget = leanValid ? DashMath.clamp(leanDeg, -60f, 60f) : 0f;
-        DashMath.spring(leanSpring, leanTarget, 30f, 0.72f, dt);
+        float leanScale = Sensitivity.leanSpringScale(fxSens);
+        DashMath.spring(leanSpring, leanTarget, 30f * leanScale, 0.72f, dt);
         DashMath.spring(menuSpring, menuFracTarget, 40f, 0.9f, dt);
         menuSpring[0] = DashMath.clamp(menuSpring[0], 0f, 1f);
 
         if (!Float.isNaN(accelOverride)) {
             accel += DashMath.smoothAlpha(dt, 0.22f) * (accelOverride - accel);
         } else {
-            accel = DashMath.accelStep(accel, prevSpeedForAccel, speedSpring[0], dt);
+            accel = DashMath.accelStep(accel, prevSpeedForAccel,
+                    speedSpring[0], dt, Sensitivity.accelTau(speedSens));
         }
         prevSpeedForAccel = speedSpring[0];
         // v2.4 afterglow envelope: fast attack, decay governed by
         // braking strength — light brake keeps the effect alive so
         // re-acceleration surges straight back; hard brake decays
         // faster but still smoothly, never cutting to nothing.
-        float targetI = DashMath.effectTarget(speedSpring[0], accel);
-        intensity = DashMath.envelopeStep(intensity, targetI, accel, dt);
-        brake = DashMath.brakeEnvelopeStep(brake, accel, dt);
+        float fxGain = Sensitivity.fxGain(fxSens);
+        float fxTau = Sensitivity.fxTauScale(fxSens);
+        float targetI = DashMath.effectTarget(speedSpring[0], accel, fxGain);
+        intensity = DashMath.envelopeStep(intensity, targetI, accel, dt, fxTau);
+        brake = DashMath.brakeEnvelopeStep(brake, accel, dt, fxTau);
 
         float[] mo = DashMath.moonOffset(leanSpring[0], pitchDeg, leanValid);
         // v2.3: stiffer springs with light overshoot — the moon reacts
         // big and settles with a pendulum swing, never sluggish
-        DashMath.spring(moonX, mo[0], 27f, 0.56f, dt);
-        DashMath.spring(moonY, mo[1], 27f, 0.56f, dt);
-        DashMath.spring(moonRoll, mo[2], 24f, 0.60f, dt);
+        DashMath.spring(moonX, mo[0], 27f * leanScale, 0.56f, dt);
+        DashMath.spring(moonY, mo[1], 27f * leanScale, 0.56f, dt);
+        DashMath.spring(moonRoll, mo[2], 24f * leanScale, 0.60f, dt);
         float pulseTarget = style == DashMath.STYLE_SPEED
                 ? DashMath.clamp(accel / 18f, 0f, 1f) : 0f;
         if (pulseTarget >= pulseSpring[0])
@@ -251,7 +258,7 @@ public class DashView extends View {
         // tunnel light rings: parked slow breathing, faster/brighter
         // with speed+envelope (classic and speed styles)
         float[] ringP = DashMath.tunnelRingParams(
-                speedSpring[0], accel, intensity);
+                speedSpring[0], accel, intensity, fxGain);
         ringPhase += dt * ringP[0];
         if (ringPhase > 1000f) ringPhase -= 1000f;
         updateSpace(dt);
@@ -313,7 +320,8 @@ public class DashView extends View {
 
     private void updateParticles(float dt) {
         if (style != DashMath.STYLE_SPEED) return;
-        float flow = DashMath.particleFlow(speedSpring[0], intensity, brake);
+        float flow = DashMath.particleFlow(speedSpring[0], intensity, brake,
+                Sensitivity.fxGain(fxSens));
         // braking reverses the tunnel: particles contract to the centre
         float signed = flow * (1f - 1.75f * brake);
         wavePhase += dt * (0.10f + flow * 0.55f) * (1f - 1.45f * brake);
@@ -466,7 +474,7 @@ public class DashView extends View {
         float maxR = (float) Math.hypot(w, h) * 0.52f;
         int col = blend(0xFFFFC400, 0xFFFF3D2E, brake);
         float[] rp = DashMath.tunnelRingParams(
-                speedSpring[0], accel, intensity);
+                speedSpring[0], accel, intensity, Sensitivity.fxGain(fxSens));
         stroke.setStrokeCap(Paint.Cap.ROUND);
         int rings = 7;
         for (int i = 0; i < rings; i++) {
@@ -490,7 +498,7 @@ public class DashView extends View {
     private void drawClassicTunnelRings(Canvas canvas, float s,
                                         float cx, float cy, float r, int acc) {
         float[] rp = DashMath.tunnelRingParams(
-                speedSpring[0], accel, intensity);
+                speedSpring[0], accel, intensity, Sensitivity.fxGain(fxSens));
         int col = blend(acc, 0xFFFF3D2E, brake * 0.8f);
         stroke.setStrokeCap(Paint.Cap.ROUND);
         int rings = 7;

@@ -225,11 +225,15 @@ public class MainActivity extends Activity implements Engine.Listener, MapPane.H
                     && System.currentTimeMillis() - stationarySinceMs > 30000
                     && (frameTimeNanos / 16666666L) % 3 != 0;
             if (!throttled) feedDash(frameTimeNanos);
-            float target = demoMode ? demoSpeedKmh : (float) engine.speedKmh;
+            // v2.17: lead-predicted speed (GPS lag compensation +
+            // between-fix extrapolation), frame-rate-safe smoothing
+            // with the sensitivity-chosen tau. Parked target is 0.
+            float target = demoMode ? demoSpeedKmh
+                    : engine.displaySpeedKmh();
             float diff = target - displaySpeedKmh;
-            // critically-damped-ish smoothing: fast attack, gentle decay
-            float k = Math.abs(diff) > 20 ? 0.30f : 0.16f;
-            if (target == 0f && displaySpeedKmh < 10f) k = 0.34f;
+            float tau = Sensitivity.speedTau(Prefs.speedSensitivity(MainActivity.this));
+            if (target == 0f && displaySpeedKmh < 10f) tau *= 0.55f;
+            float k = DashMath.smoothAlpha(1f / 60f, tau);
             displaySpeedKmh += diff * k;
             if (Math.abs(diff) < 0.05f
                     || (target == 0f && displaySpeedKmh < 0.6f))
@@ -296,11 +300,13 @@ public class MainActivity extends Activity implements Engine.Listener, MapPane.H
             dashView.avgKmh = 42; dashView.maxSpeedKmh = 70;
             dashView.maxLeanL = 34; dashView.maxLeanR = 34;
         } else {
-            dashView.targetSpeedKmh = (float) engine.speedKmh;
+            dashView.targetSpeedKmh = engine.displaySpeedKmh();
             dashView.leanDeg = engine.leanDeg;
             dashView.pitchDeg = engine.pitchDeg;
             dashView.leanValid = engine.leanValid;
-            dashView.accelOverride = Float.NaN;
+            // fused GPS+IMU accel: effects react to throttle/brake
+            // immediately instead of waiting for the speed spring
+            dashView.accelOverride = engine.accelKmhS();
             dashView.headingDeg = engine.headingDeg >= 0
                     ? engine.headingDeg : compassDeg;
             dashView.gpsReady = engine.lastLoc != null;
@@ -314,6 +320,8 @@ public class MainActivity extends Activity implements Engine.Listener, MapPane.H
             dashView.maxLeanR = engine.maxLeanR;
         }
         dashView.particleLevel = Prefs.particleLevel(this);
+        dashView.speedSens = Prefs.speedSensitivity(this);
+        dashView.fxSens = Prefs.fxSensitivity(this);
         dashView.spaceBg = Prefs.spaceBg(this);
         dashView.asteroidBelt = Prefs.asteroidBelt(this);
         dashView.meteors = Prefs.meteors(this);
@@ -336,7 +344,8 @@ public class MainActivity extends Activity implements Engine.Listener, MapPane.H
         mapDash.mph = Prefs.useMph(this);
         mapDash.maxKmh = Prefs.gaugeMaxKmh(this);
         mapDash.speedKmh = displaySpeedKmh;
-        mapDash.accelKmhS = dashView != null ? dashView.accelKmhS() : 0f;
+        mapDash.fxSens = Prefs.fxSensitivity(this);
+        mapDash.accelKmhS = engine.accelKmhS();
         if (demoMode && demoInMap) {
             // v2.5 map-page demo drives the cabin; real stats untouched
             double tSec = (System.currentTimeMillis() - demoStartMs) / 1000.0;
@@ -551,6 +560,9 @@ public class MainActivity extends Activity implements Engine.Listener, MapPane.H
     private void feedMusic(long frameNs) {
         if (musicController == null || musicView == null) return;
         musicView.accent = styleAccent();
+        musicView.fxSens = Prefs.fxSensitivity(this);
+        if (musicFullView != null)
+            musicFullView.fxSens = Prefs.fxSensitivity(this);
         musicView.accessGranted = musicController.accessGranted;
         musicView.hasSession = musicController.hasSession;
         musicView.title = musicController.title;
@@ -2381,6 +2393,21 @@ public class MainActivity extends Activity implements Engine.Listener, MapPane.H
                     + e.values[1] * e.values[1] + e.values[2] * e.values[2]) / 9.81f;
             smoothedG += 0.2f * (mag - smoothedG);
             g = smoothedG;
+            // v2.17: project linear accel onto the heading axis
+            // (world = R * device; forward = east*sinAz + north*cosAz)
+            // for instant throttle/brake response in speed prediction
+            // and particle envelope. Fusion deadband guards tilt.
+            if (leanSensorReady && compassDeg >= 0) {
+                float wx = rotMatrix[0] * e.values[0]
+                        + rotMatrix[1] * e.values[1]
+                        + rotMatrix[2] * e.values[2];
+                float wy = rotMatrix[3] * e.values[0]
+                        + rotMatrix[4] * e.values[1]
+                        + rotMatrix[5] * e.values[2];
+                double az = Math.toRadians(compassDeg);
+                engine.onForwardAccel((float) (wx * Math.sin(az)
+                        + wy * Math.cos(az)));
+            }
         } else if (type == Sensor.TYPE_ACCELEROMETER && gravityInit && e.values.length >= 3) {
             float dx = e.values[0] - gravity[0], dy = e.values[1] - gravity[1], dz = e.values[2] - gravity[2];
             float mag = (float) Math.sqrt(dx * dx + dy * dy + dz * dz) / 9.81f;

@@ -37,6 +37,7 @@ public class MusicView extends View {
     public String title = "", artist = "", appLabel = "", lyric;
     public Bitmap art;
     public boolean playing;
+    public int fxSens = Sensitivity.DEFAULT_FX; // v2.17
     public long durationMs = -1;
     public long positionMs;
     /** v2.14: tap album art -> big art fills THIS panel only
@@ -88,7 +89,8 @@ public class MusicView extends View {
             lyricAlpha = Math.min(1f, lyricAlpha + dt * 3.2f);
         if (pressScale < 1f)
             pressScale = Math.min(1f, pressScale + dt * 6f);
-        waveAmp = MusicState.waveAmpStep(waveAmp, playing, dt);
+        waveAmp = MusicState.waveAmpStep(waveAmp, playing, dt,
+                Sensitivity.waveRateScale(fxSens));
         waveTime += dt;
         waveColor = MusicState.lerpColor(waveColor, waveColorTarget,
                 1f - (float) Math.exp(-dt * 3f));

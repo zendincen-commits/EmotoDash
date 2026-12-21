@@ -51,6 +51,7 @@ public class ScatterDashView extends View {
     public String addressText = "", weatherText = "", statusText = "";
     public int recState;
     public boolean tunnelRings = true;
+    public int fxSens = Sensitivity.DEFAULT_FX; // v2.17
 
     /** 0 = inside the cabin, 1 = fully dispersed. Driven by activity. */
     public float animT;
@@ -117,7 +118,7 @@ public class ScatterDashView extends View {
         clockText = m.clockText; dateText = m.dateText;
         gpsText = m.gpsText; addressText = m.addressText;
         weatherText = m.weatherText; statusText = m.statusText;
-        recState = m.recState; tunnelRings = m.tunnelRings;
+        recState = m.recState; tunnelRings = m.tunnelRings; fxSens = m.fxSens;
     }
 
     public void advance(long frameNs) {
@@ -129,17 +130,23 @@ public class ScatterDashView extends View {
         float pulseT = style == DashMath.STYLE_SPEED
                 ? DashMath.clamp(accelKmhS / 18f, 0f, 1f) : 0f;
         float pulseTau = pulseT > pulse ? 0.10f
-                : DashMath.envelopeDecayTau(accelKmhS) * 0.55f;
+                : DashMath.envelopeDecayTau(accelKmhS) * 0.55f
+                        * Sensitivity.fxTauScale(fxSens);
         pulse += DashMath.smoothAlpha(dt, pulseTau) * (pulseT - pulse);
-        float ti = DashMath.effectTarget(speedKmh, accelKmhS);
-        intensity = DashMath.envelopeStep(intensity, ti, accelKmhS, dt);
-        brake = DashMath.brakeEnvelopeStep(brake, accelKmhS, dt);
-        float flow = DashMath.particleFlow(speedKmh, intensity, brake);
+        float ti = DashMath.effectTarget(speedKmh, accelKmhS,
+                Sensitivity.fxGain(fxSens));
+        intensity = DashMath.envelopeStep(intensity, ti, accelKmhS, dt,
+                Sensitivity.fxTauScale(fxSens));
+        brake = DashMath.brakeEnvelopeStep(brake, accelKmhS, dt,
+                Sensitivity.fxTauScale(fxSens));
+        float flow = DashMath.particleFlow(speedKmh, intensity, brake,
+                Sensitivity.fxGain(fxSens));
         wavePhase += dt * (0.10f + flow * 0.55f) * (1f - 1.45f * brake);
         // v2.7 arc fill: surges up under throttle, settles on braking
         arcFill = DashMath.arcFillStep(arcFill,
-                DashMath.arcFillTarget(speedKmh, maxKmh, accelKmhS),
-                accelKmhS, dt);
+                DashMath.arcFillTarget(speedKmh, maxKmh, accelKmhS,
+                        Sensitivity.fxGain(fxSens)),
+                accelKmhS, dt, Sensitivity.fxTauScale(fxSens));
         float insetTarget = minimal ? 0f : 1f;
         arcInsetT += DashMath.smoothAlpha(dt, 0.22f)
                 * (insetTarget - arcInsetT);

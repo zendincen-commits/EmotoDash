@@ -40,10 +40,16 @@ public final class DashMath {
      *  Returns new smoothed accel; dt<=0 or huge gaps keep previous. */
     public static float accelStep(float prevAccel, float prevSpeedKmh,
                                   float speedKmh, float dtSec) {
+        return accelStep(prevAccel, prevSpeedKmh, speedKmh, dtSec, 0.35f);
+    }
+
+    /** v2.17: caller-chosen smoothing tau (speed sensitivity). */
+    public static float accelStep(float prevAccel, float prevSpeedKmh,
+                                  float speedKmh, float dtSec, float tauSec) {
         if (dtSec < 0.005f || dtSec > 2f) return prevAccel;
         float raw = (speedKmh - prevSpeedKmh) / dtSec;
         raw = clamp(raw, -45f, 45f); // e-moto plausible envelope
-        float a = smoothAlpha(dtSec, 0.35f);
+        float a = smoothAlpha(dtSec, Math.max(0.02f, tauSec));
         return prevAccel + a * (raw - prevAccel);
     }
 
@@ -65,7 +71,15 @@ public final class DashMath {
      *  floor so particles drift slowly even parked. Braking does NOT
      *  subtract here — the envelope decay below handles the afterglow. */
     public static float effectTarget(float speedKmh, float accelKmhS) {
-        float byAccel = clamp(accelKmhS / 16f, 0f, 1f);
+        return effectTarget(speedKmh, accelKmhS, 1f);
+    }
+
+    /** v2.17: gain > 1 reaches full intensity at lower acceleration
+     *  (effect sensitivity); ceiling and idle floor unchanged. */
+    public static float effectTarget(float speedKmh, float accelKmhS,
+                                     float gain) {
+        float g = clamp(finiteOr(gain, 1f), 0.2f, 4f);
+        float byAccel = clamp(accelKmhS * g / 16f, 0f, 1f);
         float bySpeed = clamp(speedKmh / 110f, 0f, 1f) * 0.35f;
         return clamp(0.055f + byAccel * 0.85f + bySpeed, 0f, 1f);
     }
@@ -83,9 +97,19 @@ public final class DashMath {
      *  governed by how hard the rider is braking. */
     public static float envelopeStep(float current, float target,
                                      float accelKmhS, float dtSec) {
+        return envelopeStep(current, target, accelKmhS, dtSec, 1f);
+    }
+
+    /** v2.17: tauScale < 1 = faster attack AND faster braking decay
+     *  (light-brake afterglow still proportionally longer than
+     *  hard-brake decay; only the clock speeds up). */
+    public static float envelopeStep(float current, float target,
+                                     float accelKmhS, float dtSec,
+                                     float tauScale) {
         float cur = clamp(finiteOr(current, 0f), 0f, 1f);
         float tgt = clamp(finiteOr(target, 0f), 0f, 1f);
-        float tau = tgt > cur ? 0.13f : envelopeDecayTau(accelKmhS);
+        float scale = clamp(finiteOr(tauScale, 1f), 0.1f, 4f);
+        float tau = (tgt > cur ? 0.13f : envelopeDecayTau(accelKmhS)) * scale;
         return cur + smoothAlpha(dtSec, tau) * (tgt - cur);
     }
 
@@ -93,10 +117,16 @@ public final class DashMath {
      *  afterglow fades (light brake keeps a faint warm tint). */
     public static float brakeEnvelopeStep(float current, float accelKmhS,
                                           float dtSec) {
+        return brakeEnvelopeStep(current, accelKmhS, dtSec, 1f);
+    }
+
+    public static float brakeEnvelopeStep(float current, float accelKmhS,
+                                          float dtSec, float tauScale) {
         float cur = clamp(finiteOr(current, 0f), 0f, 1f);
         float tgt = brakeIntensity(accelKmhS);
-        float tau = tgt > cur ? 0.12f
-                : clamp(envelopeDecayTau(accelKmhS) * 0.7f, 0.4f, 3.2f);
+        float scale = clamp(finiteOr(tauScale, 1f), 0.1f, 4f);
+        float tau = (tgt > cur ? 0.12f
+                : clamp(envelopeDecayTau(accelKmhS) * 0.7f, 0.4f, 3.2f)) * scale;
         return cur + smoothAlpha(dtSec, tau) * (tgt - cur);
     }
 
@@ -109,10 +139,16 @@ public final class DashMath {
      *  the target — arcFillStep's decay tau handles the afterglow. */
     public static float arcFillTarget(float speedKmh, float gaugeMaxKmh,
                                       float accelKmhS) {
+        return arcFillTarget(speedKmh, gaugeMaxKmh, accelKmhS, 1f);
+    }
+
+    public static float arcFillTarget(float speedKmh, float gaugeMaxKmh,
+                                      float accelKmhS, float gain) {
         float max = Math.max(40f, finiteOr(gaugeMaxKmh, 120f));
         float ratio = clamp(finiteOr(speedKmh, 0f) / max, 0f, 1f);
         float bySpeed = (float) Math.sqrt(ratio) * 0.92f;
-        float surge = clamp(finiteOr(accelKmhS, 0f) / 16f, 0f, 1f) * 0.22f;
+        float g = clamp(finiteOr(gain, 1f), 0.2f, 4f);
+        float surge = clamp(finiteOr(accelKmhS, 0f) * g / 16f, 0f, 1f) * 0.22f;
         return clamp(0.04f + bySpeed + surge, 0.04f, 1f);
     }
 
@@ -122,10 +158,17 @@ public final class DashMath {
      *  a jump). Monotonic approach, no overshoot, no jitter. */
     public static float arcFillStep(float current, float target,
                                     float accelKmhS, float dtSec) {
+        return arcFillStep(current, target, accelKmhS, dtSec, 1f);
+    }
+
+    public static float arcFillStep(float current, float target,
+                                    float accelKmhS, float dtSec,
+                                    float tauScale) {
         float cur = clamp(finiteOr(current, 0.04f), 0f, 1f);
         float tgt = clamp(finiteOr(target, 0.04f), 0f, 1f);
-        float tau = tgt > cur ? 0.16f
-                : clamp(envelopeDecayTau(accelKmhS) * 0.45f, 0.35f, 2.2f);
+        float scale = clamp(finiteOr(tauScale, 1f), 0.1f, 4f);
+        float tau = (tgt > cur ? 0.16f
+                : clamp(envelopeDecayTau(accelKmhS) * 0.45f, 0.35f, 2.2f)) * scale;
         return cur + smoothAlpha(dtSec, tau) * (tgt - cur);
     }
 
@@ -223,10 +266,18 @@ public final class DashMath {
      *  the envelope input makes them fade slowly after a light brake. */
     public static float[] tunnelRingParams(float speedKmh, float accelKmhS,
                                            float envelope) {
+        return tunnelRingParams(speedKmh, accelKmhS, envelope, 1f);
+    }
+
+    /** v2.17: gain scales ring spawn/expand rate (effect
+     *  sensitivity); parked breathing floor unchanged. */
+    public static float[] tunnelRingParams(float speedKmh, float accelKmhS,
+                                           float envelope, float gain) {
         float env = clamp(finiteOr(envelope, 0f), 0f, 1f);
         float spd = clamp(speedKmh, 0f, 110f) / 110f;
-        float acc = clamp(accelKmhS, 0f, 18f) / 18f;
-        float rate = 0.10f + 0.55f * spd + 0.55f * Math.max(env, acc);
+        float g = clamp(finiteOr(gain, 1f), 0.2f, 4f);
+        float acc = clamp(accelKmhS * g, 0f, 18f) / 18f;
+        float rate = 0.10f + (0.55f * spd + 0.55f * Math.max(env, acc)) * g;
         float alpha = 0.30f + 0.70f * Math.max(env, spd * 0.8f);
         float width = 0.75f + 0.85f * env;
         return new float[]{rate, clamp(alpha, 0f, 1f), width};
@@ -523,8 +574,17 @@ public final class DashMath {
 
     /** Horizontal flow speed (screen widths / second) bound to speed+accel. */
     public static float particleFlow(float speedKmh, float intensity, float brake) {
-        float v = 0.05f + clamp(speedKmh, 0f, 160f) / 420f
-                + clamp(intensity, 0f, 1f) * 0.85f;
+        return particleFlow(speedKmh, intensity, brake, 1f);
+    }
+
+    /** v2.17: gain multiplies the speed/intensity-driven flow so
+     *  particles visibly rush faster under throttle (idle drift
+     *  floor stays gentle). */
+    public static float particleFlow(float speedKmh, float intensity,
+                                     float brake, float gain) {
+        float g = clamp(finiteOr(gain, 1f), 0.2f, 4f);
+        float v = 0.05f + (clamp(speedKmh, 0f, 160f) / 420f
+                + clamp(intensity, 0f, 1f) * 0.85f) * g;
         return v * (1f - 0.55f * clamp(brake, 0f, 1f));
     }
 

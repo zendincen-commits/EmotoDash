@@ -360,8 +360,15 @@ public final class MusicState {
      *  -state animation only — no microphone/audio sampling. */
     public static float waveAmpStep(float amp, boolean playing,
                                     float dtSec) {
+        return waveAmpStep(amp, playing, dtSec, 1f);
+    }
+
+    /** v2.17: rateScale from effect sensitivity. */
+    public static float waveAmpStep(float amp, boolean playing,
+                                    float dtSec, float rateScale) {
         float target = playing ? 1f : 0f;
-        float rate = playing ? 2.2f : 1.4f;
+        float scale = rateScale > 0.1f && rateScale < 4f ? rateScale : 1f;
+        float rate = (playing ? 2.2f : 1.4f) * scale;
         float next = amp + (target - amp)
                 * Math.min(1f, rate * Math.max(0f, dtSec));
         return next < 0f ? 0f : next > 1f ? 1f : next;

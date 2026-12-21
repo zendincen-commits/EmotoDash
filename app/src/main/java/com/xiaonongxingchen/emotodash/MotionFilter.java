@@ -56,6 +56,12 @@ public final class MotionFilter {
     private long lastMs;
     private double outSpeedKmh;
     private int confirmA, confirmC, confirmD, confirmB, stillCount;
+    /** v2.17 speed sensitivity: proving fixes needed for rules
+     *  A/B/D (2 = snappier pull-away, 3 = calm). Gates unchanged. */
+    private int confirmFixes = 3;
+    public void setConfirmFixes(int n) {
+        confirmFixes = Math.max(2, Math.min(4, n));
+    }
 
     public boolean isMoving() { return moving; }
     public double speedKmh() { return outSpeedKmh; }
@@ -146,9 +152,9 @@ public final class MotionFilter {
                     ? gateM * 2.2 : gateM;
             confirmB = (anchorM >= dispGate && dispKmh >= 3.5
                     && dispKmh <= 80) ? confirmB + 1 : 0;
-            boolean byDisplacement = confirmB >= 3;
-            if (confirmA >= 3 || confirmC >= 2 || confirmD >= 3
-                    || byDisplacement) {
+            boolean byDisplacement = confirmB >= confirmFixes;
+            if (confirmA >= confirmFixes || confirmC >= 2
+                    || confirmD >= confirmFixes || byDisplacement) {
                 moving = true;
                 stillCount = 0;
                 // Count most of the proven displacement, minus a
@@ -159,8 +165,10 @@ public final class MotionFilter {
                 outSpeedKmh = clamp(v, 0, 220);
                 setAnchor(lat, lon, nowMs);
                 r.recordableKmh = recordable(outSpeedKmh, dt,
-                        Math.max(dispKmh, confirmA >= 3 || confirmD >= 3
-                                ? outSpeedKmh : 0));
+                        Math.max(dispKmh,
+                                confirmA >= confirmFixes
+                                        || confirmD >= confirmFixes
+                                        ? outSpeedKmh : 0));
             } else {
                 outSpeedKmh = 0;
                 r.distanceM = 0;
