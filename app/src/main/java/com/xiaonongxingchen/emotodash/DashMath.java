@@ -1,0 +1,934 @@
+package com.xiaonongxingchen.emotodash;
+
+/** Pure animation/binding math for the pure dashboard (v2.1 forward particle tunnel). No Android
+ *  deps, desktop-testable (tests/DashMathTest.java). All effects are bound
+ *  to real parameters (speed, acceleration, lean, pitch), not free loops. */
+public final class DashMath {
+    private DashMath() {}
+
+    public static final int STYLE_MOON = 0, STYLE_SPEED = 1, STYLE_CLASSIC = 2;
+    public static final String[] STYLE_NAMES = {"月球", "极速", "经典"};
+    public static final String[] STYLE_SUBS = {
+            "外太空陨石带+流星，月亮随倾角摆动",
+            "朝前粒子隧道，减速余韵缓慢退",
+            "隧道光圈扩散，呼吸光随速度"};
+    public static int clampStyle(int s) { return Math.max(0, Math.min(2, s)); }
+    public static int clampMode(int m) { return Math.max(0, Math.min(1, m)); } // 0 map 1 pure
+
+    public static float clamp(float v, float lo, float hi) {
+        if (Float.isNaN(v)) return lo;
+        return Math.max(lo, Math.min(hi, v));
+    }
+
+    /** One spring step (semi-implicit Euler). state={pos,vel}; target,
+     *  stiffness k, damping ratio zeta (~0.85 slight overshoot, 1 critical). */
+    public static void spring(float[] state, float target, float k, float zeta, float dt) {
+        dt = clamp(dt, 0f, 0.05f);
+        float c = 2f * zeta * (float) Math.sqrt(Math.max(1f, k));
+        float accel = k * (target - state[0]) - c * state[1];
+        state[1] += accel * dt;
+        state[0] += state[1] * dt;
+    }
+
+    /** Exponential smoothing factor for a time constant, frame-rate safe. */
+    public static float smoothAlpha(float dt, float tauSec) {
+        if (dt <= 0) return 0f;
+        return 1f - (float) Math.exp(-dt / Math.max(0.01f, tauSec));
+    }
+
+    /** Acceleration in km/h per second from speed samples, smoothed.
+     *  Returns new smoothed accel; dt<=0 or huge gaps keep previous. */
+    public static float accelStep(float prevAccel, float prevSpeedKmh,
+                                  float speedKmh, float dtSec) {
+        if (dtSec < 0.005f || dtSec > 2f) return prevAccel;
+        float raw = (speedKmh - prevSpeedKmh) / dtSec;
+        raw = clamp(raw, -45f, 45f); // e-moto plausible envelope
+        float a = smoothAlpha(dtSec, 0.35f);
+        return prevAccel + a * (raw - prevAccel);
+    }
+
+    /** Particle intensity 0..1: mostly acceleration, some speed.
+     *  Cruise at 60 -> ~0.25; hard accel +18 km/h/s -> ~1; braking -> low. */
+    public static float particleIntensity(float speedKmh, float accelKmhS) {
+        float byAccel = clamp(accelKmhS / 16f, 0f, 1f);
+        float bySpeed = clamp(speedKmh / 110f, 0f, 1f) * 0.35f;
+        return clamp(byAccel * 0.85f + bySpeed - brakeIntensity(accelKmhS) * 0.18f, 0f, 1f);
+    }
+
+    /** Braking strength 0..1 (decel beyond -6 km/h/s). */
+    public static float brakeIntensity(float accelKmhS) {
+        return clamp((-accelKmhS - 5f) / 14f, 0f, 1f);
+    }
+
+    // ================= v2.4 effect envelope (braking afterglow) =================
+    /** Effect target intensity: acceleration + speed, with a small idle
+     *  floor so particles drift slowly even parked. Braking does NOT
+     *  subtract here — the envelope decay below handles the afterglow. */
+    public static float effectTarget(float speedKmh, float accelKmhS) {
+        float byAccel = clamp(accelKmhS / 16f, 0f, 1f);
+        float bySpeed = clamp(speedKmh / 110f, 0f, 1f) * 0.35f;
+        return clamp(0.055f + byAccel * 0.85f + bySpeed, 0f, 1f);
+    }
+
+    /** Decay time constant (s) for the effect envelope while braking.
+     *  Light brake (decel ~3 km/h/s) -> tau ~3.1 s, the effect barely
+     *  fades and surges straight back on re-acceleration; hard brake
+     *  (decel >= 20) -> tau 0.45 s, fast but still smooth, never a cut. */
+    public static float envelopeDecayTau(float accelKmhS) {
+        float decel = Math.max(0f, -accelKmhS);
+        return clamp(4.8f * (float) Math.exp(-decel / 7f), 0.45f, 4.8f);
+    }
+
+    /** One envelope step: fast attack when the target rises, decay tau
+     *  governed by how hard the rider is braking. */
+    public static float envelopeStep(float current, float target,
+                                     float accelKmhS, float dtSec) {
+        float cur = clamp(finiteOr(current, 0f), 0f, 1f);
+        float tgt = clamp(finiteOr(target, 0f), 0f, 1f);
+        float tau = tgt > cur ? 0.13f : envelopeDecayTau(accelKmhS);
+        return cur + smoothAlpha(dtSec, tau) * (tgt - cur);
+    }
+
+    /** Red braking tint envelope: quick to appear, lingers while the
+     *  afterglow fades (light brake keeps a faint warm tint). */
+    public static float brakeEnvelopeStep(float current, float accelKmhS,
+                                          float dtSec) {
+        float cur = clamp(finiteOr(current, 0f), 0f, 1f);
+        float tgt = brakeIntensity(accelKmhS);
+        float tau = tgt > cur ? 0.12f
+                : clamp(envelopeDecayTau(accelKmhS) * 0.7f, 0.4f, 3.2f);
+        return cur + smoothAlpha(dtSec, tau) * (tgt - cur);
+    }
+
+    // ================= v2.7 scattered arc-module fill =================
+    /** Target fill level 0..1 for the right-edge vertical arc module:
+     *  mostly speed (sqrt curve so city speeds already read clearly),
+     *  plus an acceleration surge so the fill visibly rushes upward
+     *  while accelerating and settles back at cruise. Parked keeps a
+     *  low floor for the idle breathing glow. Braking does not cut
+     *  the target — arcFillStep's decay tau handles the afterglow. */
+    public static float arcFillTarget(float speedKmh, float gaugeMaxKmh,
+                                      float accelKmhS) {
+        float max = Math.max(40f, finiteOr(gaugeMaxKmh, 120f));
+        float ratio = clamp(finiteOr(speedKmh, 0f) / max, 0f, 1f);
+        float bySpeed = (float) Math.sqrt(ratio) * 0.92f;
+        float surge = clamp(finiteOr(accelKmhS, 0f) / 16f, 0f, 1f) * 0.22f;
+        return clamp(0.04f + bySpeed + surge, 0.04f, 1f);
+    }
+
+    /** One arc-fill step: fast attack (fill surges up under throttle),
+     *  decay governed by braking strength via the shared envelope tau
+     *  (light brake = slow settle, hard brake = quicker fall, never
+     *  a jump). Monotonic approach, no overshoot, no jitter. */
+    public static float arcFillStep(float current, float target,
+                                    float accelKmhS, float dtSec) {
+        float cur = clamp(finiteOr(current, 0.04f), 0f, 1f);
+        float tgt = clamp(finiteOr(target, 0.04f), 0f, 1f);
+        float tau = tgt > cur ? 0.16f
+                : clamp(envelopeDecayTau(accelKmhS) * 0.45f, 0.35f, 2.2f);
+        return cur + smoothAlpha(dtSec, tau) * (tgt - cur);
+    }
+
+    /** X offset (px, >=0, added to the arc's end anchor) of the
+     *  vertical arc reference line at vertical fraction t (0 top,
+     *  1 bottom): zero at both ends, maximum bulge in the middle.
+     *  v2.9 (rider corrected v2.8, hand-drawn on the screenshot):
+     *  the line sits OUTSIDE the data capsules against the right
+     *  screen edge, middle bulging right toward the edge and ends
+     *  tucking left — a ")" whose concave opening faces the screen
+     *  centre, i.e. inward. Only this arc changed; every gauge arc
+     *  went back to the v2.7 original. */
+    public static float arcBulge(float t, float maxBulgePx) {
+        float c = clamp(finiteOr(t, 0.5f), 0f, 1f);
+        return Math.max(0f, finiteOr(maxBulgePx, 0f))
+                * (float) Math.sin(Math.PI * c);
+    }
+
+    /** X of the right-edge vertical arc line at fraction t. The
+     *  anchor is the line's end x; the middle bows right (toward
+     *  the edge), so the ")" opening faces left/inward and
+     *  middle x > end x. */
+    public static float verticalArcLineX(float t, float anchorX,
+                                         float maxBulgePx) {
+        return finiteOr(anchorX, 0f) + arcBulge(t, maxBulgePx);
+    }
+
+    /** Right edge x of a data capsule staggered inside the vertical
+     *  arc: always left of the arc line by gapPx, following its bow,
+     *  so capsules never cross the line or the screen edge. */
+    public static float arcCapsuleRight(float t, float anchorX,
+                                        float gapPx, float maxBulgePx) {
+        return verticalArcLineX(t, anchorX, maxBulgePx)
+                - Math.max(0f, finiteOr(gapPx, 0f));
+    }
+
+    /** Displayed arc fill level: the parked floor stays clearly
+     *  visible as a short glowing segment (v2.7 screenshot: at rest
+     *  it was nearly invisible over satellite imagery), breathing
+     *  gently; moving levels pass through untouched. */
+    public static float arcFillDisplayLevel(float fill, float breathe01) {
+        float f = clamp(finiteOr(fill, 0.04f), 0f, 1f);
+        float floor = 0.075f + 0.025f * clamp(finiteOr(breathe01, 0f), 0f, 1f);
+        return clamp(Math.max(f, floor), 0f, 1f);
+    }
+
+    // ================= gauge arc (v2.7 original, restored v2.9) ====
+    /** Speed gauge arc, the original v2.7-and-earlier drawing the
+     *  rider asked to restore in v2.9 (v2.8's outward crescents are
+     *  gone): Android drawArc angles (0 east, 90 south, clockwise),
+     *  starting bottom-left at 135 degrees and sweeping 270 degrees
+     *  through west/north/east to bottom-right, gap at the bottom. */
+    public static final float GAUGE_START_DEG = 135f;
+    public static final float GAUGE_SWEEP_DEG = 270f;
+
+    /** Angle (deg) at speed ratio 0..1 along the gauge arc. */
+    public static float gaugeAngleAt(float ratio) {
+        return GAUGE_START_DEG + GAUGE_SWEEP_DEG
+                * clamp(finiteOr(ratio, 0f), 0f, 1f);
+    }
+
+    // ================= v2.4 outer-space background parallax =================
+    /** Background parallax gain as a fraction of the moon's travel:
+     *  far nebula 0.18, asteroid belt 0.30, near stars 0.41 — all well
+     *  below the moon itself (1.0) so depth reads without seasickness. */
+    public static float spaceParallaxGain(int layer) {
+        switch (Math.max(0, Math.min(2, layer))) {
+            case 0: return 0.18f;
+            case 1: return 0.30f;
+            default: return 0.41f;
+        }
+    }
+
+    /** Background offset {dxFracOfWidth, dyFracOfHeight} for a depth
+     *  layer: opposite the lean (world swings behind the moon), gain
+     *  scaled by layer. Invalid lean -> centred (idle drift is added
+     *  by the view). */
+    public static float[] spaceOffset(float leanDeg, float pitchDeg,
+                                      boolean valid, int layer) {
+        if (!valid) return new float[]{0f, 0f};
+        float g = spaceParallaxGain(layer);
+        float lean = clamp(leanDeg, -60f, 60f);
+        float n = lean / 60f;
+        float dx = -Math.signum(n) * (float) Math.pow(Math.abs(n), 0.85)
+                * MOON_MAX_DX_FRAC * g;
+        float dy = -clamp(pitchDeg, -40f, 40f) / 40f * 0.030f * g
+                - n * n * 0.010f * g;
+        return new float[]{dx, dy};
+    }
+
+    // ================= v2.4 tunnel light rings (classic + speed) =================
+    /** Tunnel-ring parameters {rateCyclesPerSec, alphaScale, widthScale}.
+     *  Parked: slow breathing pulse (0.10 cyc/s, faint). Accelerating:
+     *  rings spawn/expand faster and brighter like crossing a tunnel;
+     *  the envelope input makes them fade slowly after a light brake. */
+    public static float[] tunnelRingParams(float speedKmh, float accelKmhS,
+                                           float envelope) {
+        float env = clamp(finiteOr(envelope, 0f), 0f, 1f);
+        float spd = clamp(speedKmh, 0f, 110f) / 110f;
+        float acc = clamp(accelKmhS, 0f, 18f) / 18f;
+        float rate = 0.10f + 0.55f * spd + 0.55f * Math.max(env, acc);
+        float alpha = 0.30f + 0.70f * Math.max(env, spd * 0.8f);
+        float width = 0.75f + 0.85f * env;
+        return new float[]{rate, clamp(alpha, 0f, 1f), width};
+    }
+
+    /** Ring age 0..1 -> {radiusFrac of dial radius, alpha 0..1}: rings
+     *  are born just outside the number and expand past the dial,
+     *  fading as they grow (clear -> faint). */
+    public static float[] tunnelRingShape(float age) {
+        float a = clamp(finiteOr(age, 0f), 0f, 1f);
+        float radius = 0.42f + 1.55f * (float) Math.pow(a, 1.35);
+        float alpha = (float) Math.sin(Math.min(1f, a * 1.15f) * Math.PI)
+                * (1f - a * 0.55f);
+        return new float[]{radius, clamp(alpha, 0f, 1f)};
+    }
+
+    // ================= v2.4 average-speed sanity =================
+    /** Plausible moving average (km/h) from distance + moving time.
+     *  Denominator floor caps the result at 160 km/h even if the
+     *  moving clock is tiny (the v2.3 726 km/h bug: persisted trip
+     *  distance divided by a fresh session's few moving seconds);
+     *  result also never exceeds the recorded max by more than a
+     *  small sampling margin. */
+    public static double avgSpeedKmh(double distM, long movingMs,
+                                     double maxSpeedKmh) {
+        if (!(distM > 1) || movingMs < 1000) return 0;
+        double minMovingMs = distM / (160.0 / 3.6) * 1000.0;
+        double avg = distM / (Math.max(movingMs, minMovingMs) / 1000.0) * 3.6;
+        // v2.5: average must NEVER read above the recorded max
+        // (user screenshot: avg 4 > max 2). Hard clamp, no margin.
+        if (maxSpeedKmh > 0) avg = Math.min(avg, maxSpeedKmh);
+        return Math.min(avg, 160.0);
+    }
+
+    /** v2.5 display/storage reconciliation: trip distance can never
+     *  exceed total odometer. Returns {tripM, odoM} with odo raised
+     *  to at least trip (old data auto-corrected, nothing lost). */
+    public static double[] reconcileDistances(double tripM, double odoM) {
+        double trip = (tripM > 0 && tripM < 1e9) ? tripM : 0;
+        double odo = (odoM > 0 && odoM < 1e9) ? odoM : 0;
+        if (odo < trip) odo = trip;
+        return new double[]{trip, odo};
+    }
+
+    /** Display clamp for trip vs odo (belt and braces with storage
+     *  reconciliation): shown trip never exceeds shown odo. */
+    public static double displayTripM(double tripM, double odoM) {
+        double[] r = reconcileDistances(tripM, odoM);
+        return Math.min(r[0], r[1]);
+    }
+
+    /** True when persisted trip stats are internally impossible and
+     *  must be rebased (average clock reset) instead of displayed. */
+    public static boolean tripStatsImplausible(double distSinceBaseM,
+                                               long movingMs,
+                                               double maxSpeedKmh) {
+        if (movingMs < 0 || distSinceBaseM < 0) return true;
+        if (distSinceBaseM > 50 && movingMs < 1000) return true;
+        if (movingMs >= 1000) {
+            double raw = distSinceBaseM / (movingMs / 1000.0) * 3.6;
+            if (raw > 180) return true;
+            if (maxSpeedKmh > 1 && raw > maxSpeedKmh * 1.25 + 10) return true;
+        }
+        return false;
+    }
+
+    /** Acceleration readout, never "-0.0" (user screenshot v2.9). */
+    public static String fmtAccelKmhS(float accelKmhS) {
+        float a = accelKmhS;
+        if (!(a == a) || Math.abs(a) < 0.05f) a = 0f;
+        return String.format(java.util.Locale.US, "%+.1f km/h/s", a);
+    }
+
+    /** Derived drive-mode label for the 极速 style. */
+    public static String driveModeLabel(float speedKmh, float accelKmhS) {
+        if (accelKmhS <= -6f) return "制动";
+        if (accelKmhS >= 6f) return "加速";
+        if (speedKmh < 1f) return "驻车";
+        return "巡航";
+    }
+
+    /** Moon diameter as a fraction of screen height (v2.3 nominal):
+     *  smaller relative to the ring so it has room to travel, with the
+     *  speed ring drawn OUTSIDE the moon. */
+    public static final float MOON_DIAMETER_FRAC = 0.62f;
+    /** Effect-ring diameter as a fraction of screen height. The ring
+     *  is the hard boundary for moon/stars/glow/parallax. */
+    public static final float MOON_RING_DIAMETER_FRAC = 0.82f;
+    /** Max horizontal moon travel inside the ring, fraction of width
+     *  (v2.3: ~1.9x the v2.2 gain, nonlinear so small leans already
+     *  move the moon visibly; the view clamps it inside the ring). */
+    public static final float MOON_MAX_DX_FRAC = 0.068f;
+
+    /** Moon offset (in fractions of screen w/h) from lean/pitch.
+     *  Lean right -> the giant moon slides right along a pendulum arc
+     *  (dips as |lean| grows) and rolls; pitch moves it vertically a
+     *  little. Invalid lean (flat phone) -> centred.
+     *  Returns {dxFracOfWidth, dyFracOfHeight, rollDeg}. */
+    public static float[] moonOffset(float leanDeg, float pitchDeg, boolean valid) {
+        if (!valid) return new float[]{0f, 0f, 0f};
+        float lean = clamp(leanDeg, -60f, 60f);
+        float n = lean / 60f;
+        float dx = Math.signum(n)
+                * (float) Math.pow(Math.abs(n), 0.78) * MOON_MAX_DX_FRAC;
+        float dy = n * n * 0.034f + clamp(pitchDeg, -40f, 40f) / 40f * 0.030f;
+        return new float[]{dx, dy, lean * 0.95f};
+    }
+
+    /** Star parallax shift (px at 360dp height scale) opposite the lean. */
+    public static float starParallax(float leanDeg, boolean valid) {
+        if (!valid) return 0f;
+        return -clamp(leanDeg, -60f, 60f) / 60f * 56f;
+    }
+
+    /** Breathing-glow strength 0..1 bound to speed (classic style). */
+    public static float glowStrength(float speedKmh, float maxKmh) {
+        return 0.15f + 0.85f * clamp(speedKmh / Math.max(20f, maxKmh), 0f, 1f);
+    }
+
+    /** Base central-number size as a fraction of arc radius (v2.3:
+     *  ~1.35-1.5x the v2.2 factors 0.76/0.84/0.76). */
+    public static float numberSizeFactor(int style) {
+        switch (clampStyle(style)) {
+            case STYLE_SPEED: return 0.92f;
+            case STYLE_CLASSIC: return 1.00f;
+            default: return 1.02f; // moon: ring outside moon frees centre
+        }
+    }
+
+    /** Fitted number size (px) for a digit count: monospace digits are
+     *  ~0.62em wide; width is capped at 1.58r so three digits never
+     *  overflow the dial or touch the tick labels. */
+    public static float fittedNumberSize(float r, int style, int chars) {
+        float base = numberSizeFactor(style) * Math.max(1f, r);
+        float cap = 1.58f * Math.max(1f, r)
+                / (Math.max(1, chars) * 0.62f);
+        return Math.min(base, cap);
+    }
+
+    /** 极速 number growth with speed: 1.0 parked -> 1.20 at 90+ km/h,
+     *  monotonic and capped so it never overflows. */
+    public static float speedNumberScale(float speedKmh) {
+        float f = clamp(speedKmh, 0f, 90f) / 90f;
+        return 1f + 0.20f * (float) Math.pow(f, 0.9);
+    }
+
+    /** 极速 italic skew grows with speed: -0.08 parked -> -0.32 fast. */
+    public static float speedSkew(float speedKmh) {
+        return -(0.08f + 0.24f * clamp(speedKmh, 0f, 90f) / 90f);
+    }
+
+    /** 极速 number jitter amplitude in px: grows with speed and
+     *  acceleration, hard-capped at 3*scale (~3dp), zero parked. */
+    public static float speedJitterAmp(float speedKmh, float accelKmhS,
+                                       float scale) {
+        float sc = Math.max(0.2f, finiteOr(scale, 1f));
+        float bySpeed = (float) Math.pow(clamp(speedKmh, 0f, 95f) / 95f, 1.4)
+                * 2.2f;
+        float byAccel = clamp(accelKmhS, 0f, 20f) / 20f * 0.8f;
+        float amp = (bySpeed + byAccel) * sc;
+        if (speedKmh < 2f && accelKmhS < 2f) return 0f;
+        return Math.min(3f * sc, amp);
+    }
+
+    /** Demo ride profile, 30 s loop. Returns
+     *  {speedKmh, leanDeg, pitchDeg, accelKmhS, headingDeg}.
+     *  Launch 0->66, cruise S-curves, LIGHT brake 66->52 (effect
+     *  afterglow barely fades), re-accelerate to 72, HARD brake to 16
+     *  (effect decays fast but smoothly), accelerate again, stop.
+     *  Pure function of t; never touches real trip/odo. */
+    public static float[] demoAt(double tSec) {
+        double t = tSec % 30.0;
+        if (t < 0) t += 30.0;
+        double speed, accel;
+        if (t < 5) {           // launch
+            double u = t / 5.0;
+            speed = 66 * (1 - Math.pow(1 - u, 2.2));
+            accel = 66 * 2.2 * Math.pow(1 - u, 1.2) / 5.0;
+        } else if (t < 11) {   // cruise + curves
+            speed = 66 + 4 * Math.sin((t - 5) * 0.9);
+            accel = 3.6 * Math.cos((t - 5) * 0.9);
+        } else if (t < 13) {   // LIGHT brake: gentle squeeze
+            double u = (t - 11) / 2.0;
+            speed = 66 - 14 * (u * u * (3 - 2 * u));
+            accel = -14 * 6 * u * (1 - u) / 2.0;   // peak -10.5, avg -7
+        } else if (t < 17) {   // re-accelerate: afterglow surges back
+            double u = (t - 13) / 4.0;
+            speed = 52 + 20 * (1 - Math.pow(1 - u, 2.0));
+            accel = 20 * 2.0 * (1 - u) / 4.0;
+        } else if (t < 20) {   // HARD brake
+            double u = (t - 17) / 3.0;
+            speed = 72 - 56 * (u * u * (3 - 2 * u));
+            accel = -56 * 6 * u * (1 - u) / 3.0;   // peak -28
+        } else if (t < 25) {   // accelerate again
+            double u = (t - 20) / 5.0;
+            speed = 16 + 42 * (1 - Math.pow(1 - u, 2.0));
+            accel = 42 * 2.0 * (1 - u) / 5.0;
+        } else {               // roll to stop
+            double u = (t - 25) / 5.0;
+            speed = 58 * Math.pow(1 - u, 1.6);
+            accel = -58 * 1.6 * Math.pow(1 - u, 0.6) / 5.0;
+        }
+        double lean = 0;
+        if (t >= 5 && t < 11) lean = 34 * Math.sin((t - 5) * Math.PI / 3.0);
+        else if (t >= 13 && t < 17) lean = 18 * Math.sin((t - 13) * Math.PI / 2.0);
+        else if (t >= 20 && t < 25) lean = 14 * Math.sin((t - 20) * Math.PI / 2.5);
+        double pitch = accel * 0.35;
+        double heading = (40 + t * 9) % 360;
+        return new float[]{(float) Math.max(0, speed), (float) lean,
+                (float) pitch, (float) accel, (float) heading};
+    }
+
+    /** v2.5 map-page demo: simulated position along the demo profile.
+     *  Integrates demoAt speed/heading from the base point (real last
+     *  fix when available) so the self marker drives a believable
+     *  arc on the map and the camera can follow it. Pure function;
+     *  demo data never touches trip/odo/history.
+     *  Returns {lat, lon, headingDeg, speedKmh}. */
+    public static double[] demoTrackAt(double tSec, double baseLat,
+                                       double baseLon) {
+        double t = tSec % 30.0;
+        if (t < 0) t += 30.0;
+        double lat = baseLat, lon = baseLon;
+        double step = 0.25;
+        for (double s = 0; s < t; s += step) {
+            float[] d = demoAt(s + step / 2);
+            double distM = d[0] / 3.6 * Math.min(step, t - s);
+            double hdg = Math.toRadians(d[4]);
+            lat += distM * Math.cos(hdg) / 111320.0;
+            double cosLat = Math.max(0.2, Math.cos(Math.toRadians(lat)));
+            lon += distM * Math.sin(hdg) / (111320.0 * cosLat);
+        }
+        float[] now = demoAt(t);
+        return new double[]{lat, lon, now[4], now[0]};
+    }
+
+    // ================= v2.1: forward particle tunnel / gesture / layout =================
+    /** Particle density level: 0 低 1 中 2 高（默认） 3 极致. */
+    public static final String[] PARTICLE_LEVEL_NAMES = {"低", "中", "高", "极致"};
+    public static final int PARTICLE_POOL = 2400;
+    /** Pool split by layer: background dust / wave band / foreground beams. */
+    public static final int[] PARTICLE_LAYER_POOL = {800, 1100, 500};
+    public static int clampParticleLevel(int l) { return Math.max(0, Math.min(3, l)); }
+
+    /** Fraction of the pool a level may use at full intensity. */
+    public static float particleLevelFactor(int level) {
+        switch (clampParticleLevel(level)) {
+            case 0: return 0.30f;
+            case 1: return 0.58f;
+            case 3: return 1.00f;
+            default: return 0.82f; // 高
+        }
+    }
+
+    /** Visible particle counts per layer {dust, wave, foreground}.
+     *  Cruise still flows (a few hundred), hard acceleration at 高 is
+     *  ~1600+, 极致 approaches the full 2400 pool. Braking contracts the
+     *  field (fewer, red). quality 0..1 is the adaptive frame-time scale. */
+    public static int[] particleLayerCounts(float intensity, float brake,
+                                            int level, float quality) {
+        float i = clamp(intensity, 0f, 1f);
+        float b = clamp(brake, 0f, 1f);
+        float f = particleLevelFactor(level) * clamp(quality, 0.25f, 1f);
+        float dust = 0.30f + 0.70f * i;                    // always some depth
+        float wave = 0.16f + 0.84f * (float) Math.pow(i, 0.8);
+        float fore = (float) Math.pow(i, 1.6);              // beams only when surging
+        float contract = 1f - 0.45f * b;
+        return new int[]{
+                Math.round(PARTICLE_LAYER_POOL[0] * dust * f * contract),
+                Math.round(PARTICLE_LAYER_POOL[1] * wave * f * contract),
+                Math.round(PARTICLE_LAYER_POOL[2] * fore * f * contract)};
+    }
+
+    public static int particleTotal(int[] counts) {
+        return counts[0] + counts[1] + counts[2];
+    }
+
+    /** Wave-lane vertical offset, in fractions of screen height.
+     *  u = horizontal progress 0..1, phase advances with flow, lane is a
+     *  per-particle phase. Amplitude grows with intensity so bands surge
+     *  like layered waves instead of a flat starfield. */
+    public static float waveOffset(float u, float phase, float lane,
+                                   float intensity, int layer) {
+        // Long wavelength (2.2 cycles across the screen) + larger
+        // amplitude so the four bands read as layered waves, not noise.
+        // Callers pass a per-BAND lane phase (shared by every particle
+        // in the band) so particles gather along the sine crest.
+        float amp = (layer == 0 ? 0.014f : layer == 1 ? 0.066f : 0.082f)
+                * (0.35f + 0.65f * clamp(intensity, 0f, 1f));
+        double a = (u * 2.2 - phase) * Math.PI * 2 + lane;
+        double b = (u * 4.7 - phase * 1.7) * Math.PI * 2 + lane * 1.3;
+        return (float) (amp * (0.78 * Math.sin(a) + 0.22 * Math.sin(b)));
+    }
+
+    /** Horizontal flow speed (screen widths / second) bound to speed+accel. */
+    public static float particleFlow(float speedKmh, float intensity, float brake) {
+        float v = 0.05f + clamp(speedKmh, 0f, 160f) / 420f
+                + clamp(intensity, 0f, 1f) * 0.85f;
+        return v * (1f - 0.55f * clamp(brake, 0f, 1f));
+    }
+
+    /** Adaptive quality: step down fast when frames run long, recover
+     *  slowly. frameMs is an EMA of frame interval. Returns 0.3..1. */
+    public static float adaptiveQuality(float quality, float frameMs) {
+        float q = clamp(quality, 0.3f, 1f);
+        if (frameMs > 26f) q -= 0.12f;
+        else if (frameMs > 20f) q -= 0.05f;
+        else if (frameMs < 17.5f) q += 0.02f;
+        return clamp(q, 0.3f, 1f);
+    }
+
+    /** Shockwave ring: age 0..1 -> {radiusFrac of height, alpha 0..1}. */
+    public static float[] shockwave(float age) {
+        float a = clamp(age, 0f, 1f);
+        float ease = 1f - (1f - a) * (1f - a);
+        return new float[]{0.10f + ease * 0.85f, (1f - a) * (1f - a)};
+    }
+
+    /** Forward-facing particle tunnel projection. depth 0 is the
+     *  vanishing point behind the speed dial, depth 1 is at/past the
+     *  screen edge nearest the viewer. Returns {radiusFracOfMax,
+     *  sizeScale, alphaScale}; radius grows super-linearly so particles
+     *  accelerate outward toward the viewer, never sideways. */
+    public static float[] tunnelProjection(float depth) {
+        float d = clamp(depth, 0f, 1f);
+        float radius = (float) Math.pow(d, 1.72);
+        float size = 0.22f + 2.35f * d * d;
+        float alpha = clamp(d * 5f, 0f, 1f) * (1f - 0.18f * d);
+        return new float[]{radius, size, alpha};
+    }
+
+    /** Depth of the trail tail for a tunnel particle: trails lengthen
+     *  as the particle approaches the viewer / intensity rises. */
+    public static float tunnelTrailDepth(float depth, float intensity,
+                                         float speedFactor) {
+        float d = clamp(depth, 0f, 1f);
+        float len = (0.018f + 0.105f * clamp(intensity, 0f, 1f))
+                * clamp(speedFactor, 0.4f, 2.2f) * (0.25f + d);
+        return Math.max(0f, d - len);
+    }
+
+    /** Map-page bottom chrome rectangles {dockL,dockT,dockR,dockB,
+     *  followL,followT,followR,followB, loadCx,loadT,loadB,
+     *  attrR,attrT,attrB}. Dock is confined to the visible map area
+     *  (left of cabin) and inside safe insets; follow/loading sit in
+     *  the row above the dock and attribution above loading, so the
+     *  three can never overlap the dock or each other vertically. */
+    public static float[] mapBottomChrome(float w, float h, float cabinInset,
+                                          float safeL, float safeR,
+                                          float safeB, float dp) {
+        float W = finiteOr(w, 2048f), H = finiteOr(h, 930f);
+        float d = Math.max(1f, finiteOr(dp, 2.625f));
+        float sl = clamp(finiteOr(safeL, 0f), 0f, W * 0.25f);
+        float sr = clamp(finiteOr(safeR, 0f), 0f, W * 0.25f);
+        float sb = clamp(finiteOr(safeB, 0f), 0f, H * 0.25f);
+        float visibleR = W - sr - Math.max(0f, finiteOr(cabinInset, 0f));
+        float dockL = sl + 12f * d;
+        float dockR = Math.max(dockL + 240f * d, visibleR - 8f * d);
+        dockR = Math.min(dockR, W - sr - 8f * d);
+        float dockB = H - sb - 10f * d;
+        float dockT = dockB - 72f * d;
+        float followL = dockL;
+        float followR = followL + 104f * d;
+        float followB = dockT - 10f * d;
+        float followT = followB - 38f * d;
+        float loadB = followB;
+        float loadT = loadB - 30f * d;
+        float loadCx = Math.max((dockL + dockR) / 2f,
+                followR + 150f * d);
+        loadCx = Math.min(loadCx, dockR - 80f * d);
+        float attrR = dockR;
+        float attrB = loadT - 6f * d;
+        float attrT = attrB - 20f * d;
+        return new float[]{dockL, dockT, dockR, dockB,
+                followL, followT, followR, followB,
+                loadCx, loadT, loadB, attrR, attrT, attrB};
+    }
+
+    public static float finiteOr(float v, float fallback) {
+        return (Float.isNaN(v) || Float.isInfinite(v)) ? fallback : v;
+    }
+
+    // ---- tap-to-reveal gesture ----
+    public static final float TAP_SLOP_DP = 14f;
+    public static final long TAP_MAX_MS = 350L;
+    /** A tap is short and nearly stationary; map drags/pinches are not. */
+    public static boolean isTap(float downX, float downY, float upX, float upY,
+                                long downMs, long upMs, float slopPx) {
+        long dt = upMs - downMs;
+        if (dt < 0 || dt > TAP_MAX_MS) return false;
+        float dx = upX - downX, dy = upY - downY;
+        return dx * dx + dy * dy <= slopPx * slopPx;
+    }
+
+    /** Responsive dashboard layout for any landscape size + safe insets.
+     *  Returns {cx, cy, radius, scale, leftX, rightX, bottomBarY} in px.
+     *  Scale is bound by BOTH dimensions so wide/short screens cannot push
+     *  side parameters into the arc or off-screen. */
+    public static float[] dashLayout(float w, float h, float safeL, float safeR,
+                                     float safeT, float safeB, float menuFrac) {
+        float W = Math.max(320f, finiteOr(w, 2048f));
+        float H = Math.max(240f, finiteOr(h, 930f));
+        float sl = clamp(finiteOr(safeL, 0f), 0f, W * 0.30f);
+        float sr = clamp(finiteOr(safeR, 0f), 0f, W * 0.30f);
+        float st = clamp(finiteOr(safeT, 0f), 0f, H * 0.30f);
+        float sb = clamp(finiteOr(safeB, 0f), 0f, H * 0.30f);
+        float aw = Math.max(320f, W - sl - sr);
+        float ah = Math.max(240f, H - st - sb);
+        float s = Math.min(ah / 360f, aw / 820f);
+        if (!(s > 0.2f) || Float.isInfinite(s)) s = 1f;
+        float menu = clamp(finiteOr(menuFrac, 0f), 0f, 1f);
+        float cx = sl + aw / 2f;
+        // v2.3: bigger dial. The arc gap is at the bottom (45..135 deg
+        // has no stroke), so the radius is bound by the top reserve
+        // (compass strip) and by the legend/bottom-bar clearance, not
+        // by a full circle. When the dock opens the instrument shifts
+        // up and shrinks so compass + odometer stay ABOVE the dock.
+        float cy = st + ah * (0.515f - 0.075f * menu);
+        float r = Math.min(ah * (0.355f - 0.050f * menu), aw * 0.235f);
+        float margin = Math.max(18f * s, aw * 0.022f);
+        float leftX = sl + margin;
+        float rightX = sl + aw - margin;
+        float bottomY = st + ah - (36f + 78f * menu) * s;
+        r = Math.min(r, (cy - st - 58f * s) / 1.06f);
+        r = Math.min(r, (bottomY - 14f * s - cy) / 0.88f);
+        if (!(r > 20f) || Float.isInfinite(r)) r = Math.min(aw, ah) * 0.30f;
+        cx = clamp(cx, sl + 40f, sl + aw - 40f);
+        cy = clamp(cy, st + 40f, st + ah - 40f);
+        bottomY = clamp(bottomY, st + ah * 0.55f, st + ah - 8f * s);
+        return new float[]{cx, cy, Math.max(60f, r), s, leftX, rightX, bottomY};
+    }
+
+    /** Side-card column layout (v2.10): three cards per side with a
+     *  guaranteed gap, fitted between the top pills and the bottom
+     *  odometer bar. Previously card height was fixed at 62s while
+     *  row pitch was 0.165*ah, so on the user's 2048x930 phone the
+     *  cards overlapped each other (right 航向/海拔/G值 stack).
+     *  Returns {firstCardTop, pitch, cardHeight, gap} in px, all
+     *  relative to the safe-area top. Card height shrinks to fit;
+     *  pitch is always cardHeight + gap, so overlap is impossible. */
+    public static float[] sideCardLayout(float ah, float s,
+                                         float menuFrac, float bottomBarYRel) {
+        float menu = clamp(finiteOr(menuFrac, 0f), 0f, 1f);
+        float top = Math.max(86f * s, ah * (0.225f - 0.015f * menu));
+        float bottomLimit = bottomBarYRel - 22f * s;
+        float gap = Math.max(8f * s, ah * 0.013f);
+        float avail = Math.max(120f * s, bottomLimit - top);
+        float cardH = Math.min(60f * s, (avail - 2f * gap) / 3f);
+        cardH = Math.max(40f * s, cardH);
+        float pitch = cardH + gap;
+        return new float[]{top, pitch, cardH, gap};
+    }
+
+    /** Width available for a side parameter block without touching the arc. */
+    public static float sideBlockWidth(float cx, float r, float edgeX, boolean left) {
+        float arcEdge = left ? cx - r * 1.30f : cx + r * 1.30f;
+        return Math.max(40f, left ? arcEdge - edgeX : edgeX - arcEdge);
+    }
+
+    // ================= v2.13 map chrome layout =================
+    /** Module rect indices for {@link #mapChromeLayout}. Rects are
+     *  {left, top, right, bottom} in px; an all-zero rect means the
+     *  module does not exist in that layout/tier. */
+    public static final int CH_COMPASS = 0, CH_CHIPS = 1, CH_HEADING = 2,
+            CH_TIME = 3, CH_BATT = 4, CH_DISC = 5, CH_ARC = 6,
+            CH_CONTROL = 7, CH_FOLLOW = 8, CH_ADDRESS = 9, CH_DOCK = 10,
+            CH_TRAFFIC = 11, CH_BANNER = 12, CH_CABIN = 13,
+            CH_SOURCE = 14, CH_OSMBANNER = 15, CH_NIGHT = 16,
+            CH_COUNT = 17;
+
+    /** One computed map-page chrome layout: every module rect plus
+     *  the vertical-arc parameters the scatter view draws from. */
+    public static final class MapChrome {
+        public final float[][] r = new float[CH_COUNT][4];
+        public float unit;          // s = h/360 drawing unit
+        public float arcAnchorX;    // arc line end x (middle bulges +26s)
+        public float arcTop, arcBottom, arcItemH, arcItemW, arcGap;
+    }
+
+    private static void setRect(MapChrome c, int i,
+                                float l, float t, float r, float b) {
+        c.r[i][0] = l; c.r[i][1] = t; c.r[i][2] = r; c.r[i][3] = b;
+    }
+
+    /**
+     * v2.13 unified map-page chrome geometry (user screenshot: in
+     * scattered-full the vertical arc collided with the zoom/回到我
+     * column, the top capsules pressed the arc, the heading capsule
+     * sat on the speed disc, follow/address squeezed the dock).
+     * One pure function now places every module for cabin/scatter x
+     * full/minimal so the activity, map pane and scatter view share
+     * a single source of truth; desktop tests assert pairwise
+     * non-overlap inside the safe area at common landscape sizes.
+     *
+     * Scattered-full zones: top information band (compass, chips,
+     * heading, clock, battery/GPS — widths scale to fit), speed
+     * disc left below the band, follow + address on their own row
+     * above the dock, vertical arc module left of the control
+     * column, and the zoom/回到我 column swapped to the far right
+     * edge (the rider's request) with a clear gap to the arc line
+     * and its ticks. The arc keeps its v2.9 ")" inward opening.
+     *
+     * controlRightPx is the control column's right edge (scatter:
+     * near the right screen edge; cabin: just left of the cabin) —
+     * the activity interpolates it during the cabin<->scatter
+     * transition so the column glides instead of jumping.
+     */
+    public static MapChrome mapChromeLayout(
+            float w, float h, float safeL, float safeT, float safeR,
+            float safeB, float density, boolean scatter, boolean minimal,
+            boolean gaode, float cabinW, float controlRightPx) {
+        MapChrome c = new MapChrome();
+        w = Math.max(320f, finiteOr(w, 320f));
+        h = Math.max(240f, finiteOr(h, 240f));
+        safeL = Math.max(0f, finiteOr(safeL, 0f));
+        safeT = Math.max(0f, finiteOr(safeT, 0f));
+        safeR = Math.max(0f, finiteOr(safeR, 0f));
+        safeB = Math.max(0f, finiteOr(safeB, 0f));
+        float dp = clamp(finiteOr(density, 2f), 0.75f, 4f);
+        float s = c.unit = Math.max(1.6f, h / 360f);
+        float marginL = safeL + 12f * s;
+        float marginR = w - safeR - 12f * s;
+        float top = safeT + 8f * dp;
+        float bandH = 40f * dp;
+        float bandBottom = top + bandH;
+        float dockTop = h - safeB - 82f * dp;
+        float gap = 8f * dp;
+
+        // dock: full width in scatter, visible-area width in cabin.
+        // Minimal tier has no dock rect: it only peeks transiently
+        // (entry / double-tap) over the bottom edge by design.
+        if (!minimal) {
+            float dockRight = scatter ? w - safeR - 16f * dp
+                    : controlRightPx;
+            setRect(c, CH_DOCK, safeL + 18f * dp, dockTop,
+                    dockRight, h - safeB - 10f * dp);
+        }
+
+        // control column （缩放 +/- over 回到我）: far right edge in
+        // scatter, just left of the cabin in cabin layout; vertically
+        // centred but clamped clear of the top band and the dock
+        float ctlW = 96f * dp, ctlH = 142f * dp;
+        float ctlRight = clamp(finiteOr(controlRightPx, marginR),
+                marginL + ctlW, w - safeR - 4f * dp);
+        float ctlTop = clamp((h - ctlH) / 2f, bandBottom + 10f * s,
+                Math.max(bandBottom + 10f * s, dockTop - 10f * s - ctlH));
+        if (!minimal)
+            setRect(c, CH_CONTROL, ctlRight - ctlW, ctlTop, ctlRight,
+                    ctlTop + ctlH);
+
+        if (!scatter) {
+            // ---- cabin layout: data lives inside the cabin ----
+            float cabinLeft = w - safeR - 10f * dp - Math.max(0f, cabinW);
+            setRect(c, CH_CABIN, cabinLeft, safeT + 10f * dp,
+                    w - safeR - 10f * dp, h - safeB - 10f * dp);
+            if (!minimal) {
+                topBand(c, marginL, ctlRight, top, bandH, gap, dp, s,
+                        gaode, false);
+                float folW = 118f * dp, folH = 40f * dp;
+                setRect(c, CH_FOLLOW, marginL, dockTop - 10f * s - folH,
+                        marginL + folW, dockTop - 10f * s);
+            }
+            trafficRects(c, marginL, ctlRight, minimal
+                    ? safeT + 12f * s : bandBottom + 10f * s, dp, s);
+            return c;
+        }
+
+        if (minimal) {
+            // ---- scatter minimal: speed disc + vertical arc only ----
+            float bottomMin = h - safeB - 14f * s;
+            float d = Math.min(176f * s,
+                    (bottomMin - (safeT + 10f * s)) * 0.66f);
+            d = Math.max(90f * s, d);
+            float cy = clamp(h * 0.52f, safeT + 62f * s + d / 2f,
+                    bottomMin - d / 2f);
+            setRect(c, CH_DISC, marginL, cy - d / 2f,
+                    marginL + d, cy + d / 2f);
+            arcModule(c, marginR - 38f * s, safeT + 12f * s, bottomMin,
+                    8, s);
+            trafficRects(c, marginL + d, c.r[CH_ARC][0],
+                    safeT + 12f * s, dp, s);
+            return c;
+        }
+
+        // ---- scatter full ----
+        topBand(c, marginL, marginR, top, bandH, gap, dp, s, gaode, true);
+
+        // follow + address share their own row above the dock
+        float folW = 118f * dp, folH = 40f * dp;
+        float rowBottom = dockTop - 10f * s;
+        setRect(c, CH_FOLLOW, marginL, rowBottom - folH,
+                marginL + folW, rowBottom);
+
+        // speed disc below the top band, clear of heading + follow
+        float discTopLimit = bandBottom + 12f * s;
+        float discBottomLimit = rowBottom - folH - 10f * s;
+        float d = Math.min(164f * s, discBottomLimit - discTopLimit);
+        d = Math.max(90f * s, d);
+        float cy = clamp(h * 0.47f, discTopLimit + d / 2f,
+                discBottomLimit - d / 2f);
+        setRect(c, CH_DISC, marginL, cy - d / 2f, marginL + d, cy + d / 2f);
+
+        // vertical arc left of the control column: anchor leaves room
+        // for the 26s bulge + 11s ticks + a clear gap to the column
+        float anchor = (ctlRight - ctlW) - 51f * s;
+        arcModule(c, anchor, bandBottom + 12f * s, rowBottom, 6, s);
+
+        // address · weather between disc and arc, same row as follow
+        float addrH = 36f * s;
+        float addrLeft = marginL + d + 16f * s;
+        float addrRight = c.r[CH_ARC][0] - 16f * s;
+        // narrow tall-aspect screens: capsule shrinks, text fits
+        // inside it (never forced wider into the arc module)
+        if (addrRight < addrLeft + 60f * s) addrRight = addrLeft + 60f * s;
+        setRect(c, CH_ADDRESS, addrLeft, rowBottom - addrH,
+                addrRight, rowBottom);
+
+        trafficRects(c, marginL + d, c.r[CH_ARC][0],
+                bandBottom + 10f * s, dp, s);
+        return c;
+    }
+
+    /** Top information band. Scatter-full carries compass, chips,
+     *  heading, clock and battery/GPS capsules (fallback map: banner,
+     *  source, heading, clock, battery, night); cabin-full only the
+     *  map controls. Desired widths scale down together when the
+     *  band is narrower than the sum, so items never overlap. */
+    private static void topBand(MapChrome c, float left, float right,
+                                float top, float bandH, float gap,
+                                float dp, float s, boolean gaode,
+                                boolean scatter) {
+        int[] idx;
+        float[] want;
+        if (scatter && gaode) {
+            idx = new int[]{CH_COMPASS, CH_CHIPS, CH_HEADING, CH_TIME,
+                    CH_BATT};
+            want = new float[]{46f * dp, 174f * dp, 118f * s, 176f * s,
+                    260f * s};
+        } else if (scatter) {
+            idx = new int[]{CH_OSMBANNER, CH_SOURCE, CH_HEADING, CH_TIME,
+                    CH_BATT, CH_NIGHT};
+            want = new float[]{132f * dp, 112f * dp, 118f * s, 176f * s,
+                    260f * s, 76f * dp};
+        } else if (gaode) {
+            idx = new int[]{CH_COMPASS, CH_CHIPS};
+            want = new float[]{46f * dp, 174f * dp};
+        } else {
+            idx = new int[]{CH_OSMBANNER, CH_SOURCE, CH_NIGHT};
+            want = new float[]{132f * dp, 112f * dp, 76f * dp};
+        }
+        float sum = gap * (idx.length - 1);
+        for (float v : want) sum += v;
+        float avail = Math.max(80f, right - left);
+        float scale = Math.min(1f, avail / sum);
+        float x = left;
+        for (int i = 0; i < idx.length; i++) {
+            float iw = want[i] * scale;
+            // last item right-aligns when there is slack
+            float ix = (i == idx.length - 1 && scale >= 1f)
+                    ? right - iw : x;
+            setRect(c, idx[i], ix, top, ix + iw, top + bandH);
+            x += iw + gap;
+        }
+    }
+
+    /** Vertical arc module bounding rect + capsule metrics. The arc
+     *  line ends anchor at anchorX, middle bulges 26s right, ticks
+     *  reach 11s further; capsules (172s wide) stagger inside it. */
+    private static void arcModule(MapChrome c, float anchorX,
+                                  float availTop, float availBottom,
+                                  int n, float s) {
+        float gap = 5f * s;
+        float itemH = Math.min(38f * s,
+                (availBottom - availTop - (n - 1) * gap) / n);
+        itemH = Math.max(24f * s, itemH);
+        float totalH = n * itemH + (n - 1) * gap;
+        float arcTop = clamp((availTop + availBottom - totalH) / 2f,
+                availTop, Math.max(availTop, availBottom - totalH));
+        c.arcAnchorX = anchorX;
+        c.arcTop = arcTop;
+        c.arcBottom = arcTop + totalH;
+        c.arcItemH = itemH;
+        c.arcItemW = 172f * s;
+        c.arcGap = gap;
+        setRect(c, CH_ARC, anchorX - 188f * s, arcTop - 6f * s,
+                anchorX + 39f * s, c.arcBottom + 6f * s);
+    }
+
+    /** Traffic-light card + demo banner stacked in the free band
+     *  between the disc/cabin and the arc/control column. Widths
+     *  clamp to the band so they can never touch either side. */
+    private static void trafficRects(MapChrome c, float freeLeft,
+                                     float freeRight, float top,
+                                     float dp, float s) {
+        float freeW = Math.max(80f, freeRight - freeLeft - 16f * s);
+        float tw = Math.min(190f * dp, freeW);
+        float cx = (freeLeft + freeRight) / 2f;
+        setRect(c, CH_TRAFFIC, cx - tw / 2f, top, cx + tw / 2f,
+                top + 46f * dp);
+        float bw = Math.min(184f * dp, freeW);
+        float bTop = top + 46f * dp + 8f * s;
+        setRect(c, CH_BANNER, cx - bw / 2f, bTop, cx + bw / 2f,
+                bTop + 32f * dp);
+    }
+}

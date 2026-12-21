@@ -1,0 +1,630 @@
+package com.xiaonongxingchen.emotodash;
+
+/**
+ * Music mini-page pure logic (v2.11), desktop-tested.
+ *
+ * Gesture: a decisive horizontal swipe starting on the speed card
+ * (cabin) / speed disc (scatter) opens the music page (swipe left);
+ * swiping right on the music page returns. Vertical moves, slow
+ * drags and map pans must never trigger it.
+ *
+ * Lyrics: only ever text that actually exists — MediaMetadata lyric
+ * fields or the current lyric line the playing app itself puts in
+ * its notification. Nothing is fetched, guessed or fabricated; when
+ * neither exists the UI shows 「暂无歌词」.
+ */
+public final class MusicState {
+    private MusicState() {}
+
+    // ---------- swipe classification ----------
+    public static final int SWIPE_NONE = 0, SWIPE_LEFT = 1, SWIPE_RIGHT = 2;
+    /** Minimum horizontal travel (dp) for a page swipe. */
+    public static final float SWIPE_MIN_DP = 40f;
+    /** Horizontal must dominate vertical by this factor. */
+    public static final float SWIPE_DOMINANCE = 1.6f;
+    /** Slower than this is a drag, not a page swipe. */
+    public static final long SWIPE_MAX_MS = 700;
+
+    /**
+     * Classify a touch stream as a page swipe.
+     * @param dxPx total horizontal travel (up - down), px
+     * @param dyPx total vertical travel, px
+     * @param durationMs down->now duration
+     * @param dpPx pixels per dp
+     */
+    public static int classifySwipe(float dxPx, float dyPx,
+                                    long durationMs, float dpPx) {
+        if (dpPx <= 0) return SWIPE_NONE;
+        if (durationMs < 0 || durationMs > SWIPE_MAX_MS) return SWIPE_NONE;
+        float adx = Math.abs(dxPx), ady = Math.abs(dyPx);
+        if (adx < SWIPE_MIN_DP * dpPx) return SWIPE_NONE;
+        if (adx < ady * SWIPE_DOMINANCE) return SWIPE_NONE;
+        return dxPx < 0 ? SWIPE_LEFT : SWIPE_RIGHT;
+    }
+
+    // ---------- v2.12 follow-finger page drag ----------
+    /** Horizontal travel (dp) that commits a page change on release. */
+    public static final float DRAG_COMMIT_DP = 40f;
+    /** Travel (dp) before a touch on the speed card/disc/music page
+     *  becomes a page drag (below this it is still a tap/long-press). */
+    public static final float DRAG_START_DP = 10f;
+    public static final int DECIDE_OPEN = 1, DECIDE_CLOSE = 2;
+
+    /** True once a touch stream is a horizontal page drag: enough
+     *  travel and clearly horizontal, so taps, long-presses and
+     *  vertical drags never start one. Slow drags DO start (the page
+     *  follows the finger); the commit decision happens on release. */
+    public static boolean isPageDragStart(float dxPx, float dyPx,
+                                          float dpPx) {
+        if (dpPx <= 0) return false;
+        float adx = Math.abs(dxPx), ady = Math.abs(dyPx);
+        return adx >= DRAG_START_DP * dpPx
+                && adx >= ady * 1.2f;
+    }
+
+    /** Music-page openness 0..1 while dragging: base 0 (closed,
+     *  swipe left opens) or 1 (open, swipe right closes), moved by
+     *  dx over the full page travel, clamped. */
+    public static float dragFraction(boolean baseOpen, float dxPx,
+                                     float travelPx) {
+        if (travelPx <= 0) return baseOpen ? 1f : 0f;
+        float f = (baseOpen ? 1f : 0f) - dxPx / travelPx;
+        return f < 0f ? 0f : f > 1f ? 1f : f;
+    }
+
+    /** Release decision: commit past DRAG_COMMIT_DP in the page
+     *  direction, or past half-open; a quick flick commits with
+     *  less travel. Otherwise revert to the base page (slow drag
+     *  halfway and release bounces back). */
+    public static int dragDecision(boolean baseOpen, float dxPx,
+                                   long durationMs, float dpPx,
+                                   float fraction) {
+        float dxDp = dpPx > 0 ? dxPx / dpPx : 0f;
+        boolean flick = durationMs > 0 && durationMs <= 280
+                && Math.abs(dxDp) >= 24f;
+        if (!baseOpen) {
+            return (dxDp <= -DRAG_COMMIT_DP || fraction >= 0.5f
+                    || (flick && dxDp < 0)) ? DECIDE_OPEN : DECIDE_CLOSE;
+        }
+        return (dxDp >= DRAG_COMMIT_DP || fraction <= 0.5f
+                || (flick && dxDp > 0)) ? DECIDE_CLOSE : DECIDE_OPEN;
+    }
+
+    /** v2.12 touch ownership: a touch starting on an essential
+     *  module (cabin / speed disc / arc / music page) is consumed
+     *  by the app and must never reach the Gaode map — except a
+     *  press on a music button, which the music view itself
+     *  consumes (still never the map). */
+    public static boolean consumeZoneTouch(boolean onEssentialZone,
+                                           boolean onMusicButton) {
+        return onEssentialZone && !onMusicButton;
+    }
+
+    /** While the music page is open, dragging, or still animating
+     *  out, secondary modules (chips/follow/zoom/dock/capsules)
+     *  stay hidden so nothing overlaps the page or speed pill. */
+    public static boolean secondaryHiddenForMusic(boolean musicOpen,
+                                                  boolean dragging,
+                                                  float musicT) {
+        return musicOpen || dragging || musicT > 0.01f;
+    }
+
+    // ---------- playback progress ----------
+    /** Current position extrapolated from the last PlaybackState
+     *  report; clamped to [0, duration] when duration is known. */
+    public static long positionAt(long basePosMs, float speed,
+                                  long baseAtMs, long nowMs,
+                                  long durationMs) {
+        long pos = basePosMs;
+        if (speed > 0 && nowMs > baseAtMs)
+            pos += (long) ((nowMs - baseAtMs) * speed);
+        if (pos < 0) pos = 0;
+        if (durationMs > 0 && pos > durationMs) pos = durationMs;
+        return pos;
+    }
+
+    /** 0..1 progress fraction, -1 when duration unknown. */
+    public static float progressFrac(long posMs, long durationMs) {
+        if (durationMs <= 0) return -1f;
+        float f = posMs / (float) durationMs;
+        return f < 0f ? 0f : f > 1f ? 1f : f;
+    }
+
+    /** m:ss (or h:mm:ss past an hour); "--:--" when unknown. */
+    public static String fmtTime(long ms) {
+        if (ms < 0) return "--:--";
+        long s = ms / 1000;
+        long h = s / 3600, m = (s % 3600) / 60, sec = s % 60;
+        if (h > 0) return h + ":" + pad(m) + ":" + pad(sec);
+        return m + ":" + pad(sec);
+    }
+
+    private static String pad(long v) { return v < 10 ? "0" + v : "" + v; }
+
+    // ---------- lyric extraction (real text only) ----------
+    /**
+     * Pick a lyric line from candidate texts that actually exist.
+     * v2.15: the notification TITLE is never a lyric candidate —
+     * it is normally the song name (汽水音乐 puts the song there
+     * and the lyric line / artist in the text). Only the metadata
+     * lyric field and the notification text/sub-text qualify, and
+     * anything echoing title/artist/album is rejected. Returns
+     * null when no real lyric text is present — the UI then shows
+     * 「暂无歌词」, never the song name as a stand-in.
+     */
+    public static String pickLyric(String metadataLyric,
+                                   String notiTitle, String notiText,
+                                   String notiSubText,
+                                   String songTitle, String artist) {
+        return pickLyric(metadataLyric, notiTitle, notiText,
+                notiSubText, songTitle, artist, null);
+    }
+
+    public static String pickLyric(String metadataLyric,
+                                   String notiTitle, String notiText,
+                                   String notiSubText,
+                                   String songTitle, String artist,
+                                   String album) {
+        String fromMeta = cleanLyric(metadataLyric, songTitle,
+                artist, album);
+        if (fromMeta != null) return fromMeta;
+        String[] candidates = {notiText, notiSubText};
+        for (String c : candidates) {
+            String v = cleanLyric(c, songTitle, artist, album);
+            if (v != null) return v;
+        }
+        return null;
+    }
+
+    /** Normalise for echo comparison: lower-case, drop spaces and
+     *  punctuation/separators, so "Airplane Mode — Limbo",
+     *  "airplane mode-limbo" and "AirplaneModeLimbo" compare
+     *  equal, and a bare "Limbo" is contained in the combo. */
+    static String normEcho(String s) {
+        if (s == null) return "";
+        StringBuilder sb = new StringBuilder();
+        for (int i = 0; i < s.length(); i++) {
+            char c = Character.toLowerCase(s.charAt(i));
+            if (Character.isLetterOrDigit(c)) sb.append(c);
+        }
+        return sb.toString();
+    }
+
+    /** True when candidate merely echoes one of the given names:
+     *  equal after normalising, contained in a "song — artist"
+     *  combo, or a combo containing the name. Short names (<2
+     *  normalised chars) only match exactly, so a lyric line that
+     *  happens to contain a one-letter artist is not rejected. */
+    static boolean isEcho(String candidate, String... names) {
+        String nc = normEcho(candidate);
+        if (nc.isEmpty()) return true;
+        for (String name : names) {
+            if (name == null) continue;
+            String nn = normEcho(name);
+            if (nn.isEmpty()) continue;
+            if (nc.equals(nn)) return true;
+            if (nn.length() >= 2 && nc.contains(nn)
+                    && nc.length() <= nn.length() * 2) return true;
+            if (nc.length() >= 2 && nn.contains(nc)) return true;
+        }
+        return false;
+    }
+
+    /** Split "Song — Artist" / "Song - Artist" / "Song · Artist"
+     *  combos (spaces required around the separator so hyphenated
+     *  titles survive). Returns {left, right} or null. */
+    static String[] splitCombo(String s) {
+        if (s == null) return null;
+        String t = s.trim();
+        String[] seps = {" — ", " – ", " - ", " · ", " | ", " / "};
+        for (String sep : seps) {
+            int i = t.indexOf(sep);
+            if (i > 0 && i + sep.length() < t.length()) {
+                String l = t.substring(0, i).trim();
+                String r = t.substring(i + sep.length()).trim();
+                if (!l.isEmpty() && !r.isEmpty())
+                    return new String[]{l, r};
+            }
+        }
+        return null;
+    }
+
+    /**
+     * Resolve display title/artist from raw metadata + the
+     * playing app's notification title. Some players （汽水音乐）
+     * put the CURRENT LYRIC LINE in the metadata title and
+     * "Song — Artist" in the display subtitle / notification
+     * title; showing those raw made the lyric look like the song
+     * name and the artist echo as the lyric. When a combo names
+     * a different song than the title field, the combo wins and
+     * the title field is returned as a lyric candidate.
+     * Returns {title, artist, lyricCandidateOrNull}.
+     */
+    public static String[] resolveTitleArtist(String metaTitle,
+                                              String displayTitle,
+                                              String artist,
+                                              String albumArtist,
+                                              String displaySubtitle,
+                                              String notiTitle) {
+        String titleField = firstText(metaTitle, displayTitle);
+        String plainArtist = firstText(artist, albumArtist);
+        String[] combo = null;
+        String[] comboSrc = {displaySubtitle, notiTitle,
+                plainArtist, albumArtist};
+        for (String src : comboSrc) {
+            combo = splitCombo(src);
+            if (combo != null) break;
+        }
+        String lyricCand = null;
+        String title, singer;
+        if (combo != null) {
+            title = combo[0];
+            singer = combo[1];
+            // a plain (non-combo) artist field beats the combo tail
+            if (plainArtist != null && splitCombo(plainArtist) == null
+                    && !normEcho(plainArtist).isEmpty())
+                singer = plainArtist;
+            if (titleField != null
+                    && !isEcho(titleField, title, singer)
+                    && normEcho(titleField).length() >= 2)
+                lyricCand = titleField; // title field held a lyric
+        } else {
+            title = titleField != null ? titleField
+                    : firstText(notiTitle, null);
+            singer = plainArtist != null ? plainArtist
+                    : firstText(displaySubtitle, null);
+            // metadata vs display title disagree and the
+            // notification title names one of them: the other
+            // one is a lyric line riding the title field
+            if (metaTitle != null && displayTitle != null
+                    && notiTitle != null
+                    && !normEcho(metaTitle)
+                            .equals(normEcho(displayTitle))) {
+                if (normEcho(notiTitle)
+                        .equals(normEcho(displayTitle))) {
+                    title = displayTitle.trim();
+                    lyricCand = metaTitle.trim();
+                } else if (normEcho(notiTitle)
+                        .equals(normEcho(metaTitle))) {
+                    title = metaTitle.trim();
+                    lyricCand = displayTitle.trim();
+                }
+            }
+        }
+        if (title == null) title = "";
+        if (singer == null) singer = "";
+        // de-duplicate: artist echoing the title (or a combo
+        // starting with it) collapses to just the singer part
+        String[] ac = splitCombo(singer);
+        if (ac != null && normEcho(ac[0]).equals(normEcho(title)))
+            singer = ac[1];
+        if (normEcho(singer).equals(normEcho(title))) singer = "";
+        if (lyricCand != null && isEcho(lyricCand, title, singer))
+            lyricCand = null;
+        return new String[]{title, singer, lyricCand};
+    }
+
+    private static String firstText(String a, String b) {
+        if (a != null && !a.trim().isEmpty()) return a.trim();
+        if (b != null && !b.trim().isEmpty()) return b.trim();
+        return null;
+    }
+
+    // ---------- v2.14 full-page music: gestures ----------
+    /** Pure-dashboard swipe-up opens the music page: touch must
+     *  start in the lower part of the screen and travel up
+     *  decisively, clearly vertical, so taps (menu toggle) and
+     *  horizontal moves never trigger it. */
+    public static boolean isSwipeUpOpen(float downY, float dyPx,
+                                        float dxPx, float screenH,
+                                        float dpPx) {
+        if (screenH <= 0 || dpPx <= 0) return false;
+        if (downY < screenH * 0.45f) return false;
+        float ady = Math.abs(dyPx), adx = Math.abs(dxPx);
+        return dyPx <= -56f * dpPx && ady >= adx * 1.4f;
+    }
+
+    /** Swipe-down closes the full music page (either mode). */
+    public static boolean isSwipeDownClose(float dyPx, float dxPx,
+                                           float dpPx) {
+        if (dpPx <= 0) return false;
+        float ady = Math.abs(dyPx), adx = Math.abs(dxPx);
+        return dyPx >= 56f * dpPx && ady >= adx * 1.4f;
+    }
+
+    /** Full-page openness while follow-finger dragging up (open)
+     *  or down (close), clamped 0..1. */
+    public static float fullDragFraction(boolean baseOpen, float dyPx,
+                                         float travelPx) {
+        if (travelPx <= 0) return baseOpen ? 1f : 0f;
+        float f = (baseOpen ? 1f : 0f) - dyPx / travelPx;
+        return f < 0f ? 0f : f > 1f ? 1f : f;
+    }
+
+    /** Release decision for the full page: past 35% open (or a
+     *  decisive swipe) commits open; below 65% while closing
+     *  commits closed; otherwise bounce back. */
+    public static boolean fullDragCommitsOpen(boolean baseOpen,
+                                              float fraction,
+                                              float dyPx, float dpPx) {
+        if (!baseOpen)
+            return fraction >= 0.35f
+                    || (dpPx > 0 && dyPx <= -90f * dpPx);
+        return fraction > 0.65f
+                && !(dpPx > 0 && dyPx >= 90f * dpPx);
+    }
+
+    // ---------- v2.14 waveform envelope (state-driven, not audio) --
+    /** Wave amplitude envelope: rises smoothly while playing,
+     *  decays to a calm flat line when paused. This is a playback
+     *  -state animation only — no microphone/audio sampling. */
+    public static float waveAmpStep(float amp, boolean playing,
+                                    float dtSec) {
+        float target = playing ? 1f : 0f;
+        float rate = playing ? 2.2f : 1.4f;
+        float next = amp + (target - amp)
+                * Math.min(1f, rate * Math.max(0f, dtSec));
+        return next < 0f ? 0f : next > 1f ? 1f : next;
+    }
+
+    /** Height 0..1 of waveform bar i at time tSec: layered sines
+     *  with a centre-weighted profile, scaled by the envelope.
+     *  Deterministic and smooth so bars dance without jitter. */
+    public static float waveBarHeight(int i, int count, float tSec,
+                                      float amp) {
+        if (count <= 0 || amp <= 0f) return 0.04f;
+        float x = count == 1 ? 0.5f : i / (float) (count - 1);
+        float profile = 0.45f + 0.55f
+                * (float) Math.sin(Math.PI * (0.08f + 0.84f * x));
+        double v = 0.52
+                + 0.30 * Math.sin(tSec * 5.1 + i * 0.55)
+                + 0.22 * Math.sin(tSec * 8.7 - i * 0.31)
+                + 0.14 * Math.sin(tSec * 13.3 + i * 1.13);
+        float h = (float) v * profile * amp;
+        return h < 0.04f ? 0.04f : h > 1f ? 1f : h;
+    }
+
+    // ---------- v2.14 multi-line lyrics (real text only) ----------
+    /** Parse a full lyric text (LRC with [mm:ss.xx] stamps, or
+     *  plain multi-line) into display lines. Header tags and
+     *  title/artist echo lines are dropped. Returns empty when
+     *  the text holds no real lyric lines — the caller then
+     *  falls back to the single current line, never inventing. */
+    public static String[] parseLyricLines(String raw, String title,
+                                           String artist) {
+        java.util.List<String> out = new java.util.ArrayList<>();
+        if (raw == null) return new String[0];
+        for (String part : raw.split("\\r?\\n")) {
+            String t = part.trim();
+            if (t.isEmpty()) continue;
+            if (t.matches("^\\[(ti|ar|al|by|offset|length):.*\\]$"))
+                continue;
+            t = t.replaceAll("(\\[\\d{1,2}:\\d{2}(\\.\\d{1,3})?\\])+", "")
+                    .trim();
+            if (t.length() < 2) continue;
+            if (isEcho(t, title, artist)) continue;
+            if (t.contains("正在播放")) continue;
+            out.add(t.length() > 80 ? t.substring(0, 80) : t);
+            if (out.size() >= 400) break;
+        }
+        // a single line is the current-line case, not full lyrics
+        if (out.size() < 2) return new String[0];
+        return out.toArray(new String[0]);
+    }
+
+    /** Millisecond stamps parallel to parseLyricLines output;
+     *  -1 for lines without an LRC stamp. Same filtering/order. */
+    public static long[] parseLyricTimes(String raw, String title,
+                                         String artist) {
+        java.util.List<Long> out = new java.util.ArrayList<>();
+        if (raw == null) return new long[0];
+        java.util.regex.Pattern stamp = java.util.regex.Pattern
+                .compile("\\[(\\d{1,2}):(\\d{2})(?:\\.(\\d{1,3}))?\\]");
+        for (String part : raw.split("\\r?\\n")) {
+            String t = part.trim();
+            if (t.isEmpty()) continue;
+            if (t.matches("^\\[(ti|ar|al|by|offset|length):.*\\]$"))
+                continue;
+            java.util.regex.Matcher m = stamp.matcher(t);
+            long ms = -1;
+            if (m.find()) {
+                long min = Long.parseLong(m.group(1));
+                long sec = Long.parseLong(m.group(2));
+                long frac = 0;
+                if (m.group(3) != null) {
+                    String f = (m.group(3) + "000").substring(0, 3);
+                    frac = Long.parseLong(f);
+                }
+                ms = (min * 60 + sec) * 1000 + frac;
+            }
+            String text = t.replaceAll(
+                    "(\\[\\d{1,2}:\\d{2}(\\.\\d{1,3})?\\])+", "").trim();
+            if (text.length() < 2) continue;
+            if (isEcho(text, title, artist)) continue;
+            if (text.contains("正在播放")) continue;
+            out.add(ms);
+            if (out.size() >= 400) break;
+        }
+        if (out.size() < 2) return new long[0];
+        long[] r = new long[out.size()];
+        for (int i = 0; i < r.length; i++) r[i] = out.get(i);
+        return r;
+    }
+
+    /** Index of the lyric line current at posMs (last stamp
+     *  <= pos), -1 when no usable stamps. */
+    public static int lyricIndexAt(long[] timesMs, long posMs) {
+        if (timesMs == null || timesMs.length == 0) return -1;
+        int idx = -1;
+        for (int i = 0; i < timesMs.length; i++) {
+            if (timesMs[i] >= 0 && timesMs[i] <= posMs) idx = i;
+            else if (timesMs[i] > posMs) break;
+        }
+        return idx;
+    }
+
+    /** Clean one candidate: first non-empty line, trimmed, length
+     *  capped; rejects title/artist/album echoes (equal, combo,
+     *  or contained — v2.15) and obvious non-lyrics (app names,
+     *  "正在播放" banners, bare timestamps). */
+    public static String cleanLyric(String raw, String songTitle,
+                                    String artist) {
+        return cleanLyric(raw, songTitle, artist, null);
+    }
+
+    public static String cleanLyric(String raw, String songTitle,
+                                    String artist, String album) {
+        if (raw == null) return null;
+        String line = null;
+        for (String part : raw.split("\\r?\\n")) {
+            String t = part.trim();
+            if (t.isEmpty()) continue;
+            // skip LRC header tags ([ti:..] [ar:..] [offset:..])
+            if (t.matches("^\\[(ti|ar|al|by|offset|length):.*\\]$"))
+                continue;
+            line = t;
+            break;
+        }
+        if (line == null || line.length() < 2) return null;
+        // strip a leading [mm:ss.xx] LRC timestamp if present
+        line = line.replaceFirst("^\\[\\d{1,2}:\\d{2}(\\.\\d{1,3})?\\]\\s*", "");
+        if (line.length() < 2) return null;
+        if (isEcho(line, songTitle, artist, album)) return null;
+        // a "Song — Artist" combo line is metadata, not a lyric
+        String[] combo = splitCombo(line);
+        if (combo != null && (isEcho(combo[0], songTitle, artist)
+                || isEcho(combo[1], songTitle, artist)))
+            return null;
+        if (line.contains("正在播放") || line.contains("正在为您播放")
+                || line.matches("^\\d{1,2}:\\d{2}(:\\d{2})?$"))
+            return null;
+        if (line.length() > 60) line = line.substring(0, 60);
+        return line;
+    }
+
+    // ---------- v2.15 glowing wave line (state-driven) ----------
+    /** Beat pulse 0..1 at time tSec: a soft ~1.9 Hz thump so the
+     *  line visibly breathes with the music while playing. This
+     *  is a playback-state animation, not audio sampling. */
+    public static float waveBeat(float tSec) {
+        double s = 0.5 + 0.5 * Math.sin(tSec * 2.0 * Math.PI * 1.9);
+        return (float) (s * s * s);
+    }
+
+    /** Vertical offset -1..1 of the wave LINE at x01 (0..1 across
+     *  the strip) and time tSec, scaled by the amplitude envelope:
+     *  layered travelling sines, beat-modulated, tapered to a
+     *  near-straight line at both ends and when paused (amp 0). */
+    public static float waveLineOffset(float x01, float tSec,
+                                       float amp) {
+        if (amp <= 0f) return 0f;
+        float x = x01 < 0f ? 0f : x01 > 1f ? 1f : x01;
+        double taper = Math.pow(Math.sin(Math.PI * x), 0.65);
+        double beat = 0.38 + 0.62 * waveBeat(tSec);
+        double v = 0.55 * Math.sin(x * 9.4 - tSec * 4.6)
+                + 0.30 * Math.sin(x * 17.3 + tSec * 7.1)
+                + 0.18 * Math.sin(x * 29.0 - tSec * 11.3)
+                + 0.22 * Math.sin(x * 4.2 - tSec * 2.3);
+        double o = v * taper * beat * amp;
+        return (float) (o < -1 ? -1 : o > 1 ? 1 : o);
+    }
+
+    // ---------- v2.15 album-art dominant colour ----------
+    public static final int WAVE_FALLBACK = 0xFF22E6A8;
+
+    /**
+     * Dominant colour of sampled album-art pixels (ARGB), for the
+     * wave glow: hue-bucketed by saturation/value weight so a
+     * vivid cover colour wins over grey/black/white areas, then
+     * brightened so the glow stays visible on a dark page.
+     * Falls back to teal when nothing usable is sampled.
+     */
+    public static int dominantColor(int[] argbPixels) {
+        if (argbPixels == null || argbPixels.length == 0)
+            return WAVE_FALLBACK;
+        final int bins = 24;
+        double[] weight = new double[bins];
+        double[] sumR = new double[bins], sumG = new double[bins],
+                sumB = new double[bins];
+        double greyW = 0, greyR = 0, greyG = 0, greyB = 0;
+        for (int px : argbPixels) {
+            int a = (px >>> 24) & 0xFF;
+            if (a < 128) continue;
+            int r = (px >> 16) & 0xFF, g = (px >> 8) & 0xFF,
+                    b = px & 0xFF;
+            int mx = Math.max(r, Math.max(g, b));
+            int mn = Math.min(r, Math.min(g, b));
+            if (mx < 36) continue;               // near-black
+            double sat = mx == 0 ? 0 : (mx - mn) / (double) mx;
+            double val = mx / 255.0;
+            if (sat < 0.22) {                    // grey/white area
+                double w = val * 0.25;
+                greyW += w; greyR += r * w; greyG += g * w;
+                greyB += b * w;
+                continue;
+            }
+            double hue;
+            if (mx == r) hue = ((g - b) / (double) (mx - mn)) % 6;
+            else if (mx == g) hue = (b - r) / (double) (mx - mn) + 2;
+            else hue = (r - g) / (double) (mx - mn) + 4;
+            hue *= 60;
+            if (hue < 0) hue += 360;
+            int bin = (int) (hue / 360.0 * bins) % bins;
+            double w = sat * sat * (0.35 + 0.65 * val);
+            weight[bin] += w;
+            sumR[bin] += r * w; sumG[bin] += g * w; sumB[bin] += b * w;
+        }
+        int best = -1;
+        double bestW = 0;
+        for (int i = 0; i < bins; i++)
+            if (weight[i] > bestW) { bestW = weight[i]; best = i; }
+        double r, g, b;
+        if (best >= 0 && bestW > greyW * 0.6) {
+            r = sumR[best] / bestW; g = sumG[best] / bestW;
+            b = sumB[best] / bestW;
+        } else if (greyW > 0) {
+            r = greyR / greyW; g = greyG / greyW; b = greyB / greyW;
+            // a grey/white cover gives no glow colour: fall back
+            int mx = (int) Math.max(r, Math.max(g, b));
+            int mn = (int) Math.min(r, Math.min(g, b));
+            if (mx - mn < 28) return WAVE_FALLBACK;
+        } else {
+            return WAVE_FALLBACK;
+        }
+        // boost saturation a little, then brighten for visibility
+        double avg = (r + g + b) / 3.0;
+        r = avg + (r - avg) * 1.35;
+        g = avg + (g - avg) * 1.35;
+        b = avg + (b - avg) * 1.35;
+        double mx = Math.max(r, Math.max(g, b));
+        if (mx < 205 && mx > 0) {
+            double k = 205 / mx;
+            r *= k; g *= k; b *= k;
+        }
+        return 0xFF000000 | (clamp255(r) << 16)
+                | (clamp255(g) << 8) | clamp255(b);
+    }
+
+    private static int clamp255(double v) {
+        int i = (int) Math.round(v);
+        return i < 0 ? 0 : i > 255 ? 255 : i;
+    }
+
+    /** Smooth colour transition when the track/art changes. */
+    public static int lerpColor(int from, int to, float t) {
+        float k = t < 0f ? 0f : t > 1f ? 1f : t;
+        int a = 0xFF;
+        int r = Math.round(((from >> 16) & 0xFF)
+                + (((to >> 16) & 0xFF) - ((from >> 16) & 0xFF)) * k);
+        int g = Math.round(((from >> 8) & 0xFF)
+                + (((to >> 8) & 0xFF) - ((from >> 8) & 0xFF)) * k);
+        int b = Math.round((from & 0xFF)
+                + ((to & 0xFF) - (from & 0xFF)) * k);
+        return (a << 24) | (r << 16) | (g << 8) | b;
+    }
+
+    /** Whiten a colour toward the bright core of the glow line. */
+    public static int lightenColor(int color, float t) {
+        return lerpColor(color, 0xFFFFFFFF, t);
+    }
+}

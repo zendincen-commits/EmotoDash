@@ -1,0 +1,382 @@
+import com.xiaonongxingchen.emotodash.MapLayoutState;
+import com.xiaonongxingchen.emotodash.MusicState;
+
+/** Desktop JVM checks for the v2.11 music mini-page pure logic:
+ *  swipe classification, lyric extraction (real text only),
+ *  progress extrapolation, and music page state transitions.
+ *  javac -encoding UTF-8 -d /tmp/tm app/src/main/java/com/xiaonongxingchen/emotodash/MapLayoutState.java app/src/main/java/com/xiaonongxingchen/emotodash/MusicState.java tests/MusicStateTest.java
+ *  java -cp /tmp/tm MusicStateTest */
+public class MusicStateTest {
+    static int checks;
+    static void ok(boolean v, String what) {
+        checks++;
+        if (!v) throw new AssertionError(what);
+    }
+    static void eq(Object a, Object b, String what) {
+        checks++;
+        if (a == null ? b != null : !a.equals(b))
+            throw new AssertionError(what + ": " + a + " != " + b);
+    }
+
+    public static void main(String[] args) {
+        float dp = 2.6f; // px per dp on the user's phone class
+
+        // ---- swipe classification ----
+        ok(MusicState.classifySwipe(-200, 10, 250, dp)
+                == MusicState.SWIPE_LEFT, "decisive left swipe opens");
+        ok(MusicState.classifySwipe(200, -10, 250, dp)
+                == MusicState.SWIPE_RIGHT, "decisive right swipe closes");
+        ok(MusicState.classifySwipe(-100, 5, 250, dp)
+                == MusicState.SWIPE_NONE, "too short (<40dp) no swipe");
+        ok(MusicState.classifySwipe(-200, 180, 250, dp)
+                == MusicState.SWIPE_NONE, "diagonal drag no swipe");
+        ok(MusicState.classifySwipe(-20, 300, 250, dp)
+                == MusicState.SWIPE_NONE, "vertical drag no swipe");
+        ok(MusicState.classifySwipe(-300, 0, 900, dp)
+                == MusicState.SWIPE_NONE, "slow drag is not a swipe");
+        ok(MusicState.classifySwipe(-120, 5, 250, dp)
+                == MusicState.SWIPE_LEFT, "46dp swipe opens (v2.12)");
+        ok(MusicState.classifySwipe(-150, 100, 300, dp)
+                == MusicState.SWIPE_NONE,
+                "just under dominance factor no swipe");
+        ok(MusicState.classifySwipe(-170, 100, 300, dp)
+                == MusicState.SWIPE_LEFT, "dominant horizontal swipes");
+        ok(MusicState.classifySwipe(0, 0, 100, dp)
+                == MusicState.SWIPE_NONE, "tap is not a swipe");
+
+        // ---- progress ----
+        ok(MusicState.positionAt(60000, 1f, 1000, 11000, 240000)
+                == 70000, "position extrapolates while playing");
+        ok(MusicState.positionAt(60000, 0f, 1000, 11000, 240000)
+                == 60000, "paused position frozen");
+        ok(MusicState.positionAt(239000, 1f, 0, 5000, 240000)
+                == 240000, "position clamps to duration");
+        ok(MusicState.positionAt(-5, 0f, 0, 0, -1) == 0,
+                "negative position clamps to 0");
+        ok(Math.abs(MusicState.progressFrac(60000, 240000) - 0.25f)
+                < 0.001f, "progress fraction");
+        ok(MusicState.progressFrac(60000, -1) == -1f,
+                "unknown duration -> -1");
+        eq(MusicState.fmtTime(65000), "1:05", "fmt m:ss");
+        eq(MusicState.fmtTime(3661000), "1:01:01", "fmt h:mm:ss");
+        eq(MusicState.fmtTime(-1), "--:--", "fmt unknown");
+        eq(MusicState.fmtTime(0), "0:00", "fmt zero");
+
+        // ---- lyric extraction: real text only ----
+        eq(MusicState.pickLyric("[00:12.30]风吹过山岗", null, null, null,
+                        "山岗", "某歌手"),
+                "风吹过山岗", "metadata LRC line, timestamp stripped");
+        eq(MusicState.pickLyric("[ti:山岗]\n[ar:某歌手]\n[00:01.00]第一句歌词",
+                        null, null, null, "山岗", "某歌手"),
+                "第一句歌词", "LRC header tags skipped");
+        eq(MusicState.pickLyric(null, "山岗", "风吹过山岗", "某歌手",
+                        "山岗", "某歌手"),
+                "风吹过山岗", "notification text lyric line");
+        eq(MusicState.pickLyric(null, "山岗", "某歌手", null,
+                        "山岗", "某歌手"),
+                null, "title/artist echo is not a lyric");
+        eq(MusicState.pickLyric(null, "山岗 - 某歌手", null, null,
+                        "山岗", "某歌手"),
+                null, "title-artist combo is not a lyric");
+        eq(MusicState.pickLyric(null, "正在播放", "山岗", null,
+                        "山岗", "某歌手"),
+                null, "banner + title is not a lyric");
+        eq(MusicState.pickLyric(null, null, null, null, "山岗", "某歌手"),
+                null, "no real text -> no lyric (UI shows 暂无歌词）");
+        eq(MusicState.pickLyric("", "  ", null, null, "山岗", "某歌手"),
+                null, "blank candidates -> no lyric");
+        eq(MusicState.pickLyric(null, "山岗", "1:23", null,
+                        "山岗", "某歌手"),
+                null, "bare timestamp is not a lyric");
+        String longLine = MusicState.cleanLyric(
+                "这是一句非常非常长的歌词".repeat(10), "山岗", "某歌手");
+        ok(longLine != null && longLine.length() == 60,
+                "lyric length capped at 60");
+
+        // ---- music page state transitions ----
+        MapLayoutState s = new MapLayoutState();
+        ok(s.musicEnabled() && !s.musicOpen(), "music on, closed");
+        ok(s.swipeLeftMusic() && s.musicOpen(), "swipe left opens");
+        ok(!s.swipeLeftMusic(), "already open no-op");
+        ok(s.swipeRightMusic() && !s.musicOpen(), "swipe right closes");
+        ok(!s.swipeRightMusic(), "already closed no-op");
+        // hidden tier closes and blocks
+        s.swipeLeftMusic();
+        s.setTier(MapLayoutState.TIER_MINIMAL);
+        s.tapBlank(); // -> hidden
+        ok(s.isHidden() && !s.musicOpen(), "hidden tier closes music");
+        ok(!s.swipeLeftMusic(), "hidden tier blocks music open");
+        s.tapBlank(); // -> full
+        ok(s.swipeLeftMusic(), "full tier can open music");
+        // demo closes music
+        s.beginDemo();
+        ok(!s.musicOpen(), "demo start closes music");
+        s.endDemo();
+        // switch off closes + blocks
+        s.swipeLeftMusic();
+        s.setMusicEnabled(false);
+        ok(!s.musicOpen() && !s.swipeLeftMusic(),
+                "switch off closes and blocks");
+        s.setMusicEnabled(true);
+        ok(s.swipeLeftMusic(), "switch back on re-enables");
+        // layout/tier untouched by music open/close
+        int layout = s.layout(), tier = s.tier();
+        s.swipeRightMusic();
+        s.swipeLeftMusic();
+        ok(s.layout() == layout && s.tier() == tier,
+                "music page never changes layout/tier");
+        ok(s.closeMusic() && !s.musicOpen(), "force close");
+        ok(!s.closeMusic(), "force close when closed no-op");
+
+        // ---- v2.12 follow-finger page drag ----
+        ok(!MusicState.isPageDragStart(-20, 2, dp),
+                "under 10dp is still a tap/long-press");
+        ok(MusicState.isPageDragStart(-40, 10, dp),
+                "horizontal travel starts page drag");
+        ok(!MusicState.isPageDragStart(-40, 60, dp),
+                "vertical-dominant never starts page drag");
+        ok(MusicState.isPageDragStart(-300, 0, dp),
+                "slow long drag still follows finger (no time cap)");
+        ok(Math.abs(MusicState.dragFraction(false, -150, 300) - 0.5f)
+                < 0.001f, "opening drag halfway = 0.5");
+        ok(MusicState.dragFraction(false, 80, 300) == 0f,
+                "dragging right while closed clamps at 0");
+        ok(MusicState.dragFraction(true, 300, 300) == 0f,
+                "closing drag full travel = 0");
+        ok(MusicState.dragFraction(true, -80, 300) == 1f,
+                "dragging left while open clamps at 1");
+        // release decisions: commit >=40dp, half-open, or flick
+        ok(MusicState.dragDecision(false, -120, 600, dp, 0.3f)
+                == MusicState.DECIDE_OPEN, "46dp slow drag commits open");
+        ok(MusicState.dragDecision(false, -80, 900, dp, 0.2f)
+                == MusicState.DECIDE_CLOSE,
+                "slow drag under 40dp bounces back closed");
+        ok(MusicState.dragDecision(false, -80, 200, dp, 0.2f)
+                == MusicState.DECIDE_OPEN, "quick flick commits open");
+        ok(MusicState.dragDecision(false, -60, 900, dp, 0.55f)
+                == MusicState.DECIDE_OPEN, "past half-open commits");
+        ok(MusicState.dragDecision(true, 120, 600, dp, 0.7f)
+                == MusicState.DECIDE_CLOSE, "46dp right drag closes");
+        ok(MusicState.dragDecision(true, 80, 900, dp, 0.8f)
+                == MusicState.DECIDE_OPEN,
+                "slow short right drag bounces back open");
+        ok(MusicState.dragDecision(true, 80, 200, dp, 0.8f)
+                == MusicState.DECIDE_CLOSE, "quick right flick closes");
+        // touch ownership: essential zone consumed, map never sees it
+        ok(MusicState.consumeZoneTouch(true, false),
+                "cabin/disc/arc/music touch consumed by app");
+        ok(!MusicState.consumeZoneTouch(true, true),
+                "music button press dispatches to music view");
+        ok(!MusicState.consumeZoneTouch(false, false),
+                "blank map touch goes to the map");
+        // secondary modules hidden while music open/dragging/animating
+        ok(MusicState.secondaryHiddenForMusic(true, false, 1f),
+                "music open hides secondary modules");
+        ok(MusicState.secondaryHiddenForMusic(false, true, 0.3f),
+                "dragging hides secondary modules");
+        ok(MusicState.secondaryHiddenForMusic(false, false, 0.4f),
+                "animating out still hides secondary modules");
+        ok(!MusicState.secondaryHiddenForMusic(false, false, 0f),
+                "music fully closed restores secondary modules");
+        // music open hides scatter secondary capsules too
+        MapLayoutState ms = new MapLayoutState();
+        ms.setTier(MapLayoutState.TIER_FULL);
+        ok(ms.secondaryVisible(MapLayoutState.MOD_TIME),
+                "full tier capsule visible before music");
+        ms.swipeLeftMusic();
+        ok(!ms.secondaryVisible(MapLayoutState.MOD_TIME)
+                && !ms.secondaryVisible(MapLayoutState.MOD_CHIPS),
+                "music open hides secondary capsules/chips");
+        ms.swipeRightMusic();
+        ok(ms.secondaryVisible(MapLayoutState.MOD_TIME),
+                "closing music restores capsules");
+
+
+        // ---- v2.14 pure swipe-up / full page gestures ----
+        float H = 930f;
+        ok(MusicState.isSwipeUpOpen(H * 0.8f, -200, 20, H, dp),
+                "swipe up from lower area opens pure music");
+        ok(!MusicState.isSwipeUpOpen(H * 0.2f, -200, 20, H, dp),
+                "swipe up from top does not open");
+        ok(!MusicState.isSwipeUpOpen(H * 0.8f, -80, 20, H, dp),
+                "short upward move does not open");
+        ok(!MusicState.isSwipeUpOpen(H * 0.8f, -200, 200, H, dp),
+                "diagonal move does not open");
+        ok(!MusicState.isSwipeUpOpen(H * 0.8f, 200, 20, H, dp),
+                "swipe down does not open");
+        ok(MusicState.isSwipeDownClose(200, 20, dp),
+                "swipe down closes full music");
+        ok(!MusicState.isSwipeDownClose(-200, 20, dp),
+                "swipe up does not close");
+        ok(Math.abs(MusicState.fullDragFraction(false, -310, 620)
+                - 0.5f) < 0.001f, "full drag fraction follows finger");
+        ok(MusicState.fullDragFraction(false, -9999, 620) == 1f,
+                "full drag fraction clamps open");
+        ok(MusicState.fullDragCommitsOpen(false, 0.4f, -100, dp),
+                "drag past 35% commits open");
+        ok(!MusicState.fullDragCommitsOpen(false, 0.2f, -100, dp),
+                "small drag bounces back closed");
+        ok(MusicState.fullDragCommitsOpen(false, 0.1f, -300, dp),
+                "decisive swipe commits open");
+        ok(!MusicState.fullDragCommitsOpen(true, 0.5f, 100, dp),
+                "drag down past 65% commits closed");
+        ok(MusicState.fullDragCommitsOpen(true, 0.8f, 60, dp),
+                "small drag down bounces back open");
+
+        // ---- v2.14 waveform envelope ----
+        float amp = 0f;
+        for (int i = 0; i < 60; i++)
+            amp = MusicState.waveAmpStep(amp, true, 1f / 60f);
+        ok(amp > 0.85f, "wave amp rises while playing");
+        for (int i = 0; i < 120; i++)
+            amp = MusicState.waveAmpStep(amp, false, 1f / 60f);
+        ok(amp < 0.1f, "wave amp decays when paused");
+        ok(MusicState.waveBarHeight(10, 72, 1.5f, 0f) <= 0.05f,
+                "paused wave is nearly flat");
+        boolean varied = false;
+        float prev = -1f;
+        for (int i = 0; i < 72; i++) {
+            float hh = MusicState.waveBarHeight(i, 72, 2.0f, 1f);
+            ok(hh >= 0.04f && hh <= 1f, "wave bar height in range");
+            if (prev >= 0 && Math.abs(hh - prev) > 0.05f) varied = true;
+            prev = hh;
+        }
+        ok(varied, "wave bars vary across the strip");
+
+        // ---- v2.14 multi-line lyrics (real text only) ----
+        String lrc = "[ti:Song]\n[ar:Artist]\n"
+                + "[00:01.00]First line here\n"
+                + "[00:05.50]Second line here\n"
+                + "[01:02.25]Third line here";
+        String[] lines = MusicState.parseLyricLines(lrc, "Song", "Artist");
+        ok(lines.length == 3, "LRC parses 3 lines");
+        eq(lines[0], "First line here", "LRC first line text");
+        long[] times = MusicState.parseLyricTimes(lrc, "Song", "Artist");
+        ok(times.length == 3 && times[0] == 1000 && times[1] == 5500
+                && times[2] == 62250, "LRC stamps parse to ms");
+        ok(MusicState.lyricIndexAt(times, 6000) == 1,
+                "current lyric index by position");
+        ok(MusicState.lyricIndexAt(times, 500) == -1,
+                "before first stamp no current line");
+        ok(MusicState.parseLyricLines("only one line", "S", "A").length == 0,
+                "single line is not full lyrics");
+        ok(MusicState.parseLyricLines(null, "S", "A").length == 0,
+                "null lyrics parse empty");
+        String plain = "Line one of song\nLine two of song\nLine three";
+        ok(MusicState.parseLyricLines(plain, "S", "A").length == 3,
+                "plain multi-line lyrics parse");
+        ok(MusicState.lyricIndexAt(
+                MusicState.parseLyricTimes(plain, "S", "A"), 99999) == -1,
+                "untimed lyrics have no timed index");
+
+
+        // ---- v2.15 lyric echo filtering + title/artist resolve ----
+        // notification title is the song name, never a lyric
+        eq(MusicState.pickLyric(null, "Airplane Mode",
+                        "Limbo", null, "Airplane Mode", "Limbo"),
+                null, "noti title=song, text=artist -> no lyric");
+        eq(MusicState.pickLyric(null, "Airplane Mode",
+                        "I'll go straight to airplane mode", null,
+                        "Airplane Mode", "Limbo"),
+                "I'll go straight to airplane mode",
+                "noti text real lyric line picked");
+        eq(MusicState.pickLyric(null, "山岗", "山岗", null,
+                        "山岗", "某歌手"),
+                null, "noti text = song name rejected");
+        eq(MusicState.pickLyric(null, "山岗", "山岗 — 某歌手", null,
+                        "山岗", "某歌手"),
+                null, "noti text = song-artist combo rejected");
+        eq(MusicState.pickLyric(null, "山岗", "某歌手 - 山岗", null,
+                        "山岗", "某歌手"),
+                null, "noti text = artist-song combo rejected");
+        eq(MusicState.pickLyric(null, "Airplane Mode",
+                        "Airplane Mode — Limbo", null,
+                        "Airplane Mode", "Limbo"),
+                null, "em-dash combo rejected");
+        eq(MusicState.pickLyric("Limbo", "Airplane Mode", null, null,
+                        "Airplane Mode", "Limbo", "Airplane Mode"),
+                null, "metadata lyric = artist rejected");
+        eq(MusicState.pickLyric(null, "山岗", "风吹过山岗的夜晚", null,
+                        "山岗", "某歌手"),
+                "风吹过山岗的夜晚",
+                "lyric containing song name as substring kept");
+        // 汽水音乐 shape: lyric in title field, combo in subtitle
+        String[] r1 = MusicState.resolveTitleArtist(
+                "I'll go straight to airplane mode", null,
+                null, null, "Airplane Mode — Limbo", "Airplane Mode");
+        eq(r1[0], "Airplane Mode", "combo song wins over lyric title");
+        eq(r1[1], "Limbo", "combo artist resolved, no duplicate");
+        eq(r1[2], "I'll go straight to airplane mode",
+                "title field recovered as lyric candidate");
+        // normal shape: plain title/artist untouched
+        String[] r2 = MusicState.resolveTitleArtist(
+                "山岗", "山岗", "某歌手", null, "某歌手", "山岗");
+        eq(r2[0], "山岗", "normal title kept");
+        eq(r2[1], "某歌手", "normal artist kept");
+        eq(r2[2], null, "normal shape no lyric candidate");
+        // artist field carrying the combo de-duplicates
+        String[] r3 = MusicState.resolveTitleArtist(
+                "Airplane Mode", null, "Airplane Mode — Limbo",
+                null, null, null);
+        eq(r3[0], "Airplane Mode", "combo in artist: title");
+        eq(r3[1], "Limbo", "combo in artist: singer only");
+        // display title disagrees, notification names the song
+        String[] r4 = MusicState.resolveTitleArtist(
+                "current lyric line here", "Real Song", "Singer",
+                null, null, "Real Song");
+        eq(r4[0], "Real Song", "noti title disambiguates song");
+        eq(r4[2], "current lyric line here",
+                "other title field is the lyric");
+
+        // ---- v2.15 glowing wave line ----
+        ok(MusicState.waveLineOffset(0.5f, 1.0f, 0f) == 0f,
+                "paused wave line is straight");
+        ok(Math.abs(MusicState.waveLineOffset(0.0f, 1.0f, 1f)) < 0.02f
+                && Math.abs(MusicState.waveLineOffset(1.0f, 1.0f, 1f))
+                        < 0.02f,
+                "wave line tapers to baseline at both ends");
+        float maxOff = 0f;
+        for (int i = 0; i <= 100; i++) {
+            float o = MusicState.waveLineOffset(i / 100f, 1.3f, 1f);
+            ok(o >= -1f && o <= 1f, "wave offset in range");
+            maxOff = Math.max(maxOff, Math.abs(o));
+        }
+        ok(maxOff > 0.25f, "playing wave line undulates");
+        ok(MusicState.waveBeat(0.13f) > MusicState.waveBeat(0.39f),
+                "beat pulse rises and falls");
+        float prevO = MusicState.waveLineOffset(0f, 2.0f, 1f);
+        for (int i = 1; i <= 200; i++) {
+            float o = MusicState.waveLineOffset(i / 200f, 2.0f, 1f);
+            ok(Math.abs(o - prevO) < 0.12f, "wave line is smooth");
+            prevO = o;
+        }
+
+        // ---- v2.15 album dominant colour ----
+        int[] pink = new int[64];
+        java.util.Arrays.fill(pink, 0xFFF2C9D8);
+        int pc = MusicState.dominantColor(pink);
+        ok(((pc >> 16) & 0xFF) > ((pc >> 8) & 0xFF)
+                && ((pc >> 16) & 0xFF) >= 200,
+                "pink cover -> bright pink glow");
+        int[] mix = new int[100];
+        java.util.Arrays.fill(mix, 0, 70, 0xFF101018);
+        java.util.Arrays.fill(mix, 70, 100, 0xFF2060E0);
+        int mc = MusicState.dominantColor(mix);
+        ok((mc & 0xFF) > ((mc >> 16) & 0xFF),
+                "vivid blue wins over dark background");
+        int[] grey = new int[16];
+        java.util.Arrays.fill(grey, 0xFF808080);
+        ok(MusicState.dominantColor(grey) == MusicState.WAVE_FALLBACK,
+                "grey cover -> fallback teal");
+        ok(MusicState.dominantColor(null) == MusicState.WAVE_FALLBACK
+                && MusicState.dominantColor(new int[0])
+                        == MusicState.WAVE_FALLBACK,
+                "no pixels -> fallback teal");
+        ok(MusicState.lerpColor(0xFF000000, 0xFFFFFFFF, 0.5f)
+                == 0xFF808080, "colour lerp midpoint");
+        ok(MusicState.lerpColor(0xFF102030, 0xFF405060, 0f)
+                == 0xFF102030, "colour lerp t=0 keeps source");
+
+        System.out.println("MusicStateTest OK (" + checks + " checks)");
+    }
+}

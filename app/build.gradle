@@ -1,0 +1,44 @@
+plugins { id 'com.android.application' }
+
+android {
+    namespace 'com.xiaonongxingchen.emotodash'
+    compileSdk 34
+
+    defaultConfig {
+        applicationId 'com.xiaonongxingchen.emotodash'
+        minSdk 26
+        targetSdk 34
+        versionCode 19
+        versionName '2.15'
+        ndk { abiFilters 'arm64-v8a', 'armeabi-v7a' }
+    }
+
+    // Fixed debug keystore in repo root so the signing SHA1 (bound to the
+    // user's Gaode API key) stays stable across rebuilds/machines.
+    signingConfigs {
+        debug {
+            storeFile file("$rootDir/debug.keystore")
+            storePassword 'android'
+            keyAlias 'androiddebugkey'
+            keyPassword 'android'
+        }
+    }
+
+    buildTypes {
+        debug { signingConfig signingConfigs.debug }
+        release { minifyEnabled false }
+    }
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+    packaging {
+        jniLibs { useLegacyPackaging true }
+    }
+}
+
+dependencies {
+    // Gaode/AMap combined SDK: 3D map + location + search (jar packaging,
+    // native .so under lib/<abi>, map assets mirrored in src/main/assets).
+    implementation 'com.amap.api:3dmap-location-search:11.3.100_loc11.3.101_sea9.8.1'
+}
