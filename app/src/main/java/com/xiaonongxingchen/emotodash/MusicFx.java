@@ -357,15 +357,22 @@ public final class MusicFx {
                     // leaving bright centres inside.)
                     // small tangent drift keeps it moving
                     // without breaking the chain spacing
-                    float drift = 0.035f * half
-                            * (float) Math.sin(gt * 0.55
-                                    + i * 2.39);
+                    // v2.51: arcs travel along the edge
+                    // (big wander, own pace each) and bob
+                    // in/out — visibly moving, not parked
+                    // + slide toward the hotter neighbouring
+                    // frequency band （旁边频高就向那里移动）:
+                    // bright peak migrates along the edge
+                    float drift = (MusicState.glowArcDrift01(
+                            i, gt)
+                            + 0.42f * fx.bandGradient(t01, gt,
+                                    amp, sensScale)) * half;
+                    float outward = MusicState
+                            .glowArcOutward01(i, gt);
                     float ox = b[0] * w - b[2] * radius
-                            * MusicState.GLOW_BLOB_OUTWARD
-                            - b[3] * drift;
+                            * outward - b[3] * drift;
                     float oy = b[1] * h - b[3] * radius
-                            * MusicState.GLOW_BLOB_OUTWARD
-                            + b[2] * drift;
+                            * outward + b[2] * drift;
                     int col = MusicState.glowPaletteAt(
                             palette, MusicState.glowPalettePos(
                                     t01, gt));

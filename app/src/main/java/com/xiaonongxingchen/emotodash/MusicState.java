@@ -906,10 +906,14 @@ public final class MusicState {
         float band = bandGainCyclic((float) x, t, a);
         double drive = (0.38 + 0.62 * a)
                 * (0.65 + 0.35 * Math.min(1.6f, sens));
-        double v = 0.62 + wave * drive * 1.45
-                + (band - 0.90) * 0.55 * drive;
-        return v < 0.05 ? 0.05f
-                : v > 1.65 ? 1.65f : (float) v;
+        // v2.51 (user: 起伏一样、没有分频): contrast much
+        // wider — resting segments near-dark, risen ones
+        // well past the old cap, so simulated bands read
+        // as clearly different blocks, not one uniform rise
+        double v = 0.48 + wave * drive * 2.35
+                + (band - 0.90) * 1.15 * drive;
+        return v < 0.03 ? 0.03f
+                : v > 1.90 ? 1.90f : (float) v;
     }
     /** v2.43 segment glow depth (inset fraction of
      *  min(w,h)/2): the perimeter diffuse reaches deeper
@@ -1131,6 +1135,14 @@ public final class MusicState {
         private float glowTime; // v2.40 independent halo phase
         private float glowAmp; // v2.45 smoothed halo drive
         private final float[] bandLv = new float[GLOW_BANDS];
+        // v2.51 per-band slow baseline: each band judged
+        // against its OWN recent level, so a band that
+        // rises above itself lights up even if another
+        // band is permanently louder （没有分频感 root cause:
+        // raw levels + mean ratio compressed every band
+        // to nearly the same gain)
+        private final float[] bandBase = new float[GLOW_BANDS];
+        private final float[] bandGain = new float[GLOW_BANDS];
         private boolean bandsLive;
         public int spawnedTotal;
         public SonicFx() {
@@ -1228,13 +1240,35 @@ public final class MusicState {
             }
             bandsLive = true;
             float dt = dtSec < 0f ? 0f : Math.min(dtSec, 0.1f);
+            float mean = 0f;
+            for (int i = 0; i < GLOW_BANDS; i++)
+                mean += Math.max(0f, Math.min(1.2f, bands[i]));
+            mean /= GLOW_BANDS;
             for (int i = 0; i < GLOW_BANDS; i++) {
                 float target = Math.max(0f,
                         Math.min(1.2f, bands[i]));
-                float tau = target > bandLv[i] ? 0.09f : 0.45f;
+                float tau = target > bandLv[i] ? 0.05f : 0.28f;
                 float kk = dt <= 0f ? 1f
                         : 1f - (float) Math.exp(-dt / tau);
                 bandLv[i] += (target - bandLv[i]) * kk;
+                // slow own-baseline (~2.5s): rises above it
+                // are this band's events
+                float kb = dt <= 0f ? 0f
+                        : 1f - (float) Math.exp(-dt / 2.5f);
+                if (bandBase[i] <= 0f) bandBase[i] = target;
+                else bandBase[i] += (target - bandBase[i]) * kb;
+                // contrast: relative to other bands NOW and
+                // to own baseline, power-curved so quiet
+                // bands go near-dark and hot bands flare
+                float rel = bandLv[i] / (mean + 0.04f);
+                float own = bandLv[i] / (bandBase[i] + 0.03f);
+                float hot = 0.62f * rel + 0.38f * own;
+                float g = 0.06f + 1.84f * (float) Math.pow(
+                        Math.min(1.6f, hot) / 1.6f, 2.2);
+                float kg = dt <= 0f ? 1f
+                        : 1f - (float) Math.exp(-dt
+                                / (g > bandGain[i] ? 0.06f : 0.30f));
+                bandGain[i] += (g - bandGain[i]) * kg;
             }
         }
         public boolean bandsLive() { return bandsLive; }
@@ -1246,31 +1280,54 @@ public final class MusicState {
             float sim = atomGlowSegment01(t01, tSec, amp,
                     sensScale);
             if (!bandsLive) return sim;
+            // v2.51: nearest band only, NO cosine blend —
+            // blending neighbours averaged every arc toward
+            // the same gain （起伏一样）. Each arc takes its
+            // own band's contrast gain outright; a whisper
+            // of simulated sway keeps it alive between hits
             double x = t01 - Math.floor(t01);
-            double u = x * GLOW_BANDS - 0.5;
-            int i = (int) Math.floor(u);
-            double frac = u - i;
-            double w = 0.5 - 0.5 * Math.cos(Math.PI * frac);
-            float a = bandLv[((i % GLOW_BANDS) + GLOW_BANDS)
+            int i = (int) Math.floor(x * GLOW_BANDS)
+                    % GLOW_BANDS;
+            if (i < 0) i += GLOW_BANDS;
+            float v = bandGain[i] * 0.92f + sim * 0.08f;
+            return v < 0.03f ? 0.03f : Math.min(v, 1.90f);
+        }
+        /** v2.51 direction toward the hotter neighbouring
+         *  band, -1..1 along the perimeter (user: 一个频低
+         *  到没有旁边那个频高，光晕就会向那里移动): if the
+         *  next band is higher, light slides that way; if
+         *  the previous band is higher, it slides back.
+         *  Simulated mode uses the simulated segment slope. */
+        public float bandGradient(float t01, float tSec,
+                float amp, float sensScale) {
+            double x = t01 - Math.floor(t01);
+            if (!bandsLive) {
+                float ahead = atomGlowSegment01(
+                        (float) x + 1f / 16f, tSec, amp, sensScale);
+                float behind = atomGlowSegment01(
+                        (float) x - 1f / 16f, tSec, amp, sensScale);
+                float g = (ahead - behind) / 1.2f;
+                return g < -1f ? -1f : Math.min(g, 1f);
+            }
+            int i = (int) Math.floor(x * GLOW_BANDS)
+                    % GLOW_BANDS;
+            if (i < 0) i += GLOW_BANDS;
+            float prev = bandGain[(i + GLOW_BANDS - 1)
                     % GLOW_BANDS];
-            float b = bandLv[(((i + 1) % GLOW_BANDS)
-                    + GLOW_BANDS) % GLOW_BANDS];
-            float lv = (float) (a * (1 - w) + b * w);
-            // relative to the mean band level: when another
-            // band rises, the previous band's light falls
-            // away — light transfers silkily around the edge
-            // （另一段频率起来光在相应位置起来，之前的落下消失，
-            // 营造光丝滑转移）; attack/release smoothing in
-            // feedBands + cosine blend make the hand-over
-            // continuous, never a jump
-            float mean = 0f;
-            for (float v : bandLv) mean += v;
-            mean /= GLOW_BANDS;
-            // v2.47: base floor so quiet bands keep base light
-            float real = 0.55f + 0.95f * lv / (mean + 0.25f);
-            // mostly the real band, a little simulated sway
-            float v = real * 0.82f + sim * 0.18f;
-            return v < 0.05f ? 0.05f : Math.min(v, 1.65f);
+            float next = bandGain[(i + 1) % GLOW_BANDS];
+            float g = (next - prev)
+                    / (next + prev + 0.25f);
+            return g < -1f ? -1f : Math.min(g, 1f);
+        }
+        /** v2.51 diagnostic: per-band level/gain snapshot. */
+        public String bandDebug() {
+            StringBuilder sb = new StringBuilder();
+            for (int i = 0; i < GLOW_BANDS; i++) {
+                if (i > 0) sb.append(',');
+                sb.append(String.format(java.util.Locale.US,
+                        "%.2f/%.2f", bandLv[i], bandGain[i]));
+            }
+            return sb.toString();
         }
         public int ringCount() {
             int n = 0;
@@ -2560,14 +2617,16 @@ public final class MusicState {
         // wide enough to overlap its neighbours, a risen
         // one overlaps them a lot; centre off-screen so
         // only the cap shows
-        return 0.58f + 0.30f * (g / 1.65f);
+        // v2.51: resting arc clearly smaller, risen arc
+        // much bigger — size itself shows the band
+        return 0.30f + 0.68f * (Math.min(g, 1.90f) / 1.90f);
     }
     /** Blob centre pushed outward by this fraction of its
      *  radius (v2.49 user: 每个光晕只露出上面一部分，中心
      *  不漏出来): > 0.5 puts the centre itself off-screen,
      *  only the top cap (< half the disc) shows inside as
      *  an edge arc; inward reach stays in the edge band. */
-    public static final float GLOW_BLOB_OUTWARD = 0.64f;
+    public static final float GLOW_BLOB_OUTWARD = 0.68f;
     /** Inward reach (fraction of min(w,h)/2) of a blob. */
     public static float glowBlobReach01(float gain) {
         return glowBlobRadius01(gain)
@@ -2585,34 +2644,22 @@ public final class MusicState {
      *  (against the inward normal) off-screen in the
      *  drawing code, so only part of each arc shows. */
     public static float[][] glowArcLayout(float w, float h) {
-        float ww = Float.isNaN(w) || w < 2f ? 2f : w;
-        float hh = Float.isNaN(h) || h < 2f ? 2f : h;
-        float half = Math.min(ww, hh) / 2f;
-        float spacing = 0.92f * half;
-        int nx = Math.max(2, (int) Math.ceil(ww / spacing));
-        int ny = Math.max(2, (int) Math.ceil(hh / spacing));
-        float[][] out = new float[2 * nx + 2 * ny][5];
-        float per = 2f * (ww + hh);
-        int k = 0;
-        for (int i = 0; i < nx; i++) {          // top L->R
-            float x = (i + 0.5f) * ww / nx;
-            out[k++] = new float[]{x / ww, 0f, 0f, 1f,
-                    x / per};
-        }
-        for (int i = 0; i < ny; i++) {          // right T->B
-            float y = (i + 0.5f) * hh / ny;
-            out[k++] = new float[]{1f, y / hh, -1f, 0f,
-                    (ww + y) / per};
-        }
-        for (int i = nx - 1; i >= 0; i--) {     // bottom R->L
-            float x = (i + 0.5f) * ww / nx;
-            out[k++] = new float[]{x / ww, 1f, 0f, -1f,
-                    (ww + hh + (ww - x)) / per};
-        }
-        for (int i = ny - 1; i >= 0; i--) {     // left B->T
-            float y = (i + 0.5f) * hh / ny;
-            out[k++] = new float[]{0f, y / hh, 1f, 0f,
-                    (2f * ww + hh + (hh - y)) / per};
+        // v2.51 (user: 光晕数量可以少点，有几个频就有几个
+        // 光晕): exactly GLOW_BANDS arcs, one per frequency
+        // band — top row 3, right 1, bottom row 3, left 1,
+        // in perimeter order, t01 = its band centre so each
+        // arc is driven by exactly one band: band gone ->
+        // arc falls and disappears, new band -> arc rises.
+        float[][] out = new float[GLOW_BANDS][5];
+        float[][] pos = {
+            {0.22f, 0f, 0f, 1f}, {0.50f, 0f, 0f, 1f},
+            {0.78f, 0f, 0f, 1f}, {1f, 0.50f, -1f, 0f},
+            {0.78f, 1f, 0f, -1f}, {0.50f, 1f, 0f, -1f},
+            {0.22f, 1f, 0f, -1f}, {0f, 0.50f, 1f, 0f}};
+        for (int i = 0; i < GLOW_BANDS; i++) {
+            out[i] = new float[]{pos[i][0], pos[i][1],
+                    pos[i][2], pos[i][3],
+                    (i + 0.5f) / GLOW_BANDS};
         }
         return out;
     }
@@ -2626,6 +2673,27 @@ public final class MusicState {
         int nx = Math.max(2,
                 (int) Math.ceil(ww / (0.92f * half)));
         return (ww / nx) / half;
+    }
+    /** v2.51 arc travel along its edge (fraction of
+     *  min(w,h)/2): big slow wander — each arc slides
+     *  well over half its spacing back and forth at its
+     *  own pace （不会到处移动 root cause: drift was
+     *  0.035*half, invisible). Neighbours move out of
+     *  step, so the chain visibly rearranges. */
+    public static float glowArcDrift01(int i, float tSec) {
+        double t = Float.isNaN(tSec) || Float.isInfinite(tSec)
+                ? 0.0 : tSec;
+        return (float) (0.34 * Math.sin(t * 0.62 + i * 2.39)
+                + 0.17 * Math.sin(t * 1.27 + i * 5.13 + 0.8));
+    }
+    /** v2.51 arc bob toward/away from edge: outward
+     *  factor wobbles so arcs breathe in and out as
+     *  they travel, centre always off-screen. */
+    public static float glowArcOutward01(int i, float tSec) {
+        double t = Float.isNaN(tSec) || Float.isInfinite(tSec)
+                ? 0.0 : tSec;
+        return GLOW_BLOB_OUTWARD
+                + 0.11f * (float) Math.sin(t * 0.91 + i * 3.71);
     }
     /** Edge-band depth (fraction of min(w,h)/2): glow is
      *  clipped inside this band, buttons/content stay clear. */
@@ -2649,14 +2717,16 @@ public final class MusicState {
     public static float glowBlobAlpha01(float gain,
             float wash, float brightScale) {
         float g = Float.isNaN(gain) ? 0f
-                : Math.max(0f, Math.min(1.65f, gain));
+                : Math.max(0f, Math.min(1.90f, gain));
         float w = Float.isNaN(wash) ? 0f
                 : Math.max(0f, Math.min(1f, wash));
         float b = Float.isNaN(brightScale)
                 || brightScale <= 0f ? 1f
                 : Math.min(brightScale, 2.5f);
         // v2.47 底光持续可见 + v2.49 再亮一点
-        float v = w * (0.55f + 0.95f * (g / 1.65f)) * b;
+        // v2.51: low floor, steep rise — quiet arcs dim,
+        // hot arcs flare (was saturating all alike)
+        float v = w * (0.02f + 1.40f * (g / 1.90f)) * b; // band gone -> disappears
         return Math.min(1f, v);
     }
     /** v2.46 镜面反射恢复视频里金色分层镜面：layer count

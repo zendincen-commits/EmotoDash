@@ -92,7 +92,8 @@ public final class SonicAudio {
                                         + " discarded=" + statDiscarded
                                         + " coalesced=" + statCoalesced
                                         + " rejectedOther="
-                                        + detector.rejectedOther);
+                                        + detector.rejectedOther
+                                        + " bands=" + bandsText());
                             }
                         }
                     },
@@ -108,6 +109,20 @@ public final class SonicAudio {
             stop();
             return false;
         }
+    }
+
+    /** v2.51 diagnostic: latest 8 spectrum band values,
+     *  so a flat/no-分频 report can be checked in the log. */
+    private String bandsText() {
+        float[] b = latestBands;
+        if (b == null) return "none";
+        StringBuilder sb = new StringBuilder();
+        for (int i = 0; i < b.length; i++) {
+            if (i > 0) sb.append(',');
+            sb.append(String.format(java.util.Locale.US,
+                    "%.2f", b[i]));
+        }
+        return sb.toString();
     }
 
     /** Fresh spectrum bands for glow segments, else null. */

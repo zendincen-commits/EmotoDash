@@ -1605,7 +1605,7 @@ public class MusicStateTest {
             &&MusicState.glowBlobReach01(1.65f)<0.32f
             &&MusicState.GLOW_BAND01<=0.34f
             &&MusicState.glowBlobAlpha01(1.65f,0.6f)>MusicState.glowBlobAlpha01(0.05f,0.6f)*2f
-            &&MusicState.glowBlobAlpha01(0.05f,0.6f)>0.25f
+            &&MusicState.glowBlobAlpha01(0.05f,0.6f)<0.08f
             &&!Float.isNaN(MusicState.glowBlobT(3,Float.NaN)),
             "v2.46 blobs move in slots, risen big/bright resting small/dim");
         // v2.49 centre off-screen, only top cap; brighter +
@@ -1647,11 +1647,12 @@ public class MusicStateTest {
             if(!(cx<0f||cx>2048f||cy<0f||cy>930f))arcOk=false;
             if(a[4]<0f||a[4]>=1f)arcOk=false;
         }
-        ok(arcOk&&top>=4&&bottom==top&&left>=2&&right==left
-            &&arcs.length==2*top+2*left
+        ok(arcOk&&top==3&&bottom==3&&left==1&&right==1
+            &&arcs.length==MusicState.GLOW_BANDS
             &&MusicState.glowArcSpacing01(2048f,930f)
-                <2f*MusicState.glowBlobRadius01(0.05f)
-            &&MusicState.glowArcLayout(Float.NaN,0f).length>=8,
+                <2f*MusicState.glowBlobRadius01(1.90f)
+            &&MusicState.glowArcLayout(Float.NaN,0f).length==MusicState.GLOW_BANDS
+            &&MusicState.glowBlobAlpha01(0.03f,0.6f)<0.05f,
             "v2.50 glow arcs chain all four edges, overlap, centre off-screen");
         boolean mono=true; float prevS=2f,prevA=2f;
         for(int i=0;i<MusicState.MIRROR_LAYERS;i++){
@@ -1665,6 +1666,41 @@ public class MusicStateTest {
             &&MusicState.mirrorLayerScale(15,0.32f)<0.9f
             &&!Float.isNaN(MusicState.mirrorLayerScale(3,Float.NaN)),
             "v2.46 mirror golden layers shrink/fade inward");
+        // v2.51 分频对比 + 移动: hot band far above cold,
+        // simulated segments wide range, arcs travel far
+        MusicState.SonicFx fx51=new MusicState.SonicFx();
+        float[] lv51=new float[MusicState.GLOW_BANDS];
+        for(int i=0;i<lv51.length;i++)lv51[i]=0.30f;
+        lv51[2]=1.0f; lv51[6]=0.02f;
+        for(int i=0;i<90;i++)fx51.feedBands(lv51,0.016f);
+        float hot51=fx51.segmentGain(2.5f/8f,1f,1f,1f);
+        float cold51=fx51.segmentGain(6.5f/8f,1f,1f,1f);
+        float simMin=9f,simMax=0f;
+        for(float x=0;x<1f;x+=0.01f){
+            float v=MusicState.atomGlowSegment01(x,2.3f,1f,1.59f);
+            simMin=Math.min(simMin,v);simMax=Math.max(simMax,v);
+        }
+        float driftRange=0f;
+        for(int i=0;i<16;i++){
+            float mn=9f,mx=-9f;
+            for(float t=0;t<20f;t+=0.1f){
+                float d=MusicState.glowArcDrift01(i,t);
+                mn=Math.min(mn,d);mx=Math.max(mx,d);
+            }
+            driftRange=Math.max(driftRange,mx-mn);
+        }
+        ok(hot51>cold51+0.9f&&cold51<0.45f&&hot51>1.2f
+            &&simMax-simMin>1.2f&&driftRange>0.7f
+            &&MusicState.glowArcOutward01(3,1f)>0.5f
+            &&fx51.bandDebug().contains("/")
+            &&MusicState.glowBlobRadius01(1.90f)
+                >MusicState.glowBlobRadius01(0.05f)*1.9f,
+            "v2.51 band contrast wide, sim staggered, arcs travel");
+        ok(fx51.bandGradient(1.5f/8f,1f,1f,1f)>0.15f
+            &&fx51.bandGradient(3.5f/8f,1f,1f,1f)<-0.15f
+            &&!Float.isNaN(new MusicState.SonicFx()
+                .bandGradient(0.3f,2f,1f,1f)),
+            "v2.51 glow slides toward hotter neighbour band");
         System.out.println("MusicStateTest OK (" + checks + " checks)");
     }
 }

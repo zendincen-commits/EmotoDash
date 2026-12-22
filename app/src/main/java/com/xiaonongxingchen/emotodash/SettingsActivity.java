@@ -695,7 +695,7 @@ public class SettingsActivity extends Activity {
                         == MusicState.SONIC_STYLE_GLOW
                         ? View.VISIBLE : View.GONE);
         sonicSub.addView(segmentedRow("音波样式",
-                "镜面反射：金色分层镜面；光晕律动：四边圆弧光晕只露一部分。",
+                "镜面反射：金色分层镜面；光晕律动：分频圆弧光晕沿边移动。",
                 new String[]{"镜面反射", "光晕律动"},
                 Prefs.musicSonicStyle(this),
                 idx -> {
