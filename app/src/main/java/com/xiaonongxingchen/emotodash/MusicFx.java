@@ -143,18 +143,39 @@ public final class MusicFx {
         float depth = MusicState.sonicGlowDepth01(gt, amp,
                 sensScale) * half;
         float amb = MusicState.sonicAmbient(gt, amp, sensScale);
-        int layers = 10;
+        // v2.41 原子岛 halo, done properly: a strong diffuse
+        // wash rising from the BOTTOM edge (like the atom-
+        // island music capsule — saturated colour at the
+        // bottom dissolving upward), breathing with the
+        // music on the glow's own clock. v2.40's band alone
+        // was too faint to see （光晕效果没有）.
+        float wash = alpha * Math.min(0.62f, 0.16f + amb * 1.5f);
+        if (wash > 0.01f) {
+            float top = h - depth * 2.6f;
+            stroke.setStyle(Paint.Style.FILL);
+            stroke.setShadowLayer(0f, 0f, 0f, 0);
+            stroke.setShader(new android.graphics.LinearGradient(
+                    0f, h, 0f, top,
+                    a(waveColor, wash),
+                    a(waveColor, 0f),
+                    android.graphics.Shader.TileMode.CLAMP));
+            rect.set(0f, Math.max(0f, top), w, h);
+            cv.drawRect(rect, stroke);
+            stroke.setShader(null);
+            stroke.setStyle(Paint.Style.STROKE);
+        }
+        int layers = 14;
         for (int i = layers - 1; i >= 0; i--) {
             float f = i / (float) layers; // 0 edge .. 1 inner
             float inset = depth * f;
-            float fall = (1f - f) * (1f - f) * (1f - f);
-            float la = alpha * (0.10f + amb * 1.5f) * fall;
+            float fall = (1f - f) * (1f - f);
+            float la = alpha * (0.20f + amb * 1.15f) * fall;
             if (la < 0.004f) continue;
             rect.set(inset, inset, w - inset, h - inset);
             if (rect.width() <= 4f || rect.height() <= 4f)
                 continue;
             stroke.setShadowLayer(0f, 0f, 0f, 0);
-            stroke.setStrokeWidth(depth / layers * 2.6f + 1f);
+            stroke.setStrokeWidth(depth / layers * 2.8f + 1f);
             stroke.setColor(a(waveColor, la));
             float cr = Math.max(10f * s,
                     baseCorner - inset * 0.55f);
@@ -167,19 +188,21 @@ public final class MusicFx {
             stroke.setShadowLayer(12f * s, 0f, 0f,
                     a(waveColor, alpha * amb * 1.6f));
             stroke.setStrokeWidth(2.2f * s);
-            stroke.setColor(a(waveColor, alpha * amb * 0.35f));
+            stroke.setColor(a(waveColor, alpha * amb * 0.55f));
             cv.drawRoundRect(rect, baseCorner, baseCorner, stroke);
             stroke.setStrokeWidth(1.5f * s);
-            stroke.setColor(a(waveColor, alpha * amb * 1.1f));
+            stroke.setColor(a(waveColor, alpha * Math.min(0.85f, amb * 1.6f)));
             cv.drawRoundRect(rect, baseCorner, baseCorner, stroke);
         }
-        // ---- ONE drum frame (v2.40: 音波做一道就行，多了
-        // 有点卡 — no stacked rings, no echo copies): only
-        // on hits, regular border shape, waves in to the
-        // glow max reach and vanishes there.
-        float prog = fx.ringProgress(0);
+        // ---- drum frames (v2.41: 每道放完 — up to
+        // SONIC_MAX_RINGS coexist, each waves in to the glow
+        // max reach and vanishes there; a new hit never
+        // restarts a live frame, so no more 一直在跳）.
+        for (int ri = 0; ri < MusicState.SONIC_MAX_RINGS;
+                ri++) {
+        float prog = fx.ringProgress(ri);
         if (prog >= 0f) {
-            float strength = fx.ringStrength(0);
+            float strength = fx.ringStrength(ri);
             float ra = MusicState.sonicRingAlpha(prog) * strength;
             if (ra >= 0.01f) {
                 float inset = MusicState.sonicFrameInset01(
@@ -208,6 +231,7 @@ public final class MusicFx {
                             stroke);
                 }
             }
+        }
         }
         stroke.setShadowLayer(0f, 0f, 0f, 0);
     }

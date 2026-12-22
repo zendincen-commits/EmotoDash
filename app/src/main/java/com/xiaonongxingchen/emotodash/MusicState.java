@@ -864,16 +864,20 @@ public final class MusicState {
                 ? sensScale : 1f;
         double breathe = 0.5 + 0.5 * Math.sin(t * 1.7)
                 * Math.sin(t * 0.63 + 0.8);
-        float d = 0.22f + 0.10f * a
-                + (float) breathe * 0.04f
+        float d = 0.24f + 0.07f * a
+                + (float) breathe * 0.05f
                 * (0.55f + 0.45f * Math.min(1.6f, sens));
         return d < 0.18f ? 0.18f
                 : Math.min(d, SONIC_GLOW_MAX01);
     }
-    /** v2.40: ONE sonic frame at a time （音波做一道就行，
-     *  现在多了有点卡） — a new drum hit restarts/continues
-     *  the single frame instead of stacking rings. */
-    public static final int SONIC_MAX_RINGS = 1;
+    /** v2.41: each drum wave plays to completion （鼓的波动
+     *  能让它放完吗，一直在跳，不能只同时存在一个） — a
+     *  new hit spawns its OWN frame and never restarts the
+     *  previous one; up to 4 coexist, each advancing and
+     *  fading on its own. Only when all 4 slots are busy
+     *  does a hit recycle the OLDEST (nearly finished) one,
+     *  so it stays smooth without unbounded stacking. */
+    public static final int SONIC_MAX_RINGS = 4;
     /** v2.40 音波移动速度 slider 0..100 default: faster than
      *  the old fixed 1.7s travel （把音波移动速度做快点）. */
     public static final int SONIC_SPEED_DEFAULT = 65;
@@ -964,8 +968,8 @@ public final class MusicState {
         return new float[]{x, y, radius, inten};
     }
 
-    /** Ambient base glow （底衬常驻层）: deliberately SMALL —
-     *  low sensitivity, gentle small pulsing. It is the BASE
+    /** Ambient base glow （底衬常驻层）: 原子岛-style diffuse
+     *  halo, clearly visible, gentle pulsing. It is the BASE
      *  layer under the beat rings: always present on the
      *  music page (faint when paused, small jumps while
      *  playing), beat waves stack on top of it. */
@@ -976,16 +980,20 @@ public final class MusicState {
                 ? sensScale : 1f;
         double pulse = 0.5 + 0.5 * Math.sin(tSec * 2.4)
                 * Math.sin(tSec * 0.9 + 1.3);
-        return (float) ((0.35f + 0.65f * a) * (0.05 + 0.05 * pulse)
+        // v2.41: 原子岛 halo must be clearly visible — the
+        // v2.40 values were so faint the user saw no halo at
+        // all （之前视频里光晕效果没有）. ~2.4x stronger.
+        return (float) ((0.35f + 0.65f * a) * (0.12 + 0.13 * pulse)
                 * (0.5 + 0.5 * Math.min(1.6f, sens)));
     }
 
-    /** v2.40 single sonic frame + SEPARATE glow clock
+    /** v2.41 multi-frame sonic waves + SEPARATE glow clock
      *  （光晕单独波动，跟音波分开，模式还是用一个）: the
      *  halo phase advances on its own (playing faster,
-     *  paused slow), drum hits restart the ONE frame and
-     *  never touch the glow phase. Paused: no new beats,
-     *  the live frame finishes fading. */
+     *  paused slow); each drum hit spawns its own frame
+     *  that plays to completion — hits never restart a
+     *  live frame （一直在跳） and never touch the glow
+     *  phase. Paused: no new beats, live frames finish. */
     public static final class SonicFx {
         private final float[] ages = new float[SONIC_MAX_RINGS];
         private final float[] strengths = new float[SONIC_MAX_RINGS];
@@ -1043,12 +1051,22 @@ public final class MusicState {
             }
             return spawned;
         }
-        /** One beat restarts the SINGLE frame from the border
-         *  (v2.40: never stacks). strength ~0.6..1.3 scales
-         *  the frame alpha (real hits vary; simulated = 1). */
+        /** One beat = one NEW frame from the border; live
+         *  frames keep playing to completion (v2.41). Only
+         *  if all slots are busy is the oldest frame (the
+         *  one nearest done) recycled. strength ~0.6..1.3
+         *  scales frame alpha (real hits vary; sim = 1). */
         public void spawnBeat(float strength) {
-            ages[0] = 0f;
-            strengths[0] = strength < 0.3f ? 0.3f
+            int slot = -1;
+            for (int i = 0; i < ages.length; i++)
+                if (ages[i] < 0f) { slot = i; break; }
+            if (slot < 0) {
+                slot = 0;
+                for (int i = 1; i < ages.length; i++)
+                    if (ages[i] > ages[slot]) slot = i;
+            }
+            ages[slot] = 0f;
+            strengths[slot] = strength < 0.3f ? 0.3f
                     : Math.min(strength, 1.4f);
             spawnedTotal++;
         }

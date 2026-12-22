@@ -1198,8 +1198,8 @@ public class MusicStateTest {
         for (float ts = 0; ts < 6f; ts += 0.1f)
             ambPlay = Math.max(ambPlay,
                     MusicState.sonicAmbient(ts, 1f, 1.59f));
-        ok(ambPaused > 0f && ambPaused < ambPlay && ambPlay < 0.16f,
-                "sonic ambient base small + permanent");
+        ok(ambPaused > 0f && ambPaused < ambPlay && ambPlay > 0.18f && ambPlay < 0.40f,
+                "sonic ambient halo clearly visible + permanent");
         // beat queue: one ring per simulated beat, independent
         MusicState.SonicFx fx = new MusicState.SonicFx();
         int spawned = 0;
@@ -1255,16 +1255,28 @@ public class MusicStateTest {
         ok(fx2.ringCount() == 0,
                 "sonic real mode: no simulated beats");
         fx2.spawnBeat(1.2f); fx2.spawnBeat(0.7f);
-        // v2.40: ONE frame only — second hit restarts it
-        ok(fx2.ringCount() == 1 && fx2.spawnedTotal == 2
-                && MusicState.SONIC_MAX_RINGS == 1,
-                "sonic single frame, hit restarts not stacks");
+        // v2.41: each wave plays to completion — hits coexist,
+        // a new hit never restarts a live frame （一直在跳）
+        ok(fx2.ringCount() == 2 && fx2.spawnedTotal == 2
+                && MusicState.SONIC_MAX_RINGS == 4,
+                "sonic waves coexist, hit does not restart");
         for (int i = 0; i < 30; i++)
             fx2.update(0.016f, true, 1f, 1.59f, false);
         float progBefore = fx2.ringProgress(0);
         fx2.spawnBeat(1f);
-        ok(progBefore > 0.1f && fx2.ringProgress(0) == 0f,
-                "sonic new hit restarts frame at border");
+        ok(progBefore > 0.1f
+                && fx2.ringProgress(0) >= progBefore
+                && fx2.ringCount() == 3,
+                "sonic old wave keeps playing, new wave added");
+        // cap: flooding hits never exceeds max, oldest recycled
+        for (int i = 0; i < 12; i++) fx2.spawnBeat(1f);
+        ok(fx2.ringCount() == MusicState.SONIC_MAX_RINGS,
+                "sonic wave count capped at max");
+        // all waves eventually finish on their own
+        for (int i = 0; i < 300; i++)
+            fx2.update(0.016f, true, 1f, 1.59f, false);
+        ok(fx2.ringCount() == 0,
+                "sonic every wave plays to completion");
         // v2.40 speed slider: monotonic, default faster than
         // the old fixed 1.7s, high speed finishes sooner
         ok(MusicState.sonicSpeedScale(0)

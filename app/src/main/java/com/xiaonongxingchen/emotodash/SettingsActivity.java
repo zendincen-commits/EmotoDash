@@ -661,7 +661,7 @@ public class SettingsActivity extends Activity {
                 on -> Prefs.setMusicRectTunnel(this, on)));
         card.addView(Ui.divider(this));
         card.addView(segmentedRow("音波鼓点来源",
-                "边框特效选「音波」时生效。真实采样：申请录音权限，用系统 Visualizer 分析输出音频的低频峰值做鼓点检测，敲一次鼓放一道音波框（同时只一道，新鼓点从边框重新放）（仅本地分析，不录音、不保存、不上传）；不用录音：不申请权限，播放状态模拟节拍。拒绝录音权限会自动回退模拟节拍",
+                "边框特效选「音波」时生效。真实采样：申请录音权限，用系统 Visualizer 分析输出音频的低频峰值做鼓点检测，敲一次鼓放一道音波框（每道放完、最多四道同时推进，新鼓点不打断上一道）（仅本地分析，不录音、不保存、不上传）；不用录音：不申请权限，播放状态模拟节拍。拒绝录音权限会自动回退模拟节拍",
                 new String[]{"真实采样", "不用录音"},
                 Prefs.musicSonicRealAudio(this) ? 0 : 1,
                 idx -> {
@@ -678,7 +678,7 @@ public class SettingsActivity extends Activity {
                 }));
         card.addView(Ui.divider(this));
         card.addView(segmentedRow("音乐边框特效",
-                "四选一、不叠加。海浪（默认）：半透明波浪一层层叠在边缘，层距渐小、颜色渐淡；山丘：多层山峰层叠起伏，基线贴边、四周完整可见；音波：边框内侧一圈光晕单独跟着音乐浮动，打鼓时只一道边框形状的音波向内波动、进到光晕最远处就消失不深入中心；或关",
+                "四选一、不叠加。海浪（默认）：半透明波浪一层层叠在边缘，层距渐小、颜色渐淡；山丘：多层山峰层叠起伏，基线贴边、四周完整可见；音波：边框内侧一圈光晕单独跟着音乐浮动，打鼓时边框形状的音波向内波动（每道放完、最多四道同时）、进到光晕最远处就消失不深入中心，光晕像原子岛那样贴边漫射明显可见；或关",
                 new String[]{"海浪", "山丘", "音波", "关"},
                 Prefs.musicBorderEffect(this) == 4 ? 3
                         : Prefs.musicBorderEffect(this),
@@ -697,7 +697,7 @@ public class SettingsActivity extends Activity {
                 v -> Prefs.setMusicWaveSens(this, v)));
         card.addView(Ui.divider(this));
         card.addView(sliderRow(Icons.BOLT, "音波移动速度",
-                "边框特效选「音波」时，一道音波框向内移动的速度，越大越快（只做一道，不叠）",
+                "边框特效选「音波」时，音波框向内移动的速度，越大越快（每道放完、最多四道同时）",
                 0, 100, 5, Prefs.musicSonicSpeed(this), "",
                 v -> Prefs.setMusicSonicSpeed(this, v)));
         card.addView(Ui.divider(this));
