@@ -43,7 +43,7 @@ public class DiagActivity extends Activity {
                 e.accuracyM, e.satsUsed, e.satsTotal, e.speedKmh);
 
         LinearLayout card = Ui.card(this);
-        addRow(card, Icons.INFO, "版本", "电摩仪表 EmotoDash v2.29 (versionCode 33)");
+        addRow(card, Icons.INFO, "版本", "电摩仪表 EmotoDash v2.30 (versionCode 34)");
         card.addView(Ui.divider(this));
         addRow(card, Icons.MAP, "地图模式",
                 Prefs.useGaode(this) ? "高德地图（已填 Key）"

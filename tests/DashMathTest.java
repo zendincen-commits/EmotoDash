@@ -1040,6 +1040,35 @@ public class DashMathTest {
             ok(DashMath.moduleTextAlpha(t) == 255,
                     "text alpha constant 255 at t=" + t);
 
+        // ---- v2.30 rectangular tunnel ----
+        float prevHw = -1;
+        for (int i = 0; i <= 10; i++) {
+            float[] rf = DashMath.rectTunnelFrame(i / 10f, 2048, 930);
+            ok(rf[0] > prevHw && rf[1] > 0
+                    && Math.abs(rf[0] / rf[1] - 2048f / 930f) < 0.01f,
+                    "rect frames expand, screen aspect kept");
+            ok(rf[2] >= 0f && rf[2] <= 1f && rf[3] >= 0f,
+                    "rect frame alpha/corner bounded");
+            prevHw = rf[0];
+        }
+        ok(DashMath.rectTunnelFrame(0f, 2048, 930)[0] < 2048 * 0.1f
+                && DashMath.rectTunnelFrame(1f, 2048, 930)[0] > 2048 * 0.5f,
+                "rect tunnel centre-small to past-screen large");
+        ok(DashMath.tunnelRingParams(0, 0, 0, 1f)[0] < 0.2f
+                && DashMath.tunnelRingParams(60, 10, 0.8f, 1f)[0]
+                        > DashMath.tunnelRingParams(0, 0, 0, 1f)[0] * 3f,
+                "tunnel parked slow, accelerating fast");
+
+        // perspective: far spacing compressed, near spacing wide
+        float gapFar = DashMath.rectTunnelFrame(0.2f, 2048, 930)[0]
+                - DashMath.rectTunnelFrame(0.1f, 2048, 930)[0];
+        float gapNear = DashMath.rectTunnelFrame(0.95f, 2048, 930)[0]
+                - DashMath.rectTunnelFrame(0.85f, 2048, 930)[0];
+        ok(gapNear > gapFar * 3f,
+                "perspective near-large far-small spacing");
+        ok(DashMath.rectTunnelFrame(0.5f, 2048, 930)[0]
+                < 2048 * 0.25f, "mid-depth frame still small (depth)");
+
         System.out.println("DashMathTest OK (" + checks + " checks)");
     }
 }

@@ -82,26 +82,32 @@ public class SettingsActivity extends Activity {
         LinearLayout.LayoutParams titleLp = new LinearLayout.LayoutParams(-1, -2);
         titleLp.topMargin = Ui.dp(this, 14);
         rail.addView(title, titleLp);
-        TextView sub = Ui.text(this, "电摩仪表 v2.28", 12, Ui.SUB, false);
+        TextView sub = Ui.text(this, "电摩仪表 v2.30", 12, Ui.SUB, false);
         LinearLayout.LayoutParams subLp = new LinearLayout.LayoutParams(-1, -2);
         subLp.topMargin = Ui.dp(this, 3);
         subLp.bottomMargin = Ui.dp(this, 14);
         rail.addView(sub, subLp);
 
-        String[] cats = {"仪表", "地图", "显示", "记录", "数据", "关于"};
+        // v2.30 finer categories; 音乐 split out of 地图
+        String[] cats = {"仪表", "地图", "音乐", "显示", "记录", "数据", "关于"};
         for (String cat : cats) {
             Button nav = Ui.button(this, cat, 15);
             nav.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
             nav.setPadding(Ui.dp(this, 16), 0, Ui.dp(this, 8), 0);
             nav.setOnClickListener(v -> scrollToSection(cat));
-            LinearLayout.LayoutParams nlp = new LinearLayout.LayoutParams(-1, Ui.dp(this, 46));
+            LinearLayout.LayoutParams nlp = new LinearLayout.LayoutParams(-1, Ui.dp(this, 40));
             nlp.topMargin = Ui.dp(this, 6);
             rail.addView(nav, nlp);
             navBtns.add(nav);
             navTitles.add(cat);
         }
         styleNav("仪表");
-        root.addView(rail, new LinearLayout.LayoutParams(
+        // v2.30: rail scrolls — on short landscape screens only
+        // ~3 categories fit, the rest were unreachable below
+        ScrollView railScroll = new ScrollView(this);
+        railScroll.setBackground(Ui.glass(this, 0));
+        railScroll.addView(rail);
+        root.addView(railScroll, new LinearLayout.LayoutParams(
                 Ui.dp(this, widthDp > 900 ? 188 : 148), -1));
 
         scroll = new ScrollView(this);
@@ -115,6 +121,7 @@ public class SettingsActivity extends Activity {
 
         section("仪表", this::buildGaugeSection);
         section("地图", this::buildMapSection);
+        section("音乐", this::buildMusicSection);
         section("显示", this::buildDisplaySection);
         section("记录", this::buildRecordSection);
         section("数据", this::buildDataSection);
@@ -252,38 +259,6 @@ public class SettingsActivity extends Activity {
                 "地图上各模块底框的透明程度：越大框越淡，缩放＋/－、回到我、路况/夜间等绿色按钮也一起变淡，文字和图标不变。0 = 原来的实框，100 = 底框几乎看不见，默认 45",
                 0, 100, 5, Prefs.moduleTransparency(this), "",
                 v -> Prefs.setModuleTransparency(this, v)));
-        card.addView(Ui.divider(this));
-        // v2.11 music mini-page
-        card.addView(switchRow(Icons.BELL, "音乐小页",
-                "在速度卡片/速度盘上向左滑打开音乐页（专辑图、歌词、切歌），向右滑返回；需开启下方通知使用权。关掉则左滑不触发",
-                Prefs.musicPage(this),
-                on -> Prefs.setMusicPage(this, on)));
-        card.addView(Ui.divider(this));
-        // v2.25 music border effect + range + progress style
-        card.addView(segmentedRow("音乐边框特效",
-                "海浪（默认）：半透明波浪一层层叠在边缘，层距渐小、颜色渐淡；山丘：单条细线，基线在屏幕外、只有波峰探进来；或关",
-                new String[]{"海浪", "山丘", "关"},
-                Prefs.musicBorderEffect(this) == 4 ? 2
-                        : Prefs.musicBorderEffect(this),
-                idx -> Prefs.setMusicBorderEffect(this,
-                        idx == 2 ? 4 : idx)));
-        card.addView(Ui.divider(this));
-        card.addView(segmentedRow("音乐波纹范围",
-                "边框特效的范围：绕四周一圈，或只要最下方一条",
-                new String[]{"四周", "仅下方"},
-                Prefs.musicWavePerimeter(this) ? 0 : 1,
-                idx -> Prefs.setMusicWavePerimeter(this, idx == 0)));
-        card.addView(Ui.divider(this));
-        card.addView(sliderRow(Icons.BOLT, "音波灵敏度",
-                "边缘音波与进度条山丘的波幅/律动强度，越大起伏越明显",
-                0, 100, 5, Prefs.musicWaveSens(this), "",
-                v -> Prefs.setMusicWaveSens(this, v)));
-        card.addView(Ui.divider(this));
-        card.addView(segmentedRow("音乐进度条",
-                "波浪山丘：半透明山丘一层层叠、整条均匀起伏（默认）；普通直条：原来的直进度条",
-                new String[]{"波浪山丘", "普通直条"},
-                Prefs.musicProgressStyle(this),
-                idx -> Prefs.setMusicProgressStyle(this, idx)));
         card.addView(Ui.divider(this));
         TextView hiddenVal = Ui.valueText(this, hiddenModulesLabel());
         card.addView(Ui.iconRow(this, Icons.EYE, "恢复被隐藏的模块",
@@ -552,8 +527,14 @@ public class SettingsActivity extends Activity {
                 Prefs.meteors(this), on -> Prefs.setMeteors(this, on)));
         card.addView(Ui.divider(this));
         card.addView(switchRow(Icons.EYE, "隧道光圈",
-                "经典/极速数字外光圈扩散：停车缓慢呼吸，加速像穿越隧道",
+                "经典/极速隧道扩散：停车缓慢前进，加速快速前进，朝屏幕外迎面而来",
                 Prefs.tunnelRings(this), on -> Prefs.setTunnelRings(this, on)));
+        card.addView(Ui.divider(this));
+        card.addView(segmentedRow("隧道形态",
+                "长方形（默认）：长方形框从大到小一层层向中心收，像进长方形隧道；圆形：原来的同心光圈",
+                new String[]{"长方形隧道", "圆形隧道"},
+                Prefs.tunnelShape(this),
+                idx -> Prefs.setTunnelShape(this, idx)));
         card.addView(Ui.divider(this));
 
         // sliders: overspeed + gauge max
@@ -661,6 +642,51 @@ public class SettingsActivity extends Activity {
         sbLp.leftMargin = Ui.dp(this, 44);
         wrap.addView(sb, sbLp);
         return wrap;
+    }
+
+
+    // ---------------- 音乐 (v2.30 split out of 地图) ----------------
+    private void buildMusicSection() {
+        LinearLayout card = Ui.card(this);
+        // v2.11 music mini-page
+        card.addView(switchRow(Icons.BELL, "音乐小页",
+                "在速度卡片/速度盘上向左滑打开音乐页（专辑图、歌词、切歌），向右滑返回；需开启下方通知使用权。关掉则左滑不触发",
+                Prefs.musicPage(this),
+                on -> Prefs.setMusicPage(this, on)));
+        card.addView(Ui.divider(this));
+        // v2.25 music border effect + range + progress style
+        card.addView(segmentedRow("音乐边框特效",
+                "海浪（默认）：半透明波浪一层层叠在边缘，层距渐小、颜色渐淡；山丘：单条细线，基线在屏幕外、只有波峰探进来；或关",
+                new String[]{"海浪", "山丘", "关"},
+                Prefs.musicBorderEffect(this) == 4 ? 2
+                        : Prefs.musicBorderEffect(this),
+                idx -> Prefs.setMusicBorderEffect(this,
+                        idx == 2 ? 4 : idx)));
+        card.addView(Ui.divider(this));
+        card.addView(segmentedRow("音乐波纹范围",
+                "边框特效的范围：绕四周一圈，或只要最下方一条",
+                new String[]{"四周", "仅下方"},
+                Prefs.musicWavePerimeter(this) ? 0 : 1,
+                idx -> Prefs.setMusicWavePerimeter(this, idx == 0)));
+        card.addView(Ui.divider(this));
+        card.addView(sliderRow(Icons.BOLT, "音波灵敏度",
+                "边缘音波与进度条山丘的波幅/律动强度，越大起伏越明显",
+                0, 100, 5, Prefs.musicWaveSens(this), "",
+                v -> Prefs.setMusicWaveSens(this, v)));
+        card.addView(Ui.divider(this));
+        card.addView(segmentedRow("音乐进度条",
+                "波浪山丘：半透明山丘一层层叠、整条均匀起伏（默认）；普通直条：原来的直进度条",
+                new String[]{"波浪山丘", "普通直条"},
+                Prefs.musicProgressStyle(this),
+                idx -> Prefs.setMusicProgressStyle(this, idx)));
+        card.addView(Ui.divider(this));
+        TextView musicInfo = Ui.text(this,
+                "音乐页：地图页在速度卡片/速度盘上左滑打开音乐小卡片（音波绕卡片一圈），纯仪表上滑打开音乐大页（音波绕屏幕四周）。边框特效、范围、灵敏度、进度条样式两处共用同一套设置。歌词只显示音乐 App 实际给出的当前句，没有就显示暂无歌词。需开启「地图 → 开启通知使用权」。",
+                12.5f, Ui.SUB, false);
+        musicInfo.setPadding(Ui.dp(this, 10), Ui.dp(this, 6),
+                Ui.dp(this, 10), Ui.dp(this, 8));
+        card.addView(musicInfo);
+        col.addView(card);
     }
 
     // ---------------- 记录 ----------------
@@ -771,7 +797,7 @@ public class SettingsActivity extends Activity {
     // ---------------- 关于 ----------------
     private void buildAboutSection() {
         LinearLayout card = Ui.card(this);
-        card.addView(Ui.iconRow(this, Icons.INFO, "电摩仪表 EmotoDash v2.28",
+        card.addView(Ui.iconRow(this, Icons.INFO, "电摩仪表 EmotoDash v2.30",
                 "速度/倾角/G 值由手机 GPS 与传感器估算，仅供参考，不能替代车辆法定仪表。骑行中请勿操作手机。",
                 null, null));
         card.addView(Ui.divider(this));

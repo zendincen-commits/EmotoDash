@@ -56,6 +56,12 @@ public class DashView extends View {
     // v2.4 effect switches (Settings, default on)
     public boolean spaceBg = true, asteroidBelt = true;
     public boolean meteors = true, tunnelRings = true;
+    public int tunnelShape = DashMath.TUNNEL_RECT; // v2.30
+    /** v2.30 tunnel colour like the music wave: album-art
+     *  colour while music plays, style theme otherwise. */
+    public boolean musicPlaying;
+    public int musicWaveColor = MusicState.WAVE_FALLBACK;
+    private int tunnelColor = MusicState.WAVE_FALLBACK;
     public float insetL, insetR, insetT, insetB; // px, cutout safe area
     public int moduleMask = DashMath.MODULE_ALL; // v2.24 selection
 
@@ -267,6 +273,9 @@ public class DashView extends View {
                     55f * (float) Math.exp(-Math.max(0f, -accel) / 6f) + 4f,
                     0.7f, dt);
         jitterPhase += dt * (16f + speedSpring[0] * 0.38f);
+        int tunnelTarget = musicPlaying ? musicWaveColor : accent();
+        tunnelColor = MusicState.lerpColor(tunnelColor, tunnelTarget,
+                1f - (float) Math.exp(-dt * 3f));
 
         phase += dt * (0.6f + speedSpring[0] / 45f);
         spaceTime += dt;
@@ -410,7 +419,10 @@ public class DashView extends View {
             drawMoon(canvas, w, h, s, cx, cy, r);
         } else if (style == DashMath.STYLE_SPEED) {
             canvas.drawColor(0xFF060503);
-            drawTunnelRings(canvas, s, cx, cy, w, h);
+            if (tunnelShape == DashMath.TUNNEL_RECT)
+                drawRectTunnel(canvas, s, cx, cy, w, h,
+                        blend(0xFFFFC400, 0xFFFF3D2E, brake));
+            else drawTunnelRings(canvas, s, cx, cy, w, h);
             drawParticles(canvas, w, h, s, cx, cy);
             drawShockwaves(canvas, s, cx, cy, h);
             if (gradStyle != style || Math.abs(gradGlowR - r * 2.7f) > 2) {
@@ -449,7 +461,10 @@ public class DashView extends View {
                 stroke.setStrokeWidth((1.6f - i * 0.3f) * s);
                 canvas.drawCircle(cx, cy, rr, stroke);
             }
-            if (tunnelRings) drawClassicTunnelRings(canvas, s, cx, cy, r, accent());
+            if (tunnelRings && tunnelShape == DashMath.TUNNEL_RECT)
+                drawRectTunnel(canvas, s, cx, cy, w, h, accent());
+            else if (tunnelRings)
+                drawClassicTunnelRings(canvas, s, cx, cy, r, accent());
             // lean arc in the dial's bottom gap (v2.7 original,
             // restored v2.9): bottom segment of a 1.20r circle,
             // fill from bottom centre toward the lean side
@@ -518,6 +533,68 @@ public class DashView extends View {
                     * rp[2] * s);
             canvas.drawCircle(cx, cy, rr, stroke);
         }
+    }
+
+    /** v2.30 rectangular tunnel: rounded-rect frames layered
+     *  large-to-small toward the centre, expanding outward
+     *  toward the viewer （朝屏幕外）. Parked they advance
+     *  slowly, accelerating fast, braking slows — rate from
+     *  tunnelRingParams (speed/envelope bound). Theme colour
+     *  follows the style accent. */
+    private void drawRectTunnel(Canvas canvas, float s, float cx,
+                                float cy, int w, int h, int col) {
+        if (!tunnelRings) return;
+        float[] rp = DashMath.tunnelRingParams(
+                speedSpring[0], accel, intensity,
+                Sensitivity.fxGain(fxSens));
+        // colour like the music wave: album colour while
+        // playing (tunnelColor), theme gradient otherwise;
+        // braking reddens. Glow + layered fade per frame.
+        int base = blend(tunnelColor, 0xFFFF3D2E, brake * 0.8f);
+        stroke.setStrokeCap(Paint.Cap.ROUND);
+        stroke.setStrokeJoin(Paint.Join.ROUND);
+        int frames = 10;
+        // perspective corner lines: vanishing point at centre
+        // to the four screen corners, faint gradient segments
+        float[][] corners = {{0, 0}, {w, 0}, {w, h}, {0, h}};
+        for (float[] cn : corners) {
+            for (int seg = 0; seg < 12; seg++) {
+                float t0 = seg / 12f, t1 = (seg + 1) / 12f;
+                float a = (14f + 60f * rp[1]) * t0 * t0;
+                stroke.setColor(Ui.withAlpha(
+                        MusicState.waveLayerColor(base, 2),
+                        (int) a));
+                stroke.setStrokeWidth((0.8f + 1.6f * t0) * s);
+                stroke.setShadowLayer(0f, 0f, 0f, 0);
+                canvas.drawLine(cx + (cn[0] - cx) * t0,
+                        cy + (cn[1] - cy) * t0,
+                        cx + (cn[0] - cx) * t1,
+                        cy + (cn[1] - cy) * t1, stroke);
+            }
+        }
+        for (int i = frames - 1; i >= 0; i--) {
+            float age = ringPhase + i / (float) frames;
+            age = age - (float) Math.floor(age);
+            float[] f = DashMath.rectTunnelFrame(age, w, h);
+            float alpha = f[2] * (34f + 126f * rp[1]);
+            if (alpha < 3f) continue;
+            // far frames paler （层层渐淡）, near frames saturated
+            int layer = (int) ((1f - age) * 3.99f);
+            int c = MusicState.waveLayerColor(base, layer);
+            oval.set(cx - f[0], cy - f[1], cx + f[0], cy + f[1]);
+            // glow pass （光晕染） then bright core, like music crest
+            stroke.setShadowLayer(10f * s, 0f, 0f,
+                    Ui.withAlpha(c, (int) (alpha * 0.75f)));
+            stroke.setColor(Ui.withAlpha(c, (int) (alpha * 0.20f)));
+            stroke.setStrokeWidth((3.6f + 6.5f * age) * rp[2] * s);
+            canvas.drawRoundRect(oval, f[3], f[3], stroke);
+            stroke.setColor(Ui.withAlpha(
+                    MusicState.lightenColor(c, 0.25f),
+                    (int) Math.min(205f, alpha)));
+            stroke.setStrokeWidth((1.1f + 3.0f * age) * rp[2] * s);
+            canvas.drawRoundRect(oval, f[3], f[3], stroke);
+        }
+        stroke.setShadowLayer(0f, 0f, 0f, 0);
     }
 
     /** Classic tunnel light rings: concentric circles born just

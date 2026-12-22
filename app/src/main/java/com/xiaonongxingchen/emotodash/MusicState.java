@@ -1209,7 +1209,7 @@ public final class MusicState {
      *  layer fainter — the video's layered-mound look. */
     public static float oceanFillAlpha(int layer) {
         int l = layer < 0 ? 0 : Math.min(layer, WAVE_LAYERS - 1);
-        return new float[]{0.27f, 0.21f, 0.16f, 0.11f}[l];
+        return new float[]{0.33f, 0.26f, 0.20f, 0.14f}[l]; // v2.30 bottom/edge stronger
     }
 
     /** Gradient alpha along one wave line (v2.23): brightness
@@ -1271,7 +1271,41 @@ public final class MusicState {
      *  front. Ocean stays distinct: filled bands inset from
      *  the edge, crests rolling inward, paler inward. */
     public static final float HILL_EDGE_INSET_S = -14f;
-    public static final float OCEAN_EDGE_INSET_S = 10f;
+    // v2.30: ocean crest starts almost ON the edge and both
+    // borders use a tight corner radius so the wave reaches
+    // into the four screen corners with no empty gap
+    // (v2.29 cornerR ~70s left the corners bare).
+    public static final float OCEAN_EDGE_INSET_S = 2f;
+    public static final float HILL_CORNER_R_S = 30f;
+    public static final float OCEAN_CORNER_R_S = 30f;
+    /** Extra alpha multiplier for the bottom hill strip so
+     *  the bottom edge reads as strong as the other three. */
+    public static final float HILL_BOTTOM_BOOST = 1.45f;
+
+    /** v2.30 hill band thickness cap: scaled by sensitivity
+     *  but never more than 8.5% of screen height, so the
+     *  layered mounds hug the edge without covering content
+     *  on any screen size （贴边但不挡）. */
+    public static float hillBandMaxPx(float h, float s,
+                                      float sensScale) {
+        return Math.min((24f + 15f * sensScale) * s, h * 0.085f);
+    }
+
+    /** v2.30 corner taper 0.30..1: wave height thins toward
+     *  the four corners so corners stay贴边 but do not pile
+     *  up over corner content (close button, titles). */
+    public static float cornerTaper(float x, float y,
+                                    float w, float h) {
+        float d = Math.min(
+                Math.min((float) Math.hypot(x, y),
+                        (float) Math.hypot(w - x, y)),
+                Math.min((float) Math.hypot(x, h - y),
+                        (float) Math.hypot(w - x, h - y)));
+        float t = d / Math.max(1f, 0.22f * Math.min(w, h));
+        t = t < 0f ? 0f : t > 1f ? 1f : t;
+        t = t * t * (3f - 2f * t);
+        return 0.30f + 0.70f * t;
+    }
 
     /** v2.29 layered hill mounds, shared by progress + border. */
     public static final int HILL_LAYERS = 4;
@@ -1296,7 +1330,7 @@ public final class MusicState {
      *  (unlike ocean, whose bands fade inward). */
     public static float hillBorderFillAlpha(int layer) {
         int l = layer < 0 ? 0 : Math.min(layer, HILL_LAYERS - 1);
-        return new float[]{0.18f, 0.22f, 0.27f, 0.33f}[l];
+        return new float[]{0.30f, 0.37f, 0.44f, 0.52f}[l]; // v2.30 stronger, bottom was invisible
     }
 
     /**

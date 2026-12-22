@@ -348,6 +348,11 @@ public class MainActivity extends Activity implements Engine.Listener, MapPane.H
         dashView.asteroidBelt = Prefs.asteroidBelt(this);
         dashView.meteors = Prefs.meteors(this);
         dashView.tunnelRings = Prefs.tunnelRings(this);
+        dashView.tunnelShape = Prefs.tunnelShape(this); // v2.30
+        if (musicController != null) {
+            dashView.musicPlaying = musicController.playing;
+            dashView.musicWaveColor = musicController.waveColor;
+        }
         dashView.moduleMask = Prefs.moduleMask(this);
         dashView.odoM = Math.max(engine.odoM, engine.tripM);
         dashView.clockText = clockStr;
@@ -608,6 +613,7 @@ public class MainActivity extends Activity implements Engine.Listener, MapPane.H
         musicView.waveColorTarget = musicController.waveColor;
         musicView.progressStyle = Prefs.musicProgressStyle(this);
         musicView.borderEffect = Prefs.musicBorderEffect(this);
+        musicView.wavePerimeter = Prefs.musicWavePerimeter(this); // v2.30
         musicView.waveSens = MusicState.waveSensScale(
                 Prefs.musicWaveSens(this));
         musicView.advance(frameNs);

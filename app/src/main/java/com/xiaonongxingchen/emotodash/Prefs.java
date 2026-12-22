@@ -132,6 +132,13 @@ public final class Prefs {
     public static void setTunnelRings(Context c, boolean on) {
         get(c).edit().putBoolean("tunnel_rings", on).apply();
     }
+    /** v2.30 tunnel shape: 0 rectangular (default), 1 circular. */
+    public static int tunnelShape(Context c) {
+        return get(c).getInt("tunnel_shape", 0);
+    }
+    public static void setTunnelShape(Context c, int v) {
+        get(c).edit().putInt("tunnel_shape", v).apply();
+    }
 
     /** v2.5 traffic-light countdown card (default on; only ever shows
      *  real data from the Gaode app's navigation notification /

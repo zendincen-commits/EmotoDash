@@ -329,6 +329,28 @@ public final class DashMath {
         return new float[]{radius, clamp(alpha, 0f, 1f)};
     }
 
+    // ================= v2.30 rectangular tunnel =================
+    public static final int TUNNEL_RECT = 0, TUNNEL_CIRCLE = 1;
+    /** Rect-tunnel frame at age 0..1: {halfW, halfH, alpha,
+     *  cornerR} px for screen w x h. Frames are born small at
+     *  the centre and expand toward/out of the screen
+     *  （朝屏幕外迎面而来）, aspect follows the screen so they
+     *  read as a rectangular tunnel from large to small
+     *  layered toward the centre. Rate comes from
+     *  tunnelRingParams: parked slow advance, accelerating
+     *  fast, braking slows. */
+    public static float[] rectTunnelFrame(float age, float w, float h) {
+        float a = clamp(finiteOr(age, 0f), 0f, 1f);
+        // perspective: scale ~ 1/(1+z) — far frames compressed
+        // near the vanishing point, near frames rush outward
+        float scale = 0.045f + 1.16f * (float) Math.pow(a, 2.3f);
+        float alpha = (float) Math.sin(Math.min(1f, a * 1.12f)
+                * Math.PI) * (1f - a * 0.35f);
+        return new float[]{w * 0.5f * scale, h * 0.5f * scale,
+                clamp(alpha, 0f, 1f),
+                Math.min(w, h) * 0.06f * scale};
+    }
+
     // ================= v2.4 average-speed sanity =================
     /** Plausible moving average (km/h) from distance + moving time.
      *  Denominator floor caps the result at 160 km/h even if the

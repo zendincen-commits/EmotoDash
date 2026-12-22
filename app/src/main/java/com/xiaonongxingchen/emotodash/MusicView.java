@@ -54,6 +54,9 @@ public class MusicView extends View {
     public int progressStyle = MusicFx.PROG_HILL;
     public int borderEffect = MusicFx.FX_OCEAN;
     public float waveSens = 1.59f; // v2.26 音波灵敏度 scale
+    /** v2.30: same 四周/仅下方 range as the full page —
+     *  the wave runs around the whole mini card. */
+    public boolean wavePerimeter = true;
     private int waveColor = MusicState.WAVE_FALLBACK;
 
     private final Paint fill = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -108,19 +111,29 @@ public class MusicView extends View {
                     : Math.max(bt, bigT - dt / 0.32f);
     }
 
-    /** Mini-panel border (bottom): ocean filled bands rolling
-     *  inward / layered filled hill mounds on an off-screen
-     *  baseline (v2.29) / off. */
+    /** Mini-panel border (v2.30 around the whole card when
+     *  wavePerimeter, else bottom only): same effect/range/
+     *  sensitivity as the full music page, clipped to the
+     *  card's rounded rect so it hugs the card edge. */
     void drawBorderFx(Canvas cv, int w, int h, float pad, float s,
                       float alpha) {
         if (borderEffect == MusicFx.FX_OFF) return;
+        cv.save();
+        clipPath.reset();
+        rect.set(0, 0, w, h);
+        clipPath.addRoundRect(rect, 24f * s, 24f * s,
+                Path.Direction.CW);
+        cv.clipPath(clipPath);
         if (borderEffect == MusicFx.FX_HILL) {
             MusicFx.drawHillBorder(cv, fill, stroke, w, h, waveTime,
-                    waveAmp, s, waveColor, alpha, false, waveSens);
+                    waveAmp, s, waveColor, alpha, wavePerimeter,
+                    waveSens);
         } else {
             MusicFx.drawOceanBorder(cv, fill, stroke, w, h, waveTime,
-                    waveAmp, s, waveColor, alpha, false, waveSens);
+                    waveAmp, s, waveColor, alpha, wavePerimeter,
+                    waveSens);
         }
+        cv.restore();
     }
 
     private int a(int color, float alpha01) {
@@ -345,7 +358,7 @@ public class MusicView extends View {
                 btnCy + 7f * s * k, 18f * s * k, 34f * s * k,
                 a(Ui.TEXT, alpha), true, Paint.Align.CENTER);
 
-        drawBorderFx(cv, w, h, pad, s, alpha * 0.8f);
+        drawBorderFx(cv, w, h, pad, s, alpha * 0.95f);
         drawDots(cv, w, h, s, alpha);
     }
 

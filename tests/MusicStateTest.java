@@ -922,6 +922,54 @@ public class MusicStateTest {
                 "see u anymore",
                 "keeper retains english line on empty update");
 
+        // ---- v2.30 corners hug edge + bottom hill stronger ----
+        ok(MusicState.OCEAN_EDGE_INSET_S <= 4f
+                && MusicState.HILL_CORNER_R_S <= 34f
+                && MusicState.OCEAN_CORNER_R_S <= 34f,
+                "wave corners tight to screen edge");
+        // corner arc midpoint (45 deg) near the screen corner:
+        // hill baseline off-screen so arc point is off-screen
+        // (fill covers corner); ocean within ~14 units
+        float hs = 2.58f, W = 2048, Hh = 930;
+        float hin = MusicState.HILL_EDGE_INSET_S * hs;
+        float hr = MusicState.HILL_CORNER_R_S * hs;
+        // t at top-left arc midpoint: walk perimeter fractions
+        float bestD = 1e9f;
+        for (int i = 0; i <= 2000; i++) {
+            float[] b = MusicState.perimeterBasePoint(i / 2000f,
+                    hin, hin, W - hin, Hh - hin, hr);
+            float d = (float) Math.hypot(b[0], b[1]);
+            if (d < bestD) bestD = d;
+        }
+        ok(bestD < 20f * hs, "hill wave reaches corner: " + bestD);
+        float oin = MusicState.OCEAN_EDGE_INSET_S * hs;
+        float orr = MusicState.OCEAN_CORNER_R_S * hs;
+        bestD = 1e9f;
+        for (int i = 0; i <= 2000; i++) {
+            float[] b = MusicState.perimeterBasePoint(i / 2000f,
+                    oin, oin, W - oin, Hh - oin, orr);
+            float d = (float) Math.hypot(b[0], b[1]);
+            if (d < bestD) bestD = d;
+        }
+        ok(bestD < 16f * hs, "ocean wave reaches corner: " + bestD);
+        ok(MusicState.HILL_BOTTOM_BOOST > 1.3f
+                && MusicState.hillBorderFillAlpha(3) >= 0.5f
+                && MusicState.hillBorderFillAlpha(0) >= 0.28f
+                && MusicState.oceanFillAlpha(0) >= 0.3f,
+                "bottom hill fill strong enough to see");
+
+        ok(MusicState.hillBandMaxPx(930, 2.58f, 2f) <= 930 * 0.085f + 0.01f
+                && MusicState.hillBandMaxPx(600, 1.67f, 2f) <= 600 * 0.085f + 0.01f
+                && MusicState.hillBandMaxPx(930, 2.58f, 0.35f)
+                        < MusicState.hillBandMaxPx(930, 2.58f, 1.59f),
+                "hill band capped by screen height");
+        ok(MusicState.cornerTaper(0, 0, 2048, 930) < 0.35f
+                && MusicState.cornerTaper(1024, 0, 2048, 930) > 0.95f
+                && MusicState.cornerTaper(2048, 930, 2048, 930) < 0.35f
+                && MusicState.cornerTaper(120, 60, 2048, 930)
+                        < MusicState.cornerTaper(600, 60, 2048, 930),
+                "corners taper thin, edge centres full");
+
         System.out.println("MusicStateTest OK (" + checks + " checks)");
     }
 }

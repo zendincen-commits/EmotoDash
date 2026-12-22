@@ -208,6 +208,10 @@ public class MusicFullView extends View {
             cv.drawRect(0, 0, w, h, fill);
         }
 
+        // v2.30 edge wave behind content:贴边但不挡 — buttons
+        // and text draw over it, thickness capped by screen
+        drawEdgeWave(cv, w, h, s, alpha);
+
         // v2.29 shared layout: pad/leftW/artCx/rx/titleMaxW
         // (titleMaxW keeps long titles off the volume- button)
         float[] layout = MusicState.fullMusicLayout(w, s);
@@ -432,7 +436,6 @@ public class MusicFullView extends View {
                 18f * s, 36f * s, a(Ui.TEXT, alpha), true,
                 Paint.Align.CENTER);
 
-        drawEdgeWave(cv, w, h, s, alpha);
     }
 
     /** Border effects, unmistakable: OCEAN = filled translucent

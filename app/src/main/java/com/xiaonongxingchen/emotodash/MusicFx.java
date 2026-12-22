@@ -166,7 +166,7 @@ public final class MusicFx {
             Paint stroke, int w, int h, float tSec, float amp,
             float s, int waveColor, float alpha, boolean perimeter,
             float sensScale) {
-        float hillMax = (24f + 15f * sensScale) * s;
+        float hillMax = MusicState.hillBandMaxPx(h, s, sensScale); // v2.30 cap by screen height
         float glow = 0.35f + 0.65f * amp;
         fill.setStyle(Paint.Style.FILL);
         fill.setShader(null);
@@ -191,7 +191,8 @@ public final class MusicFx {
                 mound.lineTo(w, baseY);
                 mound.close();
                 fill.setColor(a(waveColor, alpha
-                        * MusicState.hillBorderFillAlpha(li) * glow));
+                        * MusicState.hillBorderFillAlpha(li) * glow
+                        * MusicState.HILL_BOTTOM_BOOST));
                 cv.drawPath(mound, fill);
                 if (li == 0) crest = pts;
             }
@@ -200,7 +201,7 @@ public final class MusicFx {
             return;
         }
         float inset = MusicState.HILL_EDGE_INSET_S * s;
-        float cornerR = 78f * s;
+        float cornerR = MusicState.HILL_CORNER_R_S * s; // v2.30 corners hug edge
         int n = 460;
         float[][] crest = null;
         for (int li = 0; li < MusicState.HILL_LAYERS; li++) {
@@ -214,7 +215,8 @@ public final class MusicFx {
                 float[] b = MusicState.perimeterBasePoint(t01,
                         inset, inset, w - inset, h - inset, cornerR);
                 float hh = MusicState.perimeterHillHeight(t01,
-                        tSec - lay[3], amp) * hillMax * lay[0];
+                        tSec - lay[3], amp) * hillMax * lay[0]
+                        * MusicState.cornerTaper(b[0], b[1], w, h);
                 pts[i] = new float[]{b[0] + b[2] * hh,
                         b[1] + b[3] * hh};
                 if (i == 0) mound.moveTo(pts[i][0], pts[i][1]);
@@ -235,6 +237,29 @@ public final class MusicFx {
         }
         drawHillCrest(cv, stroke, crest, s, waveColor,
                 alpha * glow, true);
+        // v2.30 bottom strip reinforcement: the bottom mounds
+        // read faint against the dark page, so redraw the
+        // bottom edge once more at boosted alpha
+        float baseY = h - inset;
+        int bn = 220;
+        for (int li = 0; li < MusicState.HILL_LAYERS; li++) {
+            float[] lay = MusicState.hillLayerParams(li);
+            Path mound = new Path();
+            mound.moveTo(0, baseY);
+            for (int i = 0; i <= bn; i++) {
+                float x01 = i / (float) bn;
+                float y = baseY - MusicState.hillHeight(x01, 1f,
+                        tSec - lay[3], amp, sensScale)
+                        * hillMax * lay[0];
+                mound.lineTo(w * x01, y);
+            }
+            mound.lineTo(w, baseY);
+            mound.close();
+            fill.setColor(a(waveColor, alpha
+                    * MusicState.hillBorderFillAlpha(li) * glow
+                    * (MusicState.HILL_BOTTOM_BOOST - 1f)));
+            cv.drawPath(mound, fill);
+        }
     }
 
     /** Thin glowing crest on the tallest hill layer only. */
@@ -286,8 +311,10 @@ public final class MusicFx {
             float[] lp = MusicState.waveLayerParams(layer);
             float inset = (MusicState.OCEAN_EDGE_INSET_S
                     + lp[0] * 13f) * s;
-            float cornerR = Math.max(24f * s, 72f * s - inset * 0.5f);
-            float ampPx = (7f + 8f * sensScale) * s * lp[1];
+            float cornerR = Math.max(18f * s,
+                    MusicState.OCEAN_CORNER_R_S * s - inset * 0.3f); // v2.30
+            float ampPx = Math.min((7f + 8f * sensScale) * s * lp[1],
+                    h * 0.045f); // v2.30 cap by screen height
             int col = MusicState.waveLayerColor(waveColor, layer);
             float[][] crest = new float[n + 1][];
             Path band = new Path();
@@ -296,6 +323,12 @@ public final class MusicFx {
                 crest[i] = MusicState.perimeterWavePoint(
                         i / (float) n, inset, inset, w - inset,
                         h - inset, tSec - lp[3], amp, ampPx, cornerR);
+                float[] cb = MusicState.perimeterBasePoint(
+                        i / (float) n, inset, inset, w - inset,
+                        h - inset, cornerR);
+                float ct = MusicState.cornerTaper(cb[0], cb[1], w, h);
+                crest[i][0] = cb[0] + (crest[i][0] - cb[0]) * ct;
+                crest[i][1] = cb[1] + (crest[i][1] - cb[1]) * ct;
                 if (i == 0) band.moveTo(crest[i][0], crest[i][1]);
                 else band.lineTo(crest[i][0], crest[i][1]);
             }
