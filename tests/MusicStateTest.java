@@ -1466,15 +1466,34 @@ public class MusicStateTest {
         // corners rounder than the original frame, and stay
         // round travelling inward
         float md = 930f;
-        ok(MusicState.atomGlowCornerRadius(md, 0f)
-                        > md * 0.085f * 1.8f
+        // v2.44: corner = canonical frame corner (0.115 of
+        // short side, scaled with the frame) — rounder than
+        // the original 0.085 frame, same as tunnel/drum
+        ok(Math.abs(MusicState.atomGlowCornerRadius(md, 0f)
+                        - md * 0.115f) < 0.01f
+                && MusicState.atomGlowCornerRadius(md, 0f)
+                        > md * 0.085f
                 && MusicState.atomGlowCornerRadius(md, 160f)
                         > Math.max(10f, md * 0.085f - 160f * 0.55f)
                 && MusicState.atomGlowCornerRadius(md, 9999f)
-                        >= md * 0.075f - 0.001f
+                        > 0f
                 && !Float.isNaN(MusicState
                         .atomGlowCornerRadius(Float.NaN, -5f)),
-                "atom glow corners rounder, stay round");
+                "atom glow corner = canonical, rounder, stays round");
+        // v2.44 drum frame scale: border -> glow boundary,
+        // inset derived from scale (shape never disagrees)
+        ok(MusicState.sonicFrameScale(0f, 1f) > 1f
+                && Math.abs(MusicState.sonicFrameScale(1f, 1f)
+                        - (1f - MusicState.SONIC_GLOW_MAX01))
+                        < 0.001f
+                && MusicState.sonicFrameScale(0.6f, 1f)
+                        < MusicState.sonicFrameScale(0.2f, 1f)
+                && Math.abs(MusicState.sonicFrameInset01(0.5f, 1f)
+                        - (1f - MusicState.sonicFrameScale(
+                                0.5f, 1f))) < 0.0001f
+                && !Float.isNaN(MusicState.sonicFrameScale(
+                        Float.NaN, Float.NaN)),
+                "sonic frame scale border to glow boundary");
         ok(MusicState.tunnelPhaseStep(0.016f, 0.1f, true, true) < 0f
                 && MusicState.tunnelPhaseStep(0.016f, 0.1f,
                         true, false) > 0f

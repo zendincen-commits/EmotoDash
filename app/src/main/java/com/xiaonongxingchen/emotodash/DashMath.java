@@ -339,7 +339,7 @@ public final class DashMath {
     public static float[] circleTunnelFrame(float age,
                                             float w, float h) {
         float a = clamp(finiteOr(age, 0f), 0f, 1f);
-        float scale = 0.045f + 1.16f * (float) Math.pow(a, 2.3f);
+        float scale = tunnelScale(a);
         float radius = (float) Math.hypot(w, h) * 0.5f * scale;
         float alpha = (float) Math.sin(Math.min(1f, a * 1.04f)
                 * Math.PI) * (1f - a * 0.22f);
@@ -358,14 +358,60 @@ public final class DashMath {
      *  and, since v2.31, the music page background too. */
     public static float[] rectTunnelFrame(float age, float w, float h) {
         float a = clamp(finiteOr(age, 0f), 0f, 1f);
-        // perspective: scale ~ 1/(1+z) — far frames compressed
-        // near the vanishing point, near frames rush outward
-        float scale = 0.045f + 1.16f * (float) Math.pow(a, 2.3f);
+        float scale = tunnelScale(a);
         float alpha = (float) Math.sin(Math.min(1f, a * 1.12f)
                 * Math.PI) * (1f - a * 0.35f);
-        return new float[]{w * 0.5f * scale, h * 0.5f * scale,
-                clamp(alpha, 0f, 1f),
-                Math.min(w, h) * 0.06f * scale};
+        float[] shape = frameShape(w, h, scale);
+        return new float[]{shape[0], shape[1],
+                clamp(alpha, 0f, 1f), shape[2]};
+    }
+
+    // ================= v2.44 unified frame geometry =================
+    /** v2.44 (user: 鼓的波形状能和隧道对齐吗，最好把所有的
+     *  隧道效果和鼓波对齐，中心点和形状对齐）: ONE canonical
+     *  frame shape for every tunnel + the drum wave + the
+     *  glow/border: centred on the screen centre, aspect =
+     *  screen aspect, corner radius a fixed fraction of the
+     *  short side, all scaled together — a frame at any scale
+     *  is the same shape shrunk/grown, never squarer as it
+     *  travels inward (the old drum frame inset by equal px
+     *  on all sides, so it squared off while the tunnel
+     *  frames kept the screen aspect: visibly misaligned). */
+    public static final float FRAME_CORNER_FRAC = 0.115f;
+
+    /** Canonical frame at scale (1 = screen border):
+     *  {halfW, halfH, cornerR} px for screen w x h. */
+    public static float[] frameShape(float w, float h,
+                                     float scale) {
+        float ww = Math.max(2f, finiteOr(w, 2f));
+        float hh = Math.max(2f, finiteOr(h, 2f));
+        float k = clamp(finiteOr(scale, 1f), 0f, 2f);
+        float halfW = ww * 0.5f * k, halfH = hh * 0.5f * k;
+        float corner = Math.min(
+                Math.min(ww, hh) * FRAME_CORNER_FRAC * k,
+                Math.min(halfW, halfH));
+        return new float[]{halfW, halfH, corner};
+    }
+
+    /** Shared tunnel depth scale at age 0..1 (rect + circle +
+     *  surge rings): perspective ~ 1/(1+z) — far frames
+     *  compressed near the vanishing point, near frames rush
+     *  outward past the screen. */
+    public static float tunnelScale(float age) {
+        float a = clamp(finiteOr(age, 0f), 0f, 1f);
+        return 0.045f + 1.16f * (float) Math.pow(a, 2.3f);
+    }
+
+    /** v2.44 border tidy （边框也修修）: tunnel frames fade
+     *  down as they approach the screen border so the border
+     *  reads as ONE clean line (glow + resident frame), not
+     *  a stack of near-edge tunnel frames competing with it.
+     *  1 well inside, ~0.18 at/past the border. */
+    public static float frameEdgeFade(float scale) {
+        float k = clamp(finiteOr(scale, 1f), 0f, 2f);
+        if (k <= 0.86f) return 1f;
+        float f = clamp((k - 0.86f) / 0.16f, 0f, 1f);
+        return 1f - 0.82f * f * f * (3f - 2f * f);
     }
 
     // ================= v2.4 average-speed sanity =================

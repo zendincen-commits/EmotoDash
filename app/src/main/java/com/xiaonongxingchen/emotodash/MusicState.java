@@ -918,7 +918,7 @@ public final class MusicState {
         return d < 0.10f ? 0.10f
                 : Math.min(d, SONIC_GLOW_MAX01);
     }
-    /** v2.43 光晕律动 corner radius: much rounder than the
+    /** v2.43 光晕律动 corner radius: rounder than the
      *  original frame （四个角更圆一些） and stays round as
      *  the glow/frame travels inward instead of squaring
      *  off. minDim = min(w,h), insetPx = current inset. */
@@ -928,7 +928,16 @@ public final class MusicState {
                 ? minDim : 0f;
         float inset = insetPx > 0f && !Float.isNaN(insetPx)
                 ? insetPx : 0f;
-        return Math.max(md * 0.075f, md * 0.17f - inset * 0.25f);
+        // v2.44: same canonical corner as tunnel/drum frames
+        // (DashMath.FRAME_CORNER_FRAC of the short side,
+        // scaled with the frame) so glow, drum wave and
+        // tunnel corners line up; still rounder than the
+        // pre-v2.43 original frame (0.085) and stays round
+        // travelling inward instead of squaring off.
+        float k = md > 0f
+                ? Math.max(0.35f, 1f - inset / (md * 0.5f))
+                : 1f;
+        return md * 0.115f * k;
     }
     /** v2.42 signed tunnel phase step: normally frames expand
      *  outward (positive); when sonic is selected AND the
@@ -1027,17 +1036,32 @@ public final class MusicState {
      *  Perfectly regular — no undulation. */
     public static float sonicFrameInset01(float progress,
             float strength) {
-        float p = progress < 0f ? 0f : progress > 1f ? 1f : progress;
-        float st = strength < 0.3f ? 0.3f
+        // v2.44: derived from the scale so inset and shape
+        // can never disagree (inset = 1 - scale, vertical)
+        return 1f - sonicFrameScale(progress, strength);
+    }
+
+    /** v2.44 drum-frame SCALE (1 = screen border): the wave
+     *  is the canonical frame (DashMath.frameShape) shrunk
+     *  toward the screen centre — same centre, same aspect,
+     *  same corner as every tunnel frame, so drum wave and
+     *  tunnel line up exactly （中心点和形状对齐）. Starts
+     *  just outside the border, travels inward easing out
+     *  with a damped vibration jitter, stops at the glow
+     *  zone's max reach (scale 1 - SONIC_GLOW_MAX01) and
+     *  fades there; never deeper toward the centre. */
+    public static float sonicFrameScale(float progress,
+            float strength) {
+        float p = !(progress > 0f) ? 0f
+                : progress > 1f ? 1f : progress;
+        float st = !(strength > 0.3f) ? 0.3f
                 : Math.min(strength, 1.4f);
         float e = 1f - (1f - p) * (1f - p);
         float vib = (float) Math.sin(p * 30.0)
                 * (1f - p) * (1f - p) * 0.014f * st;
-        // v2.39: stop at the glow zone's max reach, fade
-        // out there; never travel deeper toward the centre
-        float inset = -0.012f
-                + (SONIC_GLOW_MAX01 + 0.012f) * e + vib;
-        return Math.min(inset, SONIC_GLOW_MAX01);
+        float kMin = 1f - SONIC_GLOW_MAX01;
+        float k = 1.012f - (1.012f - kMin) * e - vib;
+        return Math.max(k, kMin);
     }
 
     /** v2.38 base glow （底衬）: diffuse light floating with

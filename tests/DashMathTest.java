@@ -1115,6 +1115,46 @@ public class DashMathTest {
                         >= plc2[DashMath.PL_DATA_R],
                 "cutout: dial at safe-area centre, clears data");
 
+        // ---- v2.44 unified frame geometry ----
+        // canonical shape: aspect + corner scale together at
+        // every scale (drum wave = tunnel frame shape)
+        for (float k : new float[]{0.2f, 0.64f, 1f, 1.2f}) {
+            float[] fs = DashMath.frameShape(2048, 930, k);
+            ok(Math.abs(fs[0] / fs[1] - 2048f / 930f) < 0.01f
+                    && Math.abs(fs[2]
+                            - 930f * DashMath.FRAME_CORNER_FRAC * k)
+                            < 0.01f,
+                    "frame shape aspect+corner scale together k=" + k);
+        }
+        // rect tunnel frame IS the canonical shape at tunnelScale
+        for (float age : new float[]{0f, 0.37f, 0.8f, 1f}) {
+            float[] rf2 = DashMath.rectTunnelFrame(age, 2048, 930);
+            float[] fs2 = DashMath.frameShape(2048, 930,
+                    DashMath.tunnelScale(age));
+            ok(Math.abs(rf2[0] - fs2[0]) < 0.01f
+                    && Math.abs(rf2[1] - fs2[1]) < 0.01f
+                    && Math.abs(rf2[3] - fs2[2]) < 0.01f,
+                    "rect tunnel = canonical frame age=" + age);
+            // circle tunnel radius = frame corner distance at
+            // the same scale (same centre, same depth)
+            float[] cf2 = DashMath.circleTunnelFrame(age, 2048, 930);
+            ok(Math.abs(cf2[0] - Math.hypot(1024, 465)
+                    * DashMath.tunnelScale(age)) < 0.5f,
+                    "circle tunnel same scale age=" + age);
+        }
+        // border tidy: frames fade near the border only
+        ok(DashMath.frameEdgeFade(0.5f) == 1f
+                && DashMath.frameEdgeFade(0.86f) == 1f
+                && DashMath.frameEdgeFade(1f) < 0.35f
+                && DashMath.frameEdgeFade(1.02f)
+                        <= DashMath.frameEdgeFade(1f)
+                && !Float.isNaN(DashMath.frameEdgeFade(Float.NaN)),
+                "frame edge fade near border");
+        ok(!Float.isNaN(DashMath.frameShape(
+                        Float.NaN, -5f, Float.NaN)[0])
+                && DashMath.tunnelScale(Float.NaN) > 0f,
+                "frame geometry NaN safe");
+
         System.out.println("DashMathTest OK (" + checks + " checks)");
     }
 }

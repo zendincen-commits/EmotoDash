@@ -683,7 +683,7 @@ public class SettingsActivity extends Activity {
         LinearLayout sonicSub = new LinearLayout(this);
         sonicSub.setOrientation(LinearLayout.VERTICAL);
         sonicSub.addView(segmentedRow("音波样式",
-                "镜面反射：原来的效果（底部漫射光晕+边框内侧光晕带，音波框向内波动到光晕最远处消失）；光晕律动：像原子岛底部那样漫射光晕围屏幕一圈，四个角更圆，光晕分段起起落落、错落有致，鼓的音波一样向内波动消失",
+                "镜面反射：原来的效果（底部漫射光晕+边框内侧光晕带，音波框向内波动到光晕最远处消失）；光晕律动：像原子岛底部那样漫射光晕围屏幕一圈，四个角更圆，光晕分段起起落落、错落有致，鼓的音波一样向内波动消失。v2.44 光晕改真漫射（更晕、不再一层层条纹），边框只留一条干净线，鼓波与所有隧道中心点和形状对齐（同心、同宽高比、同圆角等比推进）",
                 new String[]{"镜面反射", "光晕律动"},
                 Prefs.musicSonicStyle(this),
                 idx -> Prefs.setMusicSonicStyle(this, idx)));

@@ -515,13 +515,14 @@ public class DashView extends View {
         for (int i = 0; i < rings; i++) {
             float age = ringPhase + i / (float) rings;
             age = age - (float) Math.floor(age);
-            float[] proj = DashMath.tunnelProjection(age);
-            // v2.34: centred on the digit/dial centre (screen
-            // centre), rings expand from the vanishing point
-            float rr = maxR * 1.04f * proj[0];
+            // v2.44: same centre + same depth scale as every
+            // other tunnel (tunnelScale), fading at the border
+            float scale = DashMath.tunnelScale(age);
+            float rr = (float) Math.hypot(w, h) * 0.5f * scale;
             if (rr < 4f) continue;
             float alpha = (float) Math.sin(Math.min(1f, age * 1.04f) * Math.PI)
                     * (1f - age * 0.22f)
+                    * DashMath.frameEdgeFade(scale)
                     * (20f + 130f * intensity) * rp[1];
             stroke.setColor(Ui.withAlpha(col, (int) Math.min(190f, alpha)));
             stroke.setStrokeWidth((1.2f + 4.5f * age * (0.4f + intensity))
@@ -557,13 +558,23 @@ public class DashView extends View {
         // lines from the centre vanishing point (digit/dial
         // centre = screen centre) to the four screen corners,
         // faint gradient segments
-        float[][] corners = {{0, 0}, {w, 0}, {w, h}, {0, h}};
+        // v2.44: lines run through the canonical frame
+        // corners (same corner as drum wave/glow), fading
+        // at the border so the edge stays one clean line
+        float[] fs = DashMath.frameShape(w, h, 1f);
+        float diag = fs[2] * (1f - 0.7071f);
+        float[][] corners = {
+                {cx - fs[0] + diag, cy - fs[1] + diag},
+                {cx + fs[0] - diag, cy - fs[1] + diag},
+                {cx + fs[0] - diag, cy + fs[1] - diag},
+                {cx - fs[0] + diag, cy + fs[1] - diag}};
         for (int ci = 0; ci < 4; ci++) {
             float[] cn = corners[ci];
             float[] b0 = {cx, cy};
             for (int seg = 0; seg < 12; seg++) {
                 float t0 = seg / 12f, t1 = (seg + 1) / 12f;
-                float a = (14f + 60f * rp[1]) * t0 * t0;
+                float a = (14f + 60f * rp[1]) * t0 * t0
+                        * DashMath.frameEdgeFade(t0);
                 stroke.setColor(Ui.withAlpha(
                         MusicState.waveLayerColor(base, 2),
                         (int) a));
@@ -579,7 +590,9 @@ public class DashView extends View {
             float age = ringPhase + i / (float) frames;
             age = age - (float) Math.floor(age);
             float[] f = DashMath.rectTunnelFrame(age, w, h);
-            float alpha = f[2] * (34f + 126f * rp[1]);
+            float alpha = f[2] * (34f + 126f * rp[1])
+                    * DashMath.frameEdgeFade(
+                            DashMath.tunnelScale(age));
             if (alpha < 3f) continue;
             // far frames paler （层层渐淡）, near frames saturated
             int layer = (int) ((1f - age) * 3.99f);
@@ -620,7 +633,9 @@ public class DashView extends View {
             float age = ringPhase + i / (float) rings;
             age = age - (float) Math.floor(age);
             float[] f = DashMath.circleTunnelFrame(age, w, h);
-            float alpha = f[1] * (34f + 126f * rp[1]);
+            float alpha = f[1] * (34f + 126f * rp[1])
+                    * DashMath.frameEdgeFade(
+                            DashMath.tunnelScale(age));
             if (alpha < 3f || f[0] < 3f) continue;
             int layer = (int) ((1f - age) * 3.99f);
             int c = MusicState.waveLayerColor(base, layer);
