@@ -21,6 +21,10 @@ public final class Diag {
     public static volatile int tilePlaceholder;
     public static volatile String lastTileError = "";
     public static volatile String currentSourceName = "";
+    /** v2.24 lyric hunt: field NAMES only (never values), so a
+     *  diagnostic log can show where 汽水音乐 hides the lyric
+     *  line without recording any private content. */
+    public static volatile String lyricFieldNames = "";
 
     public static File crashFile(Context c) {
         return new File(c.getFilesDir(), "last_crash.txt");

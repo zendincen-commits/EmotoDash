@@ -43,7 +43,7 @@ public class DiagActivity extends Activity {
                 e.accuracyM, e.satsUsed, e.satsTotal, e.speedKmh);
 
         LinearLayout card = Ui.card(this);
-        addRow(card, Icons.INFO, "版本", "电摩仪表 EmotoDash v2.10 (versionCode 14)");
+        addRow(card, Icons.INFO, "版本", "电摩仪表 EmotoDash v2.24 (versionCode 28)");
         card.addView(Ui.divider(this));
         addRow(card, Icons.MAP, "地图模式",
                 Prefs.useGaode(this) ? "高德地图（已填 Key）"
@@ -66,6 +66,11 @@ public class DiagActivity extends Activity {
                         ? String.format(Locale.US, "当前 %.0f° · 最大左 %.0f° / 右 %.0f°",
                                 e.leanDeg, e.maxLeanL, e.maxLeanR)
                         : "传感器未就绪或手机平放");
+        card.addView(Ui.divider(this));
+        addRow(card, Icons.MUSIC, "歌词字段（仅字段名）",
+                Diag.lyricFieldNames.isEmpty()
+                        ? "打开音乐页放一首歌后回来查看"
+                        : Diag.lyricFieldNames);
         col.addView(card);
 
         col.addView(Ui.sectionHeader(this, "崩溃日志"));

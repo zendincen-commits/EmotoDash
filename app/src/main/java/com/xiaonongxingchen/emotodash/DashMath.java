@@ -839,8 +839,8 @@ public final class DashMath {
         out[PL_DATA_L] = dataL; out[PL_DATA_R] = dataR;
         out[PL_DATA_T] = st + 10f * s; out[PL_DATA_B] = st + ah - 10f * s;
         out[PL_CURVE_L] = curveL; out[PL_CURVE_R] = curveR;
-        out[PL_CURVE_T] = st + ah * 0.30f;
-        out[PL_CURVE_B] = st + ah * 0.72f;
+        out[PL_CURVE_T] = st + ah * 0.34f;
+        out[PL_CURVE_B] = st + ah * 0.66f;
         out[PL_BOTTOM_Y] = bottomY;
         return out;
     }
@@ -1094,6 +1094,95 @@ public final class DashMath {
         return finiteOr(baseY, 0f) - f * Math.max(0f, finiteOr(amp, 0f));
     }
 
+
+    // ================= v2.24 tray lines + module selection =================
+    /** Selectable left-column / arc data modules (settings
+     *  multi-select). Bit i of the persisted mask = module i. */
+    public static final String[] MODULE_NAMES = {
+            "本次里程", "平均速度", "最高速度", "航向", "海拔",
+            "G 值", "电量", "定位状态", "时间"};
+    public static final int MOD_TRIP = 0, MOD_AVG = 1, MOD_MAX = 2,
+            MOD_HEAD = 3, MOD_ALT = 4, MOD_G = 5, MOD_BATT = 6,
+            MOD_GPS = 7, MOD_CLOCK = 8, MODULE_COUNT = 9;
+    public static final int MODULE_ALL =
+            (1 << MODULE_COUNT) - 1;
+
+    public static boolean moduleOn(int mask, int idx) {
+        if (idx < 0 || idx >= MODULE_COUNT) return false;
+        return (mask & (1 << idx)) != 0;
+    }
+
+    public static int moduleCount(int mask, int... idxs) {
+        int n = 0;
+        for (int i : idxs) if (moduleOn(mask, i)) n++;
+        return n;
+    }
+
+    /**
+     * v2.24 tray-line geometry (user correction: NOT a line
+     * connecting modules — each datum gets ONE whole line under
+     * it: a short bent/fading tail at the left, then a long flat
+     * horizontal run that the number sits on, like a tray).
+     * Returns {tailX,tailY, elbowX,lineY, endX,lineY} px for a
+     * row spanning x..x+w with the tray at lineY. Invariants:
+     * tail above-left of the elbow, flat run perfectly level,
+     * end at the row's right edge.
+     */
+    public static float[] trayLinePoints(float x, float lineY,
+                                         float w, float s) {
+        float u = Math.max(0.2f, finiteOr(s, 1f));
+        float x0 = finiteOr(x, 0f);
+        float y = finiteOr(lineY, 0f);
+        float ww = Math.max(40f * u, finiteOr(w, 120f * u));
+        float elbowX = x0 + 20f * u;
+        return new float[]{x0, y - 15f * u, elbowX, y,
+                x0 + ww, y};
+    }
+
+    /**
+     * v2.24 centred data column: header + N visible rows as one
+     * group, vertically centred in the column (fewer selected
+     * modules => the group floats to the middle, rows keep a
+     * readable capped height instead of stretching). Returns
+     * {headerH, firstRowTop, pitch, rowH, gap, groupTop} px
+     * relative to the column top. All rows fit inside colH.
+     */
+    public static float[] centeredColumnLayout(float colH, float s,
+                                               int rows) {
+        float unit = Math.max(0.2f, finiteOr(s, 1f));
+        float h = Math.max(120f * unit, finiteOr(colH, 340f * unit));
+        int n = Math.max(0, rows);
+        float headerH = 52f * unit;
+        float gap = Math.max(5f * unit, h * 0.014f);
+        float rowH = 46f * unit;
+        if (n > 0) {
+            float avail = h - headerH - gap * n;
+            rowH = Math.min(rowH, avail / n);
+            rowH = Math.max(30f * unit, rowH);
+        }
+        float groupH = headerH + (n > 0 ? gap + n * rowH
+                + (n - 1) * gap : 0f);
+        float groupTop = Math.max(0f, (h - groupH) / 2f);
+        float firstTop = groupTop + headerH + gap;
+        return new float[]{headerH, firstTop, rowH + gap, rowH,
+                gap, groupTop};
+    }
+
+    /** v2.24 icon nav rail rect: flush against the far-left edge
+     *  (no floating margin), full height. Returns {l,t,r,b} px.
+     *  The cutout inset shifts it right only when the physical
+     *  cutout actually occupies the edge. */
+    public static float[] navRailRect(float safeL, float safeT,
+                                      float safeB, float h,
+                                      float density) {
+        float dp = clamp(finiteOr(density, 2f), 0.75f, 4f);
+        float l = Math.max(0f, finiteOr(safeL, 0f));
+        float t = Math.max(0f, finiteOr(safeT, 0f));
+        float b = Math.max(t, finiteOr(h, 0f)
+                - Math.max(0f, finiteOr(safeB, 0f)));
+        return new float[]{l, t, l + 58f * dp, b};
+    }
+
     /** Side-card column layout (v2.10): three cards per side with a
      *  guaranteed gap, fitted between the top pills and the bottom
      *  odometer bar. Previously card height was fixed at 62s while
@@ -1130,7 +1219,7 @@ public final class DashMath {
             CH_CONTROL = 7, CH_FOLLOW = 8, CH_ADDRESS = 9, CH_DOCK = 10,
             CH_TRAFFIC = 11, CH_BANNER = 12, CH_CABIN = 13,
             CH_SOURCE = 14, CH_OSMBANNER = 15, CH_NIGHT = 16,
-            CH_COUNT = 17;
+            CH_PUREBTN = 17, CH_COUNT = 18;
 
     /** One computed map-page chrome layout: every module rect plus
      *  the vertical-arc parameters the scatter view draws from. */
@@ -1173,6 +1262,18 @@ public final class DashMath {
             float w, float h, float safeL, float safeT, float safeR,
             float safeB, float density, boolean scatter, boolean minimal,
             boolean gaode, float cabinW, float controlRightPx) {
+        return mapChromeLayout(w, h, safeL, safeT, safeR, safeB,
+                density, scatter, minimal, gaode, cabinW,
+                controlRightPx, minimal ? 8 : 6);
+    }
+
+    /** v2.24: arcCount = visible arc rows after the user's module
+     *  selection; the arc span centres on that count. */
+    public static MapChrome mapChromeLayout(
+            float w, float h, float safeL, float safeT, float safeR,
+            float safeB, float density, boolean scatter, boolean minimal,
+            boolean gaode, float cabinW, float controlRightPx,
+            int arcCount) {
         MapChrome c = new MapChrome();
         w = Math.max(320f, finiteOr(w, 320f));
         h = Math.max(240f, finiteOr(h, 240f));
@@ -1187,18 +1288,16 @@ public final class DashMath {
         float top = safeT + 8f * dp;
         float bandH = 40f * dp;
         float bandBottom = top + bandH;
-        float dockTop = h - safeB - 82f * dp;
+        // v2.24: bottom dock is GONE (icon rail) — modules use
+        // the freed bottom space; only the pure-button row sits low
+        float dockTop = h - safeB - 12f * dp;
         float gap = 8f * dp;
 
-        // dock: full width in scatter, visible-area width in cabin.
-        // Minimal tier has no dock rect: it only peeks transiently
-        // (entry / double-tap) over the bottom edge by design.
-        if (!minimal) {
-            float dockRight = scatter ? w - safeR - 16f * dp
-                    : controlRightPx;
-            setRect(c, CH_DOCK, safeL + 18f * dp, dockTop,
-                    dockRight, h - safeB - 10f * dp);
-        }
+        // v2.24 persistent 纯仪表 button, bottom-left, always
+        // findable (user nearly could not get back to pure dash).
+        float pureW = 88f * dp, pureH = 42f * dp;
+        setRect(c, CH_PUREBTN, marginL, dockTop - pureH,
+                marginL + pureW, dockTop);
 
         // control column （缩放 +/- over 回到我）: far right edge in
         // scatter, just left of the cabin in cabin layout; vertically
@@ -1221,8 +1320,9 @@ public final class DashMath {
                 topBand(c, marginL, ctlRight, top, bandH, gap, dp, s,
                         gaode, false);
                 float folW = 118f * dp, folH = 40f * dp;
-                setRect(c, CH_FOLLOW, marginL, dockTop - 10f * s - folH,
-                        marginL + folW, dockTop - 10f * s);
+                float folX = marginL + pureW + 8f * dp;
+                setRect(c, CH_FOLLOW, folX, dockTop - folH,
+                        folX + folW, dockTop);
             }
             trafficRects(c, marginL, ctlRight, minimal
                     ? safeT + 12f * s : bandBottom + 10f * s, dp, s);
@@ -1232,15 +1332,16 @@ public final class DashMath {
         if (minimal) {
             // ---- scatter minimal: speed disc + vertical arc only ----
             float bottomMin = h - safeB - 14f * s;
+            float discBottomMin = dockTop - pureH - 10f * s;
             float d = Math.min(176f * s,
-                    (bottomMin - (safeT + 10f * s)) * 0.66f);
+                    (discBottomMin - (safeT + 10f * s)) * 0.72f);
             d = Math.max(90f * s, d);
-            float cy = clamp(h * 0.52f, safeT + 62f * s + d / 2f,
-                    bottomMin - d / 2f);
+            float cy = clamp(h * 0.50f, safeT + 62f * s + d / 2f,
+                    discBottomMin - d / 2f);
             setRect(c, CH_DISC, marginL, cy - d / 2f,
                     marginL + d, cy + d / 2f);
             arcModule(c, marginR - 38f * s, safeT + 12f * s, bottomMin,
-                    8, s);
+                    Math.max(1, arcCount), s);
             trafficRects(c, marginL + d, c.r[CH_ARC][0],
                     safeT + 12f * s, dp, s);
             return c;
@@ -1251,14 +1352,15 @@ public final class DashMath {
 
         // follow + address share their own row above the dock
         float folW = 118f * dp, folH = 40f * dp;
-        float rowBottom = dockTop - 10f * s;
-        setRect(c, CH_FOLLOW, marginL, rowBottom - folH,
-                marginL + folW, rowBottom);
+        float rowBottom = dockTop;
+        float folX2 = marginL + pureW + 8f * dp;
+        setRect(c, CH_FOLLOW, folX2, rowBottom - folH,
+                folX2 + folW, rowBottom);
 
         // speed disc below the top band, clear of heading + follow
         float discTopLimit = bandBottom + 12f * s;
         float discBottomLimit = rowBottom - folH - 10f * s;
-        float d = Math.min(164f * s, discBottomLimit - discTopLimit);
+        float d = Math.min(178f * s, discBottomLimit - discTopLimit);
         d = Math.max(90f * s, d);
         float cy = clamp(h * 0.47f, discTopLimit + d / 2f,
                 discBottomLimit - d / 2f);
@@ -1267,15 +1369,17 @@ public final class DashMath {
         // vertical arc left of the control column: anchor leaves room
         // for the 26s bulge + 11s ticks + a clear gap to the column
         float anchor = (ctlRight - ctlW) - 51f * s;
-        arcModule(c, anchor, bandBottom + 12f * s, rowBottom, 6, s);
+        arcModule(c, anchor, bandBottom + 12f * s, rowBottom,
+                Math.max(1, arcCount), s);
 
         // address · weather between disc and arc, same row as follow
         float addrH = 36f * s;
-        float addrLeft = marginL + d + 16f * s;
+        float addrLeft = Math.max(marginL + d, folX2 + folW) + 16f * s;
         float addrRight = c.r[CH_ARC][0] - 16f * s;
-        // narrow tall-aspect screens: capsule shrinks, text fits
-        // inside it (never forced wider into the arc module)
-        if (addrRight < addrLeft + 60f * s) addrRight = addrLeft + 60f * s;
+        // narrow screens: capsule shrinks (text ellipsises inside),
+        // never forced wider into the arc module (v2.24)
+        if (addrRight < addrLeft + 40f * s)
+            addrLeft = Math.max(marginL, addrRight - 40f * s);
         setRect(c, CH_ADDRESS, addrLeft, rowBottom - addrH,
                 addrRight, rowBottom);
 

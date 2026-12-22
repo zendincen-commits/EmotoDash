@@ -82,7 +82,7 @@ public class SettingsActivity extends Activity {
         LinearLayout.LayoutParams titleLp = new LinearLayout.LayoutParams(-1, -2);
         titleLp.topMargin = Ui.dp(this, 14);
         rail.addView(title, titleLp);
-        TextView sub = Ui.text(this, "电摩仪表 v2.3", 12, Ui.SUB, false);
+        TextView sub = Ui.text(this, "电摩仪表 v2.24", 12, Ui.SUB, false);
         LinearLayout.LayoutParams subLp = new LinearLayout.LayoutParams(-1, -2);
         subLp.topMargin = Ui.dp(this, 3);
         subLp.bottomMargin = Ui.dp(this, 14);
@@ -435,6 +435,34 @@ public class SettingsActivity extends Activity {
                 idx -> Prefs.setDashMode(this, idx)));
         card.addView(Ui.divider(this));
 
+        // v2.24 left-module multi-select: fewer modules, the
+        // remaining group centres vertically (pure + map arc)
+        TextView modLab = Ui.text(this, "左侧数据模块", 15, Ui.TEXT, true);
+        modLab.setPadding(Ui.dp(this, 10), Ui.dp(this, 10),
+                Ui.dp(this, 10), Ui.dp(this, 2));
+        card.addView(modLab);
+        TextView modSub = Ui.text(this,
+                "关掉不想要的，剩下的自动居中对齐；纯仪表左列与地图数据同步增减，默认全开",
+                12, Ui.SUB, false);
+        modSub.setPadding(Ui.dp(this, 10), 0, Ui.dp(this, 10),
+                Ui.dp(this, 6));
+        card.addView(modSub);
+        int[] modIcons = {Icons.ROUTE, Icons.GAUGE, Icons.BOLT,
+                Icons.COMPASS, Icons.LAYERS, Icons.EYE, Icons.SUN,
+                Icons.PIN, Icons.TIMER};
+        for (int i = 0; i < DashMath.MODULE_COUNT; i++) {
+            final int idx = i;
+            card.addView(switchRow(modIcons[i],
+                    DashMath.MODULE_NAMES[i], "显示" + DashMath.MODULE_NAMES[i],
+                    DashMath.moduleOn(Prefs.moduleMask(this), idx), on -> {
+                        int mask = Prefs.moduleMask(this);
+                        mask = on ? mask | (1 << idx)
+                                : mask & ~(1 << idx);
+                        Prefs.setModuleMask(this, mask);
+                    }));
+            card.addView(Ui.divider(this));
+        }
+
         // particle density segmented
         card.addView(segmentedRow("极速粒子强度",
                 "粒子越多越震撼；卡顿发热时自动降载，也可手动调低",
@@ -668,7 +696,7 @@ public class SettingsActivity extends Activity {
     // ---------------- 关于 ----------------
     private void buildAboutSection() {
         LinearLayout card = Ui.card(this);
-        card.addView(Ui.iconRow(this, Icons.INFO, "电摩仪表 EmotoDash v2.17",
+        card.addView(Ui.iconRow(this, Icons.INFO, "电摩仪表 EmotoDash v2.24",
                 "速度/倾角/G 值由手机 GPS 与传感器估算，仅供参考，不能替代车辆法定仪表。骑行中请勿操作手机。",
                 null, null));
         card.addView(Ui.divider(this));

@@ -901,6 +901,74 @@ public class DashMathTest {
         ok(plb[DashMath.PL_DATA_L] - plb[DashMath.PL_HANDLE_L] >= 30f,
                 "guide gutter reserved left of data");
 
+
+        // ---- v2.24 tray lines + module selection + flush rail ----
+        float[] tp = DashMath.trayLinePoints(100, 300, 380, 2.5f);
+        ok(tp[0] == 100 && tp[1] < 300, "tray tail above-left");
+        ok(tp[2] > tp[0] && tp[3] == 300 && tp[5] == 300,
+                "tray flat run perfectly level under number");
+        ok(tp[4] == 480, "tray ends at row right edge");
+        ok(DashMath.moduleOn(DashMath.MODULE_ALL, DashMath.MOD_G)
+                && !DashMath.moduleOn(0, DashMath.MOD_G)
+                && DashMath.moduleCount(DashMath.MODULE_ALL,
+                        DashMath.MOD_TRIP, DashMath.MOD_AVG) == 2,
+                "module mask bits");
+        // centred column: fewer rows => group floats to middle,
+        // everything inside the column, rows never overlap
+        for (int rows = 0; rows <= 6; rows++) {
+            float[] cc = DashMath.centeredColumnLayout(890, 2.5f, rows);
+            float groupH = cc[0] + (rows > 0
+                    ? cc[4] + rows * cc[3] + (rows - 1) * cc[4] : 0);
+            ok(cc[5] >= 0 && cc[5] + groupH <= 890.5f,
+                    "centred group inside column rows=" + rows);
+            ok(Math.abs(cc[5] - (890 - groupH) / 2f) < 1f,
+                    "group vertically centred rows=" + rows);
+            ok(cc[2] >= cc[3] + cc[4] - 0.01f,
+                    "pitch clears row height rows=" + rows);
+        }
+        float[] full6 = DashMath.centeredColumnLayout(890, 2.5f, 6);
+        float[] few2 = DashMath.centeredColumnLayout(890, 2.5f, 2);
+        ok(few2[5] > full6[5] + 50f,
+                "fewer modules sit lower (centred), not top-stuck");
+        // nav rail flush to the far-left edge, full height
+        float[] rr = DashMath.navRailRect(0, 0, 0, 930, 2.2f);
+        ok(rr[0] == 0 && rr[1] == 0 && rr[3] == 930
+                && Math.abs(rr[2] - 58 * 2.2f) < 0.01f,
+                "rail flush left, full height");
+        float[] rrc = DashMath.navRailRect(90, 0, 0, 930, 2.2f);
+        ok(rrc[0] == 90, "rail respects cutout inset only");
+        // map chrome v2.24: pure button present bottom-left,
+        // no dock rect, modules use freed bottom space
+        DashMath.MapChrome mc24 = DashMath.mapChromeLayout(
+                2048, 930, 0, 0, 0, 0, 2.2f, true, false, true,
+                700, 2048 - 8f * 2.2f, 3);
+        float[] pb = mc24.r[DashMath.CH_PUREBTN];
+        ok(pb[2] > pb[0] && pb[3] > 930 - 30f * 2.2f
+                && pb[0] < 40f * 2.2f,
+                "pure button bottom-left in freed dock space");
+        ok(mc24.r[DashMath.CH_DOCK][2] == 0, "dock rect gone");
+        ok(mc24.r[DashMath.CH_FOLLOW][0] >= pb[2],
+                "follow sits right of pure button, no overlap");
+        ok(mc24.r[DashMath.CH_ADDRESS][3] > 930 - 30f * 2.2f,
+                "address row dropped into freed bottom space");
+        // fewer arc rows => arc span shrinks and centres
+        DashMath.MapChrome mcArc6 = DashMath.mapChromeLayout(
+                2048, 930, 0, 0, 0, 0, 2.2f, true, true, true,
+                700, 2048 - 8f * 2.2f, 6);
+        DashMath.MapChrome mcArc2 = DashMath.mapChromeLayout(
+                2048, 930, 0, 0, 0, 0, 2.2f, true, true, true,
+                700, 2048 - 8f * 2.2f, 2);
+        ok(mcArc2.arcBottom - mcArc2.arcTop
+                        < mcArc6.arcBottom - mcArc6.arcTop,
+                "fewer arc rows, shorter span");
+        ok(Math.abs((mcArc2.arcTop + mcArc2.arcBottom) / 2f
+                        - (mcArc6.arcTop + mcArc6.arcBottom) / 2f) < 60f,
+                "arc span stays centred");
+        // curve band centred vertically
+        ok(Math.abs((plb[DashMath.PL_CURVE_T]
+                        + plb[DashMath.PL_CURVE_B]) / 2f - 465f) < 2f,
+                "speed curve band vertically centred");
+
         System.out.println("DashMathTest OK (" + checks + " checks)");
     }
 }

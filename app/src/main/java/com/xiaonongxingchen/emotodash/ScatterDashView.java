@@ -53,6 +53,7 @@ public class ScatterDashView extends View {
     public int recState;
     public boolean tunnelRings = true;
     public int fxSens = Sensitivity.DEFAULT_FX; // v2.17
+    public int moduleMask = DashMath.MODULE_ALL; // v2.24
 
     /** 0 = inside the cabin, 1 = fully dispersed. Driven by activity. */
     public float animT;
@@ -121,6 +122,7 @@ public class ScatterDashView extends View {
         gpsText = m.gpsText; addressText = m.addressText;
         weatherText = m.weatherText; statusText = m.statusText;
         recState = m.recState; tunnelRings = m.tunnelRings; fxSens = m.fxSens;
+        moduleMask = m.moduleMask;
     }
 
     public void advance(long frameNs) {
@@ -164,7 +166,43 @@ public class ScatterDashView extends View {
         return 0xFF22E6A8;
     }
 
-    private int arcItemCount() { return minimal ? 8 : 6; }
+    /** v2.24 arc rows after module selection. Each row:
+     *  {label, value, moduleBit}. 总里程/骑行时长 ride with
+     *  本次里程's switch; 时间/电量 fold in only when minimal. */
+    private String[][] arcRows(boolean min) {
+        String unitTxt = Util.speedUnit(mph);
+        java.util.List<String[]> rows = new java.util.ArrayList<>();
+        if (min) {
+            if (DashMath.moduleOn(moduleMask, DashMath.MOD_CLOCK))
+                rows.add(new String[]{"时间", clockText, ""});
+            if (DashMath.moduleOn(moduleMask, DashMath.MOD_BATT))
+                rows.add(new String[]{"电量", batteryPct >= 0
+                        ? batteryPct + "%" + (charging ? " 充电" : "")
+                        : "--%", ""});
+        }
+        if (DashMath.moduleOn(moduleMask, DashMath.MOD_TRIP)) {
+            rows.add(new String[]{"本次里程", Util.fmtKm(tripM), ""});
+            rows.add(new String[]{"总里程",
+                    String.format(Locale.US, "%.1f km", odoM / 1000.0), ""});
+            rows.add(new String[]{"骑行时长",
+                    Util.fmtDuration(elapsedMs), ""});
+        }
+        if (DashMath.moduleOn(moduleMask, DashMath.MOD_AVG))
+            rows.add(new String[]{"平均速度", String.format(Locale.US,
+                    "%.0f %s", Util.kmhToDisplay(avgKmh, mph), unitTxt), ""});
+        if (DashMath.moduleOn(moduleMask, DashMath.MOD_MAX))
+            rows.add(new String[]{"最高速度", String.format(Locale.US,
+                    "%.0f %s", Util.kmhToDisplay(maxSpeedKmh, mph),
+                    unitTxt), ""});
+        if (DashMath.moduleOn(moduleMask, DashMath.MOD_ALT))
+            rows.add(new String[]{"海拔",
+                    String.format(Locale.US, "%.0f m", altitudeM), ""});
+        if (rows.isEmpty())
+            rows.add(new String[]{"本次里程", Util.fmtKm(tripM), ""});
+        return rows.toArray(new String[0][]);
+    }
+
+    private int arcItemCount() { return arcRows(minimal).length; }
 
     /** Target (fully dispersed) rects; centre of the map stays clear.
      *  Right-edge geometry keeps a real margin inside the safe area —
@@ -180,10 +218,10 @@ public class ScatterDashView extends View {
         float ctlRight = w - safeR - 8f * density;
         DashMath.MapChrome full = DashMath.mapChromeLayout(w, h,
                 safeL, safeT, safeR, safeB, density, true, false,
-                gaodeMap, cabinW, ctlRight);
+                gaodeMap, cabinW, ctlRight, arcRows(false).length);
         DashMath.MapChrome min = DashMath.mapChromeLayout(w, h,
                 safeL, safeT, safeR, safeB, density, true, true,
-                gaodeMap, cabinW, ctlRight);
+                gaodeMap, cabinW, ctlRight, arcRows(true).length);
         float t = DashMath.clamp(chromeT, 0f, 1f);
         lerpRect(modules[M_SPEED], min.r[DashMath.CH_DISC],
                 full.r[DashMath.CH_DISC], t);
@@ -368,6 +406,48 @@ public class ScatterDashView extends View {
         cv.drawRoundRect(r, radius, radius, stroke);
     }
 
+    /** v2.24 tray line under a module's numbers: bent fading
+     *  tail at the left, flat run carrying the text, elbow node.
+     *  Same language as the pure dashboard's left column. */
+    private void trayLine(Canvas cv, RectF r, float alpha, int acc) {
+        float s = unit;
+        float lineY = r.bottom - 5f * s;
+        float[] g = DashMath.trayLinePoints(
+                r.left + 8f * s, lineY, r.width() - 16f * s, s);
+        stroke.setStyle(Paint.Style.STROKE);
+        stroke.setStrokeCap(Paint.Cap.ROUND);
+        stroke.setStrokeJoin(Paint.Join.ROUND);
+        int segs = 8;
+        for (int i = 0; i < segs; i++) {
+            float f0 = i / (float) segs, f1 = (i + 1) / (float) segs;
+            stroke.setColor(a(Ui.withAlpha(acc,
+                    (int) (200 * DashMath.guideFadeAlpha(1f - f0))), alpha));
+            stroke.setStrokeWidth(DashMath.guideFadeWidth(1f - f0, 2f * s));
+            cv.drawLine(g[0] + (g[2] - g[0]) * f0,
+                    g[1] + (g[3] - g[1]) * f0,
+                    g[0] + (g[2] - g[0]) * f1,
+                    g[1] + (g[3] - g[1]) * f1, stroke);
+        }
+        stroke.setColor(a(Ui.withAlpha(acc, 0x66), alpha));
+        stroke.setStrokeWidth(5f * s);
+        cv.drawLine(g[2], g[3], g[4], g[5], stroke);
+        stroke.setColor(a(acc, alpha));
+        stroke.setStrokeWidth(2.2f * s);
+        cv.drawLine(g[2], g[3], g[4], g[5], stroke);
+        for (int i = 1; i <= 3; i++) {
+            float tx = g[2] + (g[4] - g[2]) * i / 4f;
+            stroke.setColor(a(Ui.withAlpha(acc, 0xAA), alpha));
+            stroke.setStrokeWidth(1.3f * s);
+            cv.drawLine(tx, lineY + 2f * s, tx, lineY + 6f * s, stroke);
+        }
+        fill.setStyle(Paint.Style.FILL);
+        fill.setShader(null);
+        fill.setColor(a(acc, alpha));
+        cv.drawCircle(g[2], g[3], 3.2f * s, fill);
+        fill.setColor(a(0xFFFFFFFF, alpha));
+        cv.drawCircle(g[2], g[3], 1.4f * s, fill);
+    }
+
     private void drawModule(Canvas cv, int idx, RectF r, float alpha) {
         switch (idx) {
             case M_SPEED: drawSpeed(cv, r, alpha); break;
@@ -516,30 +596,8 @@ public class ScatterDashView extends View {
     private void drawArcModule(Canvas cv, float alpha) {
         float s = unit;
         int acc = accent();
-        int n = arcItemCount();
-        String unitTxt = Util.speedUnit(mph);
-        String[][] rows = minimal ? new String[][]{
-                {"时间", clockText},
-                {"电量", batteryPct >= 0 ? batteryPct + "%"
-                        + (charging ? " 充电" : "") : "--%"},
-                {"本次里程", Util.fmtKm(tripM)},
-                {"总里程", String.format(Locale.US, "%.1f km", odoM / 1000.0)},
-                {"骑行时长", Util.fmtDuration(elapsedMs)},
-                {"平均速度", String.format(Locale.US, "%.0f %s",
-                        Util.kmhToDisplay(avgKmh, mph), unitTxt)},
-                {"最高速度", String.format(Locale.US, "%.0f %s",
-                        Util.kmhToDisplay(maxSpeedKmh, mph), unitTxt)},
-                {"海拔", String.format(Locale.US, "%.0f m", altitudeM)}}
-                : new String[][]{
-                {"本次里程", Util.fmtKm(tripM)},
-                {"总里程", String.format(Locale.US, "%.1f km", odoM / 1000.0)},
-                {"骑行时长", Util.fmtDuration(elapsedMs)},
-                {"平均速度", String.format(Locale.US, "%.0f %s",
-                        Util.kmhToDisplay(avgKmh, mph), unitTxt)},
-                {"最高速度", String.format(Locale.US, "%.0f %s",
-                        Util.kmhToDisplay(maxSpeedKmh, mph), unitTxt)},
-                {"海拔", String.format(Locale.US, "%.0f m", altitudeM)}};
-
+        String[][] rows = arcRows(minimal);
+        int n = rows.length;
         // arc reference line geometry (bottom -> top for fill measure).
         // v2.9: line OUTSIDE the capsules, ends anchored 38s inside
         // the margin, middle bowing right toward the edge — ")"
@@ -626,17 +684,17 @@ public class ScatterDashView extends View {
             RectF r = arcItems[i];
             fill.setStyle(Paint.Style.FILL);
             fill.setShader(null);
-            fill.setColor(a(Ui.day ? 0xCCEDF4F9 : 0xB80A1424, alpha));
-            cv.drawRoundRect(r, r.height() / 2f, r.height() / 2f, fill);
-            stroke.setColor(a(Ui.withAlpha(acc, 0x66), alpha));
-            stroke.setStrokeWidth(Math.max(1f, 1.2f * s));
-            cv.drawRoundRect(r, r.height() / 2f, r.height() / 2f, stroke);
-            float cy = r.centerY();
+            // v2.24 tray style: faint backing only for map
+            // readability, the tray line carries the numbers
+            fill.setColor(a(Ui.day ? 0x99EDF4F9 : 0x730A1424, alpha));
+            cv.drawRoundRect(r, 12f * s, 12f * s, fill);
+            trayLine(cv, r, alpha, acc);
+            float cy = r.centerY() - 3f * s;
             fitText(cv, rows[i][0], r.left + 14f * s, cy + 5f * s,
                     13.5f * s, 66f * s,
                     a(Ui.day ? Ui.SUB : 0xFFC9D9EA, alpha), true,
                     Paint.Align.LEFT);
-            boolean danger = minimal && i == 1
+            boolean danger = "电量".equals(rows[i][0])
                     && batteryPct >= 0 && batteryPct <= 20;
             fitText(cv, rows[i][1], r.right - 14f * s, cy + 6f * s,
                     17f * s, r.width() - 92f * s,
@@ -648,7 +706,8 @@ public class ScatterDashView extends View {
     private void drawHeading(Canvas cv, RectF r, float alpha) {
         float s = unit;
         int acc = accent();
-        glassRect(cv, r, r.height() / 2f, alpha, acc);
+        glassRect(cv, r, 12f * s, alpha, acc);
+        trayLine(cv, r, alpha, acc);
         String head = headingDeg < 0 ? "航向 --"
                 : String.format(Locale.CHINA, "%s %.0f°",
                         Util.compassZh(headingDeg), headingDeg);
@@ -671,7 +730,8 @@ public class ScatterDashView extends View {
 
     private void drawTime(Canvas cv, RectF r, float alpha) {
         float s = unit;
-        glassRect(cv, r, r.height() / 2f, alpha, accent());
+        glassRect(cv, r, 12f * s, alpha, accent());
+        trayLine(cv, r, alpha, accent());
         fitText(cv, clockText, r.left + r.width() * 0.30f, r.centerY() + 7.5f * s,
                 21f * s, r.width() * 0.52f, a(Ui.TEXT, alpha), true, Paint.Align.CENTER);
         fitText(cv, dateText, r.left + r.width() * 0.76f, r.centerY() + 5f * s,
@@ -680,7 +740,8 @@ public class ScatterDashView extends View {
 
     private void drawBattery(Canvas cv, RectF r, float alpha) {
         float s = unit;
-        glassRect(cv, r, r.height() / 2f, alpha, accent());
+        glassRect(cv, r, 12f * s, alpha, accent());
+        trayLine(cv, r, alpha, accent());
         String bat = batteryPct >= 0
                 ? "电量 " + batteryPct + "%" + (charging ? " 充电中" : "")
                 : "电量 --%";

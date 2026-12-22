@@ -150,6 +150,16 @@ public class MusicFullView extends View {
         if (w == 0 || h == 0) return;
         float s = unit = Math.max(1.6f, h / 360f);
         float alpha = 1f; // v2.22 opaque page, never see-through
+        // v2.24: paint alpha left over from the wave pass used to
+        // multiply the backdrop gradient -> dashboard ghosted
+        // through. Reset every paint and lay a solid base first.
+        fill.setAlpha(255);
+        stroke.setAlpha(255);
+        text.setAlpha(255);
+        fill.setStyle(Paint.Style.FILL);
+        fill.setShader(null);
+        fill.setColor(0xFF050914);
+        cv.drawRect(0, 0, w, h, fill);
 
         // backdrop: blurred/darkened art over deep gradient
         fill.setStyle(Paint.Style.FILL);

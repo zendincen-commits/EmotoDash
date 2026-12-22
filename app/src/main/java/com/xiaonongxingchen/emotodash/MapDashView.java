@@ -36,6 +36,7 @@ public class MapDashView extends View {
     public int recState;
     public boolean spaceBg = true, asteroidBelt = true, tunnelRings = true;
     public int fxSens = Sensitivity.DEFAULT_FX; // v2.17
+    public int moduleMask = DashMath.MODULE_ALL; // v2.24
 
     private float phase, wavePhase, intensity, brake;
     private float jitterPhase, pulse;
@@ -574,51 +575,84 @@ public class MapDashView extends View {
                 gW * scale, Ui.SUB, false, Paint.Align.LEFT);
     }
 
+    /** v2.24 cabin data cells on tray lines (same language as
+     *  pure/scatter): bent fading tail, flat run under the
+     *  number. Module selection filters cells; the grid group
+     *  centres vertically in its band. */
     private void drawDataRows(Canvas cv, int w, float s, float pad,
                               float top, int acc) {
         String unit = Util.speedUnit(mph);
-        String[][] cells = {
-                {"本次里程", Util.fmtKm(tripM),
-                        "总里程", String.format(Locale.US, "%.1f km", odoM / 1000.0),
-                        "骑行时长", Util.fmtDuration(elapsedMs)},
+        String[][] all = {
+                {"本次里程", Util.fmtKm(tripM)},
+                {"总里程", String.format(Locale.US, "%.1f km", odoM / 1000.0)},
+                {"骑行时长", Util.fmtDuration(elapsedMs)},
                 {"平均速度", String.format(Locale.US, "%.0f %s",
-                        Util.kmhToDisplay(avgKmh, mph), unit),
-                        "最高速度", String.format(Locale.US, "%.0f %s",
-                        Util.kmhToDisplay(maxSpeedKmh, mph), unit),
-                        "海拔", String.format(Locale.US, "%.0f m", altitudeM)},
-        };
+                        Util.kmhToDisplay(avgKmh, mph), unit)},
+                {"最高速度", String.format(Locale.US, "%.0f %s",
+                        Util.kmhToDisplay(maxSpeedKmh, mph), unit)},
+                {"海拔", String.format(Locale.US, "%.0f m", altitudeM)}};
+        int[] ids = {DashMath.MOD_TRIP, DashMath.MOD_TRIP,
+                DashMath.MOD_TRIP, DashMath.MOD_AVG, DashMath.MOD_MAX,
+                DashMath.MOD_ALT};
+        java.util.List<String[]> cells = new java.util.ArrayList<>();
+        for (int i = 0; i < all.length; i++)
+            if (DashMath.moduleOn(moduleMask, ids[i])) cells.add(all[i]);
+        if (cells.isEmpty()) return;
         float rowH = 42f * s;
         float colW = (w - pad * 2) / 3f;
-        for (int row = 0; row < cells.length; row++) {
-            float y = top + row * rowH;
-            // hairline above the row, well clear of the value above it
-            stroke.setColor(0x26FFFFFF);
-            stroke.setStrokeWidth(Math.max(1f, s));
-            cv.drawLine(pad, y - 7f * s, w - pad, y - 7f * s, stroke);
-            for (int col = 0; col < 3; col++) {
-                float x = pad + col * colW;
-                fill.setStyle(Paint.Style.FILL);
-                fill.setShader(null);
-                fill.setColor(acc);
-                oval.set(x, y + 4f * s, x + 3f * s, y + 36f * s);
-                cv.drawRoundRect(oval, 1.5f * s, 1.5f * s, fill);
-                fitText(cv, cells[row][col * 2], x + 10f * s, y + 13f * s,
-                        11.5f * s, colW - 16f * s, Ui.SUB, true, Paint.Align.LEFT);
-                text.setTypeface(Typeface.create(Typeface.MONOSPACE, Typeface.BOLD));
-                float vSize = 17.5f * s;
-                text.setTextSize(vSize);
-                text.setTextAlign(Paint.Align.LEFT);
-                String val = cells[row][col * 2 + 1];
-                float vw = text.measureText(val);
-                if (vw > colW - 16f * s)
-                    text.setTextSize(Math.max(11f * s, vSize * (colW - 16f * s) / vw));
-                text.setColor(Ui.TEXT);
-                // baseline from font metrics: descent stays above the
-                // next hairline (no strikethrough look)
-                Paint.FontMetrics fm = text.getFontMetrics();
-                float vBase = y + rowH - 11f * s - fm.descent;
-                cv.drawText(val, x + 10f * s, vBase, text);
+        int rows = (cells.size() + 2) / 3;
+        float y0 = top + Math.max(0f, (2 * rowH - rows * rowH) / 2f);
+        for (int i = 0; i < cells.size(); i++) {
+            int row = i / 3, col = i % 3;
+            float x = pad + col * colW;
+            float y = y0 + row * rowH;
+            // tray line under the cell
+            float lineY = y + rowH - 6f * s;
+            float[] g = DashMath.trayLinePoints(
+                    x + 2f * s, lineY, colW - 12f * s, s);
+            stroke.setStyle(Paint.Style.STROKE);
+            stroke.setStrokeCap(Paint.Cap.ROUND);
+            stroke.setStrokeJoin(Paint.Join.ROUND);
+            int segs = 8;
+            for (int k = 0; k < segs; k++) {
+                float f0 = k / (float) segs, f1 = (k + 1) / (float) segs;
+                stroke.setColor(Ui.withAlpha(acc,
+                        (int) (190 * DashMath.guideFadeAlpha(1f - f0))));
+                stroke.setStrokeWidth(
+                        DashMath.guideFadeWidth(1f - f0, 1.8f * s));
+                cv.drawLine(g[0] + (g[2] - g[0]) * f0,
+                        g[1] + (g[3] - g[1]) * f0,
+                        g[0] + (g[2] - g[0]) * f1,
+                        g[1] + (g[3] - g[1]) * f1, stroke);
             }
+            stroke.setColor(Ui.withAlpha(acc, 0x55));
+            stroke.setStrokeWidth(4.5f * s);
+            cv.drawLine(g[2], g[3], g[4], g[5], stroke);
+            stroke.setColor(acc);
+            stroke.setStrokeWidth(2f * s);
+            cv.drawLine(g[2], g[3], g[4], g[5], stroke);
+            fill.setStyle(Paint.Style.FILL);
+            fill.setShader(null);
+            fill.setColor(acc);
+            cv.drawCircle(g[2], g[3], 3f * s, fill);
+            fill.setColor(0xFFFFFFFF);
+            cv.drawCircle(g[2], g[3], 1.3f * s, fill);
+            fitText(cv, cells.get(i)[0], x + 24f * s, y + 13f * s,
+                    11.5f * s, colW - 30f * s, Ui.SUB, true,
+                    Paint.Align.LEFT);
+            text.setTypeface(Typeface.create(Typeface.MONOSPACE, Typeface.BOLD));
+            float vSize = 17.5f * s;
+            text.setTextSize(vSize);
+            text.setTextAlign(Paint.Align.LEFT);
+            String val = cells.get(i)[1];
+            float vw = text.measureText(val);
+            if (vw > colW - 30f * s)
+                text.setTextSize(Math.max(11f * s,
+                        vSize * (colW - 30f * s) / vw));
+            text.setColor(Ui.TEXT);
+            Paint.FontMetrics fm = text.getFontMetrics();
+            float vBase = lineY - 5f * s - fm.descent;
+            cv.drawText(val, x + 24f * s, vBase, text);
         }
     }
 

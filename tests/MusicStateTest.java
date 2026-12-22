@@ -497,6 +497,36 @@ public class MusicStateTest {
         }
         ok(maxStep < 30f, "rounded perimeter steps smooth");
 
+
+        // ---- v2.24 app name + deep lyric candidates ----
+        ok("汽水音乐".equals(MusicState.appDisplayName(
+                "com.luna.music", "com.luna.music")),
+                "luna package maps to 汽水音乐, never raw package");
+        ok("汽水音乐".equals(MusicState.appDisplayName(
+                "com.luna.music", null)), "luna null label");
+        ok("网易云音乐".equals(MusicState.appDisplayName(
+                "com.netease.cloudmusic", null)), "netease name");
+        ok("Some Player".equals(MusicState.appDisplayName(
+                "com.example.player", "Some Player")),
+                "real label kept");
+        ok("音乐应用".equals(MusicState.appDisplayName(
+                "com.example.player", "com.example.player")),
+                "package-looking label never shown");
+        java.util.List<String> cands = java.util.Arrays.asList(
+                "Forever Kisses", "7u7", "Forever Kisses — 7u7",
+                "we were kissing under the neon rain");
+        ok("we were kissing under the neon rain".equals(
+                MusicState.pickLyricFromCandidates(cands,
+                        "Forever Kisses", "7u7", null)),
+                "deep candidate scan finds real lyric, echoes skipped");
+        ok(MusicState.pickLyricFromCandidates(
+                java.util.Arrays.asList("Forever Kisses", "7u7"),
+                "Forever Kisses", "7u7", null) == null,
+                "echoes only => 暂无歌词, never fabricated");
+        ok(MusicState.pickLyricFromCandidates(null,
+                "Forever Kisses", "7u7", null) == null,
+                "null candidates safe");
+
         System.out.println("MusicStateTest OK (" + checks + " checks)");
     }
 }

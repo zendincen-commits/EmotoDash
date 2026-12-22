@@ -57,6 +57,7 @@ public class DashView extends View {
     public boolean spaceBg = true, asteroidBelt = true;
     public boolean meteors = true, tunnelRings = true;
     public float insetL, insetR, insetT, insetB; // px, cutout safe area
+    public int moduleMask = DashMath.MODULE_ALL; // v2.24 selection
 
     // v2.23 right side: ONLY the speed curve on one baseline
     // (lean/accel panels removed at the user's request). 10 Hz
@@ -1491,35 +1492,87 @@ public class DashView extends View {
     }
 
 
-    // ================= v2.22 left data column =================
-    /** One compact data row: label left, value right, the
-     *  parameter's own mini progress bar along the bottom.
-     *  Value shrinks to fit so label/value never collide. */
-    private void dataRow(Canvas canvas, float x, float top, float wdt,
+    // ================= v2.24 left data: tray lines =================
+    /** One datum on its tray line (v2.24 user correction): NOT a
+     *  line connecting modules — one whole line per datum, bent
+     *  at the left then flat, the number sitting ON the flat run
+     *  like on a tray. Bent tail gradient-fades, elbow node,
+     *  progress fill + ticks along the flat, light pulse. */
+    private void trayRow(Canvas canvas, float x, float top, float wdt,
                          float rowH, float s, String label, String value,
-                         int acc, float frac) {
+                         int acc, float frac, int row) {
         float link = style == DashMath.STYLE_SPEED ? intensity
                 : DashMath.glowStrength(speedSpring[0], maxKmh) * 0.6f;
-        // v2.23: card chrome weakened — the bent guide line at
-        // the row's left edge is the visual anchor now
-        oval.set(x, top, x + wdt, top + rowH);
+        float lineY = top + rowH - 7f * s;
+        float[] g = DashMath.trayLinePoints(x, lineY, wdt, s);
+        float baseA = 130f + 110f * link;
+        stroke.setStyle(Paint.Style.STROKE);
+        stroke.setStrokeCap(Paint.Cap.ROUND);
+        stroke.setStrokeJoin(Paint.Join.ROUND);
+        // soft under-glow of the flat run
+        stroke.setColor(Ui.withAlpha(acc, (int) (baseA * 0.18f)));
+        stroke.setStrokeWidth(5f * s);
+        canvas.drawLine(g[2], g[3], g[4], g[5], stroke);
+        // bent tail: segmented gradient fade toward the tip
+        int segs = 8;
+        for (int i = 0; i < segs; i++) {
+            float f0 = i / (float) segs, f1 = (i + 1) / (float) segs;
+            stroke.setColor(Ui.withAlpha(acc,
+                    (int) (baseA * DashMath.guideFadeAlpha(1f - f0))));
+            stroke.setStrokeWidth(DashMath.guideFadeWidth(1f - f0, 2f * s));
+            canvas.drawLine(g[0] + (g[2] - g[0]) * f0,
+                    g[1] + (g[3] - g[1]) * f0,
+                    g[0] + (g[2] - g[0]) * f1,
+                    g[1] + (g[3] - g[1]) * f1, stroke);
+        }
+        // flat tray run (dim track) + progress fill riding it
+        stroke.setColor(Ui.withAlpha(acc, (int) (baseA * 0.45f)));
+        stroke.setStrokeWidth(2f * s);
+        canvas.drawLine(g[2], g[3], g[4], g[5], stroke);
+        float f = DashMath.clamp(frac, 0f, 1f);
+        if (f > 0.01f) {
+            stroke.setColor(Ui.withAlpha(acc, (int) Math.min(255f,
+                    baseA + 30f)));
+            stroke.setStrokeWidth(2.6f * s);
+            canvas.drawLine(g[2], g[3],
+                    g[2] + (g[4] - g[2]) * f, g[5], stroke);
+        }
+        // tick marks under the flat run (tech detail)
+        stroke.setColor(Ui.withAlpha(acc, (int) (baseA * 0.7f)));
+        stroke.setStrokeWidth(1.3f * s);
+        for (int i = 1; i <= 3; i++) {
+            float tx = g[2] + (g[4] - g[2]) * i / 4f;
+            canvas.drawLine(tx, lineY + 2f * s, tx, lineY + 6f * s, stroke);
+        }
+        // elbow node (white core) + travelling pulse on the tray
         fill.setStyle(Paint.Style.FILL);
         fill.setShader(null);
-        fill.setColor(0x8C0A1220);
-        canvas.drawRoundRect(oval, 12f * s, 12f * s, fill);
-        stroke.setColor(Ui.withAlpha(acc, (int) (26 + 70 * link)));
-        stroke.setStrokeWidth(Math.max(1f, (0.8f + 0.8f * link) * s));
-        canvas.drawRoundRect(oval, 12f * s, 12f * s, stroke);
-
-        float pad = 13f * s;
-        float baseY = top + rowH * 0.52f;
+        fill.setColor(acc);
+        canvas.drawCircle(g[2], g[3], 3.4f * s, fill);
+        fill.setColor(0xFFFFFFFF);
+        canvas.drawCircle(g[2], g[3], 1.5f * s, fill);
+        float ph = guidePhase + row * 0.17f;
+        ph = ph - (float) Math.floor(ph);
+        float px = g[2] + (g[4] - g[2]) * ph;
+        float pa = (float) Math.sin(ph * Math.PI);
+        if (pa > 0.05f) {
+            fill.setColor(Ui.withAlpha(acc,
+                    (int) (80f * pa * (0.4f + 0.6f * link))));
+            canvas.drawCircle(px, lineY, 6f * s, fill);
+            fill.setColor(Ui.withAlpha(0xFFFFFFFF, (int) (220f * pa)));
+            canvas.drawCircle(px, lineY, 2.1f * s, fill);
+        }
+        // label + value sitting above the tray line
+        float pad = 24f * s;
+        float baseY = lineY - 9f * s;
         text.setTextAlign(Paint.Align.LEFT);
         text.setTypeface(Typeface.DEFAULT_BOLD);
         text.setTextSize(12.5f * s);
         text.setColor(0xFFB9CCDB);
+        text.setShadowLayer(3f * s, 0f, 1f * s, 0xCC000000);
         canvas.drawText(label, x + pad, baseY, text);
         float labelW = text.measureText(label);
-        float avail = Math.max(40f * s, wdt - pad * 2 - labelW - 8f * s);
+        float avail = Math.max(40f * s, wdt - pad - 6f * s - labelW - 8f * s);
         text.setTypeface(Typeface.create(Typeface.MONOSPACE, Typeface.BOLD));
         float vSize = 19f * s;
         text.setTextSize(vSize);
@@ -1530,189 +1583,125 @@ public class DashView extends View {
         }
         text.setTextAlign(Paint.Align.RIGHT);
         text.setColor(0xFFF2F7FA);
-        canvas.drawText(value, x + wdt - pad, baseY + 2f * s, text);
-        // mini progress bar: the parameter's own scale
-        float barY = top + rowH - 8f * s;
-        float barX0 = x + pad, barX1 = x + wdt - pad;
-        stroke.setStrokeCap(Paint.Cap.ROUND);
-        stroke.setColor(0x2EFFFFFF);
-        stroke.setStrokeWidth(3f * s);
-        canvas.drawLine(barX0, barY, barX1, barY, stroke);
-        float f = DashMath.clamp(frac, 0f, 1f);
-        if (f > 0.01f) {
-            stroke.setColor(Ui.withAlpha(acc, (int) (150 + 105 * link)));
-            canvas.drawLine(barX0, barY, barX0 + (barX1 - barX0) * f, barY, stroke);
-        }
+        canvas.drawText(value, x + wdt - 6f * s, baseY + 2f * s, text);
+        text.setShadowLayer(0f, 0f, 0f, 0);
     }
 
-    /** v2.22: every datum in ONE left column — clock/style/GPS/
-     *  battery header, then 本次里程（bar = 10 km cycle, replaces
-     *  the old bottom bar) / 平均 / 最高 / 航向 / 海拔 / G 值. */
+    /** v2.24: left column, user-selected modules only, the whole
+     *  group vertically centred; each datum on its tray line. */
     private void drawLeftData(Canvas canvas, float s, float[] lay, int acc) {
-        float x = lay[DashMath.PL_DATA_L];
+        float x = lay[DashMath.PL_DATA_L] - 30f * s; // tray tail room
         float wdt = lay[DashMath.PL_DATA_R] - x;
         float top = lay[DashMath.PL_DATA_T];
         float colH = lay[DashMath.PL_DATA_B] - top;
-        float[] col = DashMath.dataColumnLayout(colH, s, 6);
-        float headerH = col[0], firstTop = col[1], pitch = col[2], rowH = col[3];
+        String unit = Util.speedUnit(mph);
+        // build visible rows from the selection mask
+        String[][] all = {
+            {"本次里程", Util.fmtKm(tripM)},
+            {"平均速度", String.format(Locale.US, "%.0f %s",
+                    Util.kmhToDisplay(avgKmh, mph), unit)},
+            {"最高速度", String.format(Locale.US, "%.0f %s",
+                    Util.kmhToDisplay(maxSpeedKmh, mph), unit)},
+            {"航向", headingDeg < 0 ? "--" : String.format(Locale.CHINA,
+                    "%s %.0f°", Util.compassZh(headingDeg), headingDeg)},
+            {"海拔", String.format(Locale.US, "%.0f m", altitudeM)},
+            {"G 值", String.format(Locale.US, "%.2f", gForce)}};
+        float[] fracs = {DashMath.tripBarFrac(tripM),
+                (float) (avgKmh / Math.max(1f, maxKmh)),
+                (float) (maxSpeedKmh / Math.max(1f, maxKmh)),
+                headingDeg < 0 ? 0f : headingDeg / 360f,
+                DashMath.clamp(altitudeM / 1000f, 0f, 1f),
+                DashMath.clamp(gForce / 1.2f, 0f, 1f)};
+        int[] ids = {DashMath.MOD_TRIP, DashMath.MOD_AVG,
+                DashMath.MOD_MAX, DashMath.MOD_HEAD, DashMath.MOD_ALT,
+                DashMath.MOD_G};
+        int n = DashMath.moduleCount(moduleMask, ids);
+        float[] col = DashMath.centeredColumnLayout(colH, s, n);
+        float headerH = col[0], pitch = col[2], rowH = col[3];
+        float groupTop = top + col[5];
+        float hx = x + 30f * s, hw = wdt - 30f * s;
 
-        // header glass
-        oval.set(x, top, x + wdt, top + headerH);
+        // header glass (clock / battery / style / GPS per selection)
+        oval.set(hx, groupTop, hx + hw, groupTop + headerH);
         fill.setStyle(Paint.Style.FILL);
         fill.setShader(null);
         fill.setColor(0x8C0A1220);
         canvas.drawRoundRect(oval, 12f * s, 12f * s, fill);
+        stroke.setStyle(Paint.Style.STROKE);
         stroke.setColor(0x1FFFFFFF);
         stroke.setStrokeWidth(Math.max(1f, s));
         canvas.drawRoundRect(oval, 12f * s, 12f * s, stroke);
         float pad = 13f * s;
+        String styleTxt = DashMath.STYLE_NAMES[DashMath.clampStyle(style)];
         text.setTextAlign(Paint.Align.LEFT);
         text.setTypeface(Typeface.DEFAULT_BOLD);
-        text.setTextSize(19f * s);
-        text.setColor(0xFFF2F7FA);
-        canvas.drawText(clockText, x + pad, top + 24f * s, text);
-        if (batteryPct >= 0) {
+        if (DashMath.moduleOn(moduleMask, DashMath.MOD_CLOCK)) {
+            text.setTextSize(19f * s);
+            text.setColor(0xFFF2F7FA);
+            canvas.drawText(clockText, hx + pad, groupTop + 24f * s, text);
+        } else {
+            text.setTextSize(15f * s);
+            text.setColor(acc);
+            canvas.drawText(styleTxt + "风格", hx + pad,
+                    groupTop + 24f * s, text);
+        }
+        if (batteryPct >= 0
+                && DashMath.moduleOn(moduleMask, DashMath.MOD_BATT)) {
             String bat = "电量 " + batteryPct + "%" + (charging ? " · 充电中" : "");
             text.setTextSize(12.5f * s);
             text.setTextAlign(Paint.Align.RIGHT);
             text.setColor(batteryPct <= 20 ? 0xFFFF5252 : 0xFFD6E9FF);
-            canvas.drawText(bat, x + wdt - pad, top + 23f * s, text);
+            canvas.drawText(bat, hx + hw - pad, groupTop + 23f * s, text);
         }
         text.setTextAlign(Paint.Align.LEFT);
         text.setTextSize(12.5f * s);
         text.setColor(acc);
-        String styleTxt = DashMath.STYLE_NAMES[DashMath.clampStyle(style)];
-        canvas.drawText(styleTxt, x + pad, top + 44f * s, text);
-        float styleW = text.measureText(styleTxt);
-        // GPS status right of the style name, abbreviated +
-        // shrunk to fit (dot colour carries 已定位/定位弱）
-        String shortGps = gpsText.replace("已定位 ", "")
-                .replace("定位弱 ", "弱 ");
-        text.setTextSize(11.5f * s);
-        float gpsAvail = wdt - pad * 2 - styleW - 22f * s;
-        float gw = text.measureText(shortGps);
-        if (gw > gpsAvail && gw > 0)
-            text.setTextSize(Math.max(9.5f * s, 11.5f * s * gpsAvail / gw));
-        text.setTextAlign(Paint.Align.RIGHT);
-        text.setColor(0xD9FFFFFF);
-        canvas.drawText(shortGps, x + wdt - pad, top + 44f * s, text);
-        fill.setColor(gpsReady ? 0xFF22E6A8 : 0xFFFFB020);
-        canvas.drawCircle(x + wdt - pad - text.measureText(shortGps) - 9f * s,
-                top + 40f * s, 4f * s, fill);
-
-        String unit = Util.speedUnit(mph);
-        float y = top + firstTop;
-        // v2.23 bent guide lines dragging each row (drawn first,
-        // rows paint over the node joint): theme colour, elbow
-        // bend up, gradient-fading rise, travelling light pulse
-        float link = style == DashMath.STYLE_SPEED ? intensity
-                : DashMath.glowStrength(speedSpring[0], maxKmh) * 0.6f;
-        for (int i = 0; i < 6; i++)
-            drawGuideLine(canvas, x, y + pitch * i + rowH * 0.5f,
-                    s, acc, link, i);
-        dataRow(canvas, x, y, wdt, rowH, s, "本次里程",
-                Util.fmtKm(tripM), acc, DashMath.tripBarFrac(tripM));
-        dataRow(canvas, x, y + pitch, wdt, rowH, s, "平均速度",
-                String.format(Locale.US, "%.0f %s",
-                        Util.kmhToDisplay(avgKmh, mph), unit),
-                acc, (float) (avgKmh / Math.max(1f, maxKmh)));
-        dataRow(canvas, x, y + pitch * 2, wdt, rowH, s, "最高速度",
-                String.format(Locale.US, "%.0f %s",
-                        Util.kmhToDisplay(maxSpeedKmh, mph), unit),
-                acc, (float) (maxSpeedKmh / Math.max(1f, maxKmh)));
-        dataRow(canvas, x, y + pitch * 3, wdt, rowH, s, "航向",
-                headingDeg < 0 ? "--" : String.format(Locale.CHINA,
-                        "%s %.0f°", Util.compassZh(headingDeg), headingDeg),
-                acc, headingDeg < 0 ? 0f : headingDeg / 360f);
-        dataRow(canvas, x, y + pitch * 4, wdt, rowH, s, "海拔",
-                String.format(Locale.US, "%.0f m", altitudeM), acc,
-                DashMath.clamp(altitudeM / 1000f, 0f, 1f));
-        // G row with the lean/accel dot gauge at the right
-        float gTop = y + pitch * 5;
-        dataRow(canvas, x, gTop, wdt, rowH, s, "G 值",
-                String.format(Locale.US, "%.2f", gForce), acc,
-                DashMath.clamp(gForce / 1.2f, 0f, 1f));
-        float gr = Math.min(13f * s, rowH * 0.30f);
-        float gx = x + wdt - gr - 70f * s;
-        float gy = gTop + rowH * 0.44f;
-        stroke.setColor(0x44FFFFFF);
-        stroke.setStrokeWidth(1.4f * s);
-        canvas.drawCircle(gx, gy, gr, stroke);
-        canvas.drawLine(gx - gr, gy, gx + gr, gy, stroke);
-        canvas.drawLine(gx, gy - gr, gx, gy + gr, stroke);
-        float dotX = gx + DashMath.clamp(leanSpring[0] / 60f, -1f, 1f) * gr * 0.8f;
-        float dotY = gy + DashMath.clamp(accel / 20f, -1f, 1f) * gr * 0.8f;
-        fill.setColor(acc);
-        canvas.drawCircle(dotX, dotY, 4.2f * s, fill);
-    }
-
-    // ================= v2.23 guide lines + speed baseline =================
-    /** One bent tech guide line dragging a data row: node dot at
-     *  the row edge, horizontal run with tick marks, elbow ring,
-     *  diagonal bend up-left, then a vertical rise drawn in
-     *  fading/tapering segments (gradient vanish), plus a light
-     *  pulse travelling node -> tip (phase offset per row,
-     *  quicker with speed). Theme-coloured via acc. */
-    private void drawGuideLine(Canvas canvas, float dataL, float rowMidY,
-                               float s, int acc, float link, int row) {
-        float[] g = DashMath.guideLinePoints(dataL, rowMidY, s);
-        float baseA = 120f + 110f * link;
-        stroke.setStyle(Paint.Style.STROKE);
-        stroke.setStrokeCap(Paint.Cap.ROUND);
-        stroke.setStrokeJoin(Paint.Join.ROUND);
-        // soft under-glow of the whole polyline
-        path.reset();
-        path.moveTo(g[0], g[1]);
-        path.lineTo(g[2], g[3]);
-        path.lineTo(g[4], g[5]);
-        path.lineTo(g[6], g[7]);
-        stroke.setColor(Ui.withAlpha(acc, (int) (baseA * 0.20f)));
-        stroke.setStrokeWidth(5f * s);
-        canvas.drawPath(path, stroke);
-        // horizontal run + bend (solid, bright)
-        stroke.setColor(Ui.withAlpha(acc, (int) baseA));
-        stroke.setStrokeWidth(2f * s);
-        canvas.drawLine(g[0], g[1], g[2], g[3], stroke);
-        canvas.drawLine(g[2], g[3], g[4], g[5], stroke);
-        // tick marks along the horizontal run (tech detail)
-        stroke.setStrokeWidth(1.4f * s);
-        for (int i = 1; i <= 2; i++) {
-            float tx = g[0] + (g[2] - g[0]) * i / 3f;
-            canvas.drawLine(tx, g[1] - 4f * s, tx, g[1] + 4f * s, stroke);
+        canvas.drawText(styleTxt, hx + pad, groupTop + 44f * s, text);
+        if (DashMath.moduleOn(moduleMask, DashMath.MOD_GPS)) {
+            float styleW = text.measureText(styleTxt);
+            String shortGps = gpsText.replace("已定位 ", "")
+                    .replace("定位弱 ", "弱 ");
+            text.setTextSize(11.5f * s);
+            float gpsAvail = hw - pad * 2 - styleW - 22f * s;
+            float gw = text.measureText(shortGps);
+            if (gw > gpsAvail && gw > 0)
+                text.setTextSize(Math.max(9.5f * s,
+                        11.5f * s * gpsAvail / gw));
+            text.setTextAlign(Paint.Align.RIGHT);
+            text.setColor(0xD9FFFFFF);
+            canvas.drawText(shortGps, hx + hw - pad,
+                    groupTop + 44f * s, text);
+            fill.setColor(gpsReady ? 0xFF22E6A8 : 0xFFFFB020);
+            canvas.drawCircle(hx + hw - pad
+                            - text.measureText(shortGps) - 9f * s,
+                    groupTop + 40f * s, 4f * s, fill);
         }
-        // fading/tapering rise: segmented gradient vanish
-        int segs = 14;
-        for (int i = 0; i < segs; i++) {
-            float f0 = i / (float) segs, f1 = (i + 1) / (float) segs;
-            float y0 = g[5] + (g[7] - g[5]) * f0;
-            float y1 = g[5] + (g[7] - g[5]) * f1;
-            stroke.setColor(Ui.withAlpha(acc,
-                    (int) (baseA * DashMath.guideFadeAlpha(f0))));
-            stroke.setStrokeWidth(
-                    DashMath.guideFadeWidth(f0, 2f * s));
-            canvas.drawLine(g[4], y0, g[6], y1, stroke);
-        }
-        // elbow ring + node dot (the joint that "drags" the row)
-        stroke.setColor(Ui.withAlpha(acc, (int) Math.min(255f, baseA + 40f)));
-        stroke.setStrokeWidth(1.6f * s);
-        canvas.drawCircle(g[2], g[3], 4.5f * s, stroke);
-        fill.setStyle(Paint.Style.FILL);
-        fill.setShader(null);
-        fill.setColor(acc);
-        canvas.drawCircle(g[2], g[3], 1.8f * s, fill);
-        canvas.drawCircle(g[0], g[1], 3.4f * s, fill);
-        fill.setColor(0xFFFFFFFF);
-        canvas.drawCircle(g[0], g[1], 1.5f * s, fill);
-        // travelling light pulse, staggered per row
-        float[] pulse = DashMath.guidePulse(g,
-                guidePhase + row * 0.17f);
-        if (pulse[2] > 0.03f) {
-            fill.setColor(Ui.withAlpha(acc,
-                    (int) (90f * pulse[2] * (0.4f + 0.6f * link))));
-            canvas.drawCircle(pulse[0], pulse[1], 6f * s, fill);
-            fill.setColor(Ui.withAlpha(0xFFFFFFFF,
-                    (int) (230f * pulse[2])));
-            canvas.drawCircle(pulse[0], pulse[1], 2.2f * s, fill);
+
+        float y = top + col[1];
+        int row = 0;
+        for (int i = 0; i < ids.length; i++) {
+            if (!DashMath.moduleOn(moduleMask, ids[i])) continue;
+            float rowTop = y + pitch * row;
+            trayRow(canvas, x, rowTop, wdt, rowH, s,
+                    all[i][0], all[i][1], acc, fracs[i], row);
+            if (ids[i] == DashMath.MOD_G) {
+                // lean/accel dot gauge above the tray, left of value
+                float gr = Math.min(12f * s, rowH * 0.28f);
+                float gx = x + wdt - gr - 74f * s;
+                float gy = rowTop + rowH * 0.40f;
+                stroke.setColor(0x44FFFFFF);
+                stroke.setStrokeWidth(1.4f * s);
+                canvas.drawCircle(gx, gy, gr, stroke);
+                canvas.drawLine(gx - gr, gy, gx + gr, gy, stroke);
+                canvas.drawLine(gx, gy - gr, gx, gy + gr, stroke);
+                float dotX = gx + DashMath.clamp(
+                        leanSpring[0] / 60f, -1f, 1f) * gr * 0.8f;
+                float dotY = gy + DashMath.clamp(
+                        accel / 20f, -1f, 1f) * gr * 0.8f;
+                fill.setColor(acc);
+                canvas.drawCircle(dotX, dotY, 4.2f * s, fill);
+            }
+            row++;
         }
     }
 
@@ -1726,22 +1715,11 @@ public class DashView extends View {
         float x1 = lay[DashMath.PL_CURVE_R];
         float top = lay[DashMath.PL_CURVE_T];
         float bot = lay[DashMath.PL_CURVE_B];
-        float baseY = bot - 14f * s;
-        float amp = Math.max(30f * s, baseY - top - 30f * s);
+        // v2.24: curve group vertically centred; current speed
+        // labelled just BELOW the baseline (user request)
+        float amp = Math.max(30f * s, (bot - top) * 0.66f);
+        float baseY = (top + bot) / 2f + amp / 2f - 8f * s;
         float maxV = Math.max(60f, maxKmh);
-        // small label + current value above the right end
-        text.setTypeface(Typeface.DEFAULT_BOLD);
-        text.setTextAlign(Paint.Align.LEFT);
-        text.setTextSize(12f * s);
-        text.setColor(0xFFB9CCDB);
-        canvas.drawText("速度", x0, top + 14f * s, text);
-        text.setTextAlign(Paint.Align.RIGHT);
-        text.setTextSize(14f * s);
-        text.setColor(acc);
-        canvas.drawText(String.format(Locale.US, "%.0f %s",
-                        Util.kmhToDisplay(speedSpring[0], mph),
-                        Util.speedUnit(mph)),
-                x1, top + 14f * s, text);
         // the baseline itself: theme-tinted, end ticks, soft glow
         stroke.setStyle(Paint.Style.STROKE);
         stroke.setStrokeCap(Paint.Cap.ROUND);
@@ -1759,6 +1737,16 @@ public class DashView extends View {
             float tx = x0 + (x1 - x0) * i / 4f;
             canvas.drawLine(tx, baseY, tx, baseY + 5f * s, stroke);
         }
+        text.setTypeface(Typeface.DEFAULT_BOLD);
+        text.setTextAlign(Paint.Align.RIGHT);
+        text.setTextSize(13f * s);
+        text.setColor(acc);
+        text.setShadowLayer(3f * s, 0f, 1f * s, 0xCC000000);
+        canvas.drawText("速度 " + String.format(Locale.US, "%.0f %s",
+                        Util.kmhToDisplay(speedSpring[0], mph),
+                        Util.speedUnit(mph)),
+                x1, baseY + 22f * s, text);
+        text.setShadowLayer(0f, 0f, 0f, 0);
         int n = speedCurve.count();
         if (n < 2) return; // baseline alone until samples arrive
         path.reset();

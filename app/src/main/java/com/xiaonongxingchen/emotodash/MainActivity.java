@@ -56,6 +56,7 @@ public class MainActivity extends Activity implements Engine.Listener, MapPane.H
     // the far-left edge (swipe right / tap edge zone) or by
     // double-tap peek on the map minimal tier. Icons only.
     private android.widget.ScrollView navRail;
+    private android.widget.Button pureBtn, mapBtn; // v2.24 mode buttons
     private LinearLayout navContent;
     private View navRecItem, navStopItem;
     private int navModeBuilt = -1;
@@ -348,6 +349,7 @@ public class MainActivity extends Activity implements Engine.Listener, MapPane.H
         dashView.asteroidBelt = Prefs.asteroidBelt(this);
         dashView.meteors = Prefs.meteors(this);
         dashView.tunnelRings = Prefs.tunnelRings(this);
+        dashView.moduleMask = Prefs.moduleMask(this);
         dashView.odoM = Math.max(engine.odoM, engine.tripM);
         dashView.clockText = clockStr;
         dashView.recState = engine.recState;
@@ -420,6 +422,7 @@ public class MainActivity extends Activity implements Engine.Listener, MapPane.H
         mapDash.spaceBg = Prefs.spaceBg(this);
         mapDash.asteroidBelt = Prefs.asteroidBelt(this);
         mapDash.tunnelRings = Prefs.tunnelRings(this);
+        mapDash.moduleMask = Prefs.moduleMask(this);
         mapDash.advance(frameNs);
     }
 
@@ -1133,7 +1136,7 @@ public class MainActivity extends Activity implements Engine.Listener, MapPane.H
         if (scatterView != null) {
             scatterView.safeL = safeL; scatterView.safeR = safeR;
             scatterView.safeT = safeT; scatterView.safeB = safeB;
-            scatterView.dockReservePx = safeB + Ui.dp(this, 92);
+            scatterView.dockReservePx = safeB + Ui.dp(this, 54); // v2.24 dock gone
             scatterView.cabinCx = w - safeR - Ui.dp(this, 10) - cabinW / 2f;
             scatterView.density = getResources().getDisplayMetrics().density;
             scatterView.cabinW = cabinW;
@@ -1165,9 +1168,12 @@ public class MainActivity extends Activity implements Engine.Listener, MapPane.H
         if (navRail != null) {
             FrameLayout.LayoutParams lp =
                     (FrameLayout.LayoutParams) navRail.getLayoutParams();
-            lp.leftMargin = safeL + Ui.dp(this, 6);
-            lp.topMargin = safeT + Ui.dp(this, 8);
-            lp.bottomMargin = safeB + Ui.dp(this, 8);
+            float[] rr = DashMath.navRailRect(safeL, safeT, safeB, h,
+                    getResources().getDisplayMetrics().density);
+            lp.width = Math.round(rr[2] - rr[0]);
+            lp.leftMargin = Math.round(rr[0]);
+            lp.topMargin = Math.round(rr[1]);
+            lp.bottomMargin = Math.max(0, h - Math.round(rr[3]));
             navRail.setLayoutParams(lp);
         }
         if (menuHint != null) {
@@ -1178,7 +1184,7 @@ public class MainActivity extends Activity implements Engine.Listener, MapPane.H
         }
         if (mapPane != null) {
             float visibleFrac = (w - cabinInsetPx) / (float) w;
-            int bottomReserve = safeB + Ui.dp(this, 92);
+            int bottomReserve = safeB + Ui.dp(this, 54); // v2.24 dock gone
             mapPane.setLayoutInsets(cabinInsetPx, visibleFrac,
                     safeL, safeT, safeR, safeB, bottomReserve);
             mapPane.setChromeGeometry(w, h, !layoutState.isFull(),
@@ -1245,6 +1251,54 @@ public class MainActivity extends Activity implements Engine.Listener, MapPane.H
             }
             demoBanner.setLayoutParams(lp);
         }
+        // v2.24 persistent mode buttons: 纯仪表 on the map page
+        // (chrome slot, bottom-left), 地图仪表 on the pure page
+        // (bottom-right pill). Hidden in 全隐 / demo / music page.
+        if (pureBtn != null) {
+            float[] pr = chrome.r[DashMath.CH_PUREBTN];
+            FrameLayout.LayoutParams lp =
+                    (FrameLayout.LayoutParams) pureBtn.getLayoutParams();
+            lp.width = Math.round(pr[2] - pr[0]);
+            lp.height = Math.round(pr[3] - pr[1]);
+            lp.leftMargin = Math.round(pr[0]);
+            lp.topMargin = Math.round(pr[1]);
+            pureBtn.setLayoutParams(lp);
+            boolean show = mapMode && !layoutState.isHidden()
+                    && !demoMode && !musicChromeHidden();
+            pureBtn.setVisibility(show ? View.VISIBLE : View.GONE);
+            if (show) pureBtn.bringToFront();
+        }
+        if (mapBtn != null) {
+            FrameLayout.LayoutParams lp =
+                    (FrameLayout.LayoutParams) mapBtn.getLayoutParams();
+            lp.rightMargin = safeR + Ui.dp(this, 14);
+            lp.bottomMargin = safeB + Ui.dp(this, 14);
+            mapBtn.setLayoutParams(lp);
+            boolean show = !mapMode && !demoMode && !fullMusicOpen;
+            mapBtn.setVisibility(show ? View.VISIBLE : View.GONE);
+            if (show) mapBtn.bringToFront();
+        }
+        if (navRail != null && navRail.getVisibility() == View.VISIBLE)
+            navRail.bringToFront();
+    }
+
+    private android.widget.Button modeButton(String label) {
+        android.widget.Button b = new android.widget.Button(this);
+        b.setText(label);
+        b.setTextSize(14.5f);
+        b.setTextColor(0xFF06231A);
+        b.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+        android.graphics.drawable.GradientDrawable d =
+                new android.graphics.drawable.GradientDrawable(
+                        android.graphics.drawable.GradientDrawable
+                                .Orientation.TOP_BOTTOM,
+                        new int[]{Ui.lighten(Ui.ACCENT, 0.18f),
+                                Ui.ACCENT});
+        d.setCornerRadius(Ui.dp(this, 21));
+        b.setBackground(Ui.pressable(this, 21, d));
+        b.setElevation(Ui.dp(this, 18));
+        b.setVisibility(View.GONE);
+        return b;
     }
 
     /** One-time hint pill. */
@@ -1257,6 +1311,25 @@ public class MainActivity extends Activity implements Engine.Listener, MapPane.H
         hintLp.gravity = Gravity.TOP | Gravity.CENTER_HORIZONTAL;
         hintLp.topMargin = Ui.dp(this, 12);
         rootFrame.addView(menuHint, hintLp);
+
+        // v2.24 always-findable mode switch buttons
+        pureBtn = modeButton("纯仪表");
+        pureBtn.setOnClickListener(v -> applyDashMode(1, true));
+        FrameLayout.LayoutParams pbLp =
+                new FrameLayout.LayoutParams(Ui.dp(this, 88),
+                        Ui.dp(this, 42));
+        pbLp.gravity = Gravity.TOP | Gravity.START;
+        rootFrame.addView(pureBtn, pbLp);
+        mapBtn = modeButton("地图仪表");
+        mapBtn.setOnClickListener(v -> {
+            stopDemo();
+            applyDashMode(0, true);
+        });
+        FrameLayout.LayoutParams mbLp =
+                new FrameLayout.LayoutParams(Ui.dp(this, 96),
+                        Ui.dp(this, 42));
+        mbLp.gravity = Gravity.BOTTOM | Gravity.END;
+        rootFrame.addView(mapBtn, mbLp);
 
         // v2.23: no handle/strip at all when the rail is retracted.
     }
@@ -1952,15 +2025,15 @@ public class MainActivity extends Activity implements Engine.Listener, MapPane.H
         navContent = new LinearLayout(this);
         navContent.setOrientation(LinearLayout.VERTICAL);
         navContent.setGravity(Gravity.CENTER_HORIZONTAL);
-        navContent.setPadding(Ui.dp(this, 6), Ui.dp(this, 8),
-                Ui.dp(this, 6), Ui.dp(this, 8));
+        navContent.setPadding(Ui.dp(this, 6), Ui.dp(this, 14),
+                Ui.dp(this, 6), Ui.dp(this, 14));
         navRail.addView(navContent,
                 new android.widget.ScrollView.LayoutParams(-1, -2));
+        // v2.24: flush against the far-left edge, full height
         FrameLayout.LayoutParams lp =
                 new FrameLayout.LayoutParams(Ui.dp(this, 58), -1);
         lp.gravity = Gravity.START | Gravity.CENTER_VERTICAL;
-        lp.setMargins(Ui.dp(this, 6), Ui.dp(this, 8),
-                0, Ui.dp(this, 8));
+        lp.setMargins(0, 0, 0, 0);
         rootFrame.addView(navRail, lp);
         rebuildNavRail(Prefs.dashMode(this));
     }

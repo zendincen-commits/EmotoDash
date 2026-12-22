@@ -177,6 +177,45 @@ public final class MusicState {
         return null;
     }
 
+    /** Display name for the playing app: known packages map to
+     *  their real name （汽水音乐 = com.luna.music — package
+     *  visibility rules made getApplicationLabel fail and the
+     *  raw package name leaked into the UI); a label that looks
+     *  like a package name is never shown. */
+    public static String appDisplayName(String pkg, String label) {
+        if (pkg != null) {
+            switch (pkg) {
+                case "com.luna.music": return "汽水音乐";
+                case "com.netease.cloudmusic": return "网易云音乐";
+                case "com.tencent.qqmusic": return "QQ音乐";
+                case "com.kugou.android": return "酷狗音乐";
+                case "cn.kuwo.player": return "酷我音乐";
+                case "com.miui.player": return "小米音乐";
+                case "com.spotify.music": return "Spotify";
+                default: break;
+            }
+        }
+        if (label != null && !label.trim().isEmpty()
+                && !label.trim().equals(pkg)
+                && !label.contains("."))
+            return label.trim();
+        return "音乐应用";
+    }
+
+    /** v2.24: lyric from ANY candidate text field (all metadata
+     *  string values + all notification extras), echo-filtered.
+     *  First real line wins; null = 暂无歌词， never fabricated. */
+    public static String pickLyricFromCandidates(
+            java.util.List<String> candidates, String songTitle,
+            String artist, String album) {
+        if (candidates == null) return null;
+        for (String c : candidates) {
+            String v = cleanLyric(c, songTitle, artist, album);
+            if (v != null) return v;
+        }
+        return null;
+    }
+
     /** Normalise for echo comparison: lower-case, drop spaces and
      *  punctuation/separators, so "Airplane Mode — Limbo",
      *  "airplane mode-limbo" and "AirplaneModeLimbo" compare

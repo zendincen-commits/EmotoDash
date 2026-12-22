@@ -65,6 +65,8 @@ public final class MusicController {
     private String rawTitle, rawDisplayTitle, rawArtist,
             rawAlbumArtist, rawDisplaySubtitle, rawMetaLyric;
     private Bitmap sampledArt;
+    private final java.util.List<String> metaTextCandidates =
+            new java.util.ArrayList<>();
 
     private final MediaSessionManager.OnActiveSessionsChangedListener
             sessionsListener = controllers -> attach(controllers);
@@ -202,13 +204,14 @@ public final class MusicController {
             basePosMs = 0; playSpeed = 0; appLabel = "";
             return;
         }
+        String rawLabel = null;
         try {
-            appLabel = String.valueOf(ctx.getPackageManager()
+            rawLabel = String.valueOf(ctx.getPackageManager()
                     .getApplicationLabel(ctx.getPackageManager()
                             .getApplicationInfo(controller.getPackageName(), 0)));
-        } catch (Throwable ignored) {
-            appLabel = controller.getPackageName();
-        }
+        } catch (Throwable ignored) {}
+        appLabel = MusicState.appDisplayName(
+                controller.getPackageName(), rawLabel);
         readMetadata(controller.getMetadata());
         readState(controller.getPlaybackState());
         readLyric();
@@ -232,6 +235,23 @@ public final class MusicController {
                 m.getString(MediaMetadata.METADATA_KEY_DISPLAY_SUBTITLE);
         // some players expose lyrics under this key
         rawMetaLyric = m.getString("android.media.metadata.LYRICS");
+        // v2.24: collect EVERY string metadata value as a lyric
+        // candidate (private keys included); field names only to
+        // Diag, values never logged/stored
+        metaTextCandidates.clear();
+        try {
+            StringBuilder names = new StringBuilder();
+            for (String k : m.keySet()) {
+                if (names.length() < 400) names.append(k).append(' ');
+                String v = null;
+                try { v = m.getString(k); } catch (Throwable ignored) {}
+                if (v != null && !v.trim().isEmpty()
+                        && !metaTextCandidates.contains(v))
+                    metaTextCandidates.add(v);
+            }
+            Diag.lyricFieldNames = "meta: " + names.toString().trim()
+                    + " | " + Diag.lyricFieldNames;
+        } catch (Throwable ignored) {}
         album = firstNonEmpty(
                 m.getString(MediaMetadata.METADATA_KEY_ALBUM), "");
         durationMs = m.getLong(MediaMetadata.METADATA_KEY_DURATION);
@@ -313,6 +333,19 @@ public final class MusicController {
                 noti != null ? noti[1] : null,
                 noti != null ? noti[2] : null,
                 title, artist, album);
+        if (lyric == null) {
+            // v2.24 deep scan: all notification extras text, then
+            // all metadata string values (echo-filtered inside)
+            lyric = MusicState.pickLyricFromCandidates(
+                    NaviNotificationListener.notificationAllTextFor(
+                            controller != null
+                                    ? controller.getPackageName() : null),
+                    title, artist, album);
+        }
+        if (lyric == null) {
+            lyric = MusicState.pickLyricFromCandidates(
+                    metaTextCandidates, title, artist, album);
+        }
         if (lyric == null && titleLyric != null)
             lyric = MusicState.cleanLyric(titleLyric, title, artist,
                     album);

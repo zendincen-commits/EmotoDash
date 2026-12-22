@@ -178,6 +178,18 @@ public final class Prefs {
         get(c).edit().putBoolean("music_wave_perimeter", on).apply();
     }
 
+
+    /** v2.24 left-column / arc module multi-select mask
+     *  (DashMath.MOD_* bits). Default all on = previous look. */
+    public static int moduleMask(Context c) {
+        return get(c).getInt("module_mask", DashMath.MODULE_ALL)
+                & DashMath.MODULE_ALL;
+    }
+    public static void setModuleMask(Context c, int mask) {
+        get(c).edit().putInt("module_mask",
+                mask & DashMath.MODULE_ALL).apply();
+    }
+
     /** v2.8: one-time minimal-tier gesture hint (tap blank cycles
      *  tiers, double-tap peeks the dock, long-press essential module
      *  starts demo). Shown once, never nagged again. */
