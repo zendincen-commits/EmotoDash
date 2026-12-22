@@ -227,7 +227,17 @@ public class MainActivity extends Activity implements Engine.Listener, MapPane.H
             boolean throttled = stationarySinceMs != 0
                     && System.currentTimeMillis() - stationarySinceMs > 30000
                     && (frameTimeNanos / 16666666L) % 3 != 0;
-            if (!throttled) feedDash(frameTimeNanos);
+            // v2.19 demo fix: sample the demo profile FIRST, before
+            // the display smoothing/digit, so every surface (pure
+            // dash, cabin, scatter, music pill) shows the simulated
+            // speed this frame. Before, feedDash ran first and its
+            // demo branch never set dashView.speedDigit, so the pure
+            // dashboard digit stayed at the parked 0 all demo long.
+            if (demoMode) {
+                double tSec = (System.currentTimeMillis() - demoStartMs) / 1000.0;
+                float[] d = DashMath.demoAt(tSec);
+                demoSpeedKmh = d[0]; demoLeanDeg = d[1];
+            }
             // v2.17: lead-predicted speed (GPS lag compensation +
             // between-fix extrapolation), frame-rate-safe smoothing
             // with the sensitivity-chosen tau. Parked target is 0.
@@ -243,8 +253,12 @@ public class MainActivity extends Activity implements Engine.Listener, MapPane.H
             if (Math.abs(diff) < 0.05f
                     || (target == 0f && displaySpeedKmh < 0.6f))
                 displaySpeedKmh = target;
+            // demo is a clean simulated source: don't let poor real
+            // GPS accuracy widen the digit hysteresis during demo
             speedDigit = speedDigitStabilizer.update(displaySpeedKmh,
-                    System.currentTimeMillis(), engine.accuracyM);
+                    System.currentTimeMillis(),
+                    demoMode ? 5f : engine.accuracyM);
+            if (!throttled) feedDash(frameTimeNanos);
             if (demoMode && demoInMap && mapPane != null) {
                 double tSec = (System.currentTimeMillis() - demoStartMs) / 1000.0;
                 double[] tr = DashMath.demoTrackAt(tSec, demoBaseLat, demoBaseLon);
@@ -295,6 +309,7 @@ public class MainActivity extends Activity implements Engine.Listener, MapPane.H
             float[] d = DashMath.demoAt(tSec);
             demoSpeedKmh = d[0]; demoLeanDeg = d[1];
             dashView.targetSpeedKmh = d[0];
+            dashView.speedDigit = speedDigit; // v2.19: was missing -> digit stuck at 0
             dashView.leanDeg = d[1]; dashView.pitchDeg = d[2];
             dashView.leanValid = true;
             dashView.accelOverride = d[3];
@@ -425,6 +440,11 @@ public class MainActivity extends Activity implements Engine.Listener, MapPane.H
         layoutState.beginDemo();
         demoMode = true;
         demoStartMs = System.currentTimeMillis();
+        // v2.19: clean demo launch from 0, digit follows demo curve
+        demoSpeedKmh = 0f; demoLeanDeg = 0f;
+        displaySpeedKmh = 0f;
+        speedDigitStabilizer.reset();
+        speedDigit = 0;
         // v2.5: demo runs on whichever page you start it from. On the
         // map page the cabin + self marker + camera follow a simulated
         // track; on the pure page it behaves as before.
@@ -457,6 +477,12 @@ public class MainActivity extends Activity implements Engine.Listener, MapPane.H
     private void stopDemo() {
         if (!demoMode) return;
         demoMode = false;
+        // v2.19: snap straight back to the real (parked = 0) speed,
+        // no demo residue rate-limiting down on any surface
+        demoSpeedKmh = 0f; demoLeanDeg = 0f;
+        displaySpeedKmh = engine.displaySpeedKmh();
+        speedDigitStabilizer.reset();
+        speedDigit = Math.round(displaySpeedKmh);
         if (demoInMap && mapPane != null) mapPane.clearDemo();
         demoInMap = false;
         if (demoBanner != null) demoBanner.setVisibility(View.GONE);

@@ -215,5 +215,13 @@ public final class SpeedFusion {
         }
 
         public int shown() { return Math.max(0, shown); }
+
+        /** v2.19: forget the shown digit (demo start/stop) so the
+         *  next update snaps straight to the new source instead of
+         *  rate-limiting down from a stale demo/real value. */
+        public void reset() {
+            shown = -1; candidate = -1;
+            candidateSinceMs = 0; lastSwitchMs = 0;
+        }
     }
 }

@@ -1,7 +1,8 @@
 import com.xiaonongxingchen.emotodash.DashMath;
+import com.xiaonongxingchen.emotodash.Sensitivity;
 import com.xiaonongxingchen.emotodash.SpeedFusion;
 
-/** Desktop JVM checks for v2.18 IMU-led fusion.
+/** Desktop JVM checks for v2.18 IMU-led fusion + v2.19 demo chain.
  *  javac -encoding UTF-8 -d /tmp/tm \
  *    app/src/main/java/com/xiaonongxingchen/emotodash/DashMath.java \
  *    app/src/main/java/com/xiaonongxingchen/emotodash/Sensitivity.java \
@@ -141,6 +142,47 @@ public class SpeedFusionTest {
             hard = DashMath.envelopeStep(hard, 0.1f, -15f, 1f / 60f, 0.5f);
         }
         ok(light > hard, "light-brake afterglow outlives hard brake");
+
+        // ---- v2.19 demo display chain: demoAt -> display smoothing
+        // -> digit, exactly as MainActivity's frame loop now wires it.
+        // Regression: pure-dash demo digit stayed at parked 0 because
+        // the demo branch never fed the digit. Real state parked (0)
+        // the whole time; demo must still move, exit must return to 0.
+        {
+            SpeedFusion.Digit dd = new SpeedFusion.Digit();
+            dd.reset(); // startDemo
+            float disp = 0f;
+            float tau = Sensitivity.speedTau(75) * 0.45f;
+            int[] atSec = new int[31];
+            for (int frame = 0; frame <= 30 * 60; frame++) {
+                double tSec = frame / 60.0;
+                float target = DashMath.demoAt(tSec)[0];
+                float diff = target - disp;
+                float tt = (target == 0f && disp < 10f) ? tau * 0.55f : tau;
+                disp += diff * DashMath.smoothAlpha(1f / 60f, tt);
+                if (Math.abs(diff) < 0.05f
+                        || (target == 0f && disp < 0.6f)) disp = target;
+                int digit = dd.update(disp, frame * 16L, 5f);
+                if (frame % 60 == 0) atSec[frame / 60] = digit;
+            }
+            ok(atSec[0] == 0, "demo launches from 0");
+            ok(atSec[3] > 30, "demo accelerating digit moves: " + atSec[3]);
+            ok(atSec[5] > 55, "demo launch end near 66: " + atSec[5]);
+            ok(atSec[8] > 55, "demo cruise digit: " + atSec[8]);
+            ok(atSec[13] > 42 && atSec[13] < atSec[11],
+                    "demo light brake sheds speed: " + atSec[11] + "->" + atSec[13]);
+            ok(atSec[17] > 60, "demo re-accelerate: " + atSec[17]);
+            ok(atSec[20] < 30, "demo hard brake: " + atSec[20]);
+            ok(atSec[25] > 45, "demo accelerate again: " + atSec[25]);
+            ok(atSec[30] < 5, "demo rolls to stop: " + atSec[30]);
+            // exit demo while digit high -> snap back to real parked 0
+            SpeedFusion.Digit dx = new SpeedFusion.Digit();
+            dx.update(66f, 0, 5f);
+            for (int i = 1; i <= 60; i++) dx.update(66f, i * 16L, 5f);
+            ok(dx.shown() == 66, "pre-exit digit high");
+            dx.reset(); // stopDemo
+            ok(dx.update(0f, 2000, 30f) == 0, "exit demo returns to 0 at once");
+        }
 
         System.out.println("SpeedFusionTest OK (" + checks + " checks)");
     }
