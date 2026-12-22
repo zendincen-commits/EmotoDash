@@ -839,8 +839,10 @@ public final class DashMath {
         out[PL_DATA_L] = dataL; out[PL_DATA_R] = dataR;
         out[PL_DATA_T] = st + 10f * s; out[PL_DATA_B] = st + ah - 10f * s;
         out[PL_CURVE_L] = curveL; out[PL_CURVE_R] = curveR;
-        out[PL_CURVE_T] = st + ah * 0.34f;
-        out[PL_CURVE_B] = st + ah * 0.66f;
+        // v2.26: band symmetric about the vertical centre so the
+        // baseline (band middle) sits exactly mid-screen
+        out[PL_CURVE_T] = st + ah * 0.30f;
+        out[PL_CURVE_B] = st + ah * 0.70f;
         out[PL_BOTTOM_Y] = bottomY;
         return out;
     }
@@ -1168,19 +1170,49 @@ public final class DashMath {
                 gap, groupTop};
     }
 
-    /** v2.24 icon nav rail rect: flush against the far-left edge
-     *  (no floating margin), full height. Returns {l,t,r,b} px.
-     *  The cutout inset shifts it right only when the physical
-     *  cutout actually occupies the edge. */
+    /** v2.26 icon nav rail rect: TRULY flush against the far-left
+     *  screen edge (x = 0, no gap — the cutout inset no longer
+     *  pushes it right; the icon group is vertically centred so
+     *  a corner punch-hole never covers an icon), full height.
+     *  Returns {l,t,r,b} px. */
     public static float[] navRailRect(float safeL, float safeT,
                                       float safeB, float h,
                                       float density) {
         float dp = clamp(finiteOr(density, 2f), 0.75f, 4f);
-        float l = Math.max(0f, finiteOr(safeL, 0f));
-        float t = Math.max(0f, finiteOr(safeT, 0f));
-        float b = Math.max(t, finiteOr(h, 0f)
-                - Math.max(0f, finiteOr(safeB, 0f)));
-        return new float[]{l, t, l + 58f * dp, b};
+        float t = 0f;
+        float b = Math.max(0f, finiteOr(h, 0f));
+        return new float[]{0f, t, 58f * dp, b};
+    }
+
+    /** v2.26 nav-rail icon fit: item size (px) so the whole icon
+     *  group fits the screen height and can centre vertically
+     *  with equal top/bottom space (previously fixed 44dp items
+     *  overflowed the bottom on the user's phone). Items shrink
+     *  below 44dp when many; gap shrinks first. Returns
+     *  {itemPx, gapPx, groupHeightPx}. */
+    public static float[] navRailFit(float hPx, float density,
+                                     int count) {
+        float dp = clamp(finiteOr(density, 2f), 0.75f, 4f);
+        float h = Math.max(120f * dp, finiteOr(hPx, 360f * dp));
+        int n = Math.max(1, count);
+        float avail = h - 16f * dp;
+        float gap = 5f * dp;
+        float item = Math.min(44f * dp, (avail - gap * (n - 1)) / n);
+        if (item < 30f * dp) { // squeeze gaps before tiny icons
+            gap = Math.max(2f * dp, (avail - 30f * dp * n)
+                    / Math.max(1, n - 1));
+            item = Math.min(44f * dp, (avail - gap * (n - 1)) / n);
+        }
+        item = Math.max(22f * dp, item);
+        float group = item * n + gap * (n - 1);
+        return new float[]{item, gap, group};
+    }
+
+    /** v2.26 speed-curve baseline Y: exactly the band middle
+     *  (= screen vertical centre); curve rises above it, the
+     *  speed label sits just below. */
+    public static float speedBaselineCenterY(float top, float bot) {
+        return (finiteOr(top, 0f) + finiteOr(bot, 0f)) / 2f;
     }
 
     /** Side-card column layout (v2.10): three cards per side with a
@@ -1295,7 +1327,7 @@ public final class DashMath {
 
         // v2.24 persistent 纯仪表 button, bottom-left, always
         // findable (user nearly could not get back to pure dash).
-        float pureW = 88f * dp, pureH = 42f * dp;
+        float pureW = 76f * dp, pureH = 36f * dp; // v2.26 smaller
         setRect(c, CH_PUREBTN, marginL, dockTop - pureH,
                 marginL + pureW, dockTop);
 

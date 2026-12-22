@@ -3,8 +3,6 @@ package com.xiaonongxingchen.emotodash;
 import android.graphics.Canvas;
 import android.graphics.Paint;
 import android.graphics.Path;
-import android.graphics.RadialGradient;
-import android.graphics.Shader;
 
 /**
  * v2.25 music effects from the user's video reference, shared by
@@ -12,9 +10,10 @@ import android.graphics.Shader;
  *  - wave-hill progress: a thin line with soft filled hill bumps
  *    above it, main bump riding the playhead (default style);
  *  - wave-hill border: the same hill language around all four
- *    edges (rounded corners) or the bottom edge only;
- *  - crystal bead ring: translucent gradient beads (one gold)
- *    slowly rotating around the album art.
+ *    edges (rounded corners) or the bottom edge only.
+ *  v2.26: bead ring removed per user; border waves hug the
+ *  very screen edge (centreline at/off edge, only the inner
+ *  swell visible) with bigger amplitude, scaled by 音波灵敏度.
  * All playback-state animation, no audio sampling. Colours are
  * sampled from the album art (waveColor) by the caller.
  */
@@ -23,15 +22,10 @@ public final class MusicFx {
 
     // ids live in MusicState (pure, desktop-tested); aliases here
     public static final int FX_OCEAN = MusicState.FX_OCEAN,
-            FX_HILL = MusicState.FX_HILL, FX_BEADS = MusicState.FX_BEADS,
-            FX_OCEAN_BEADS = MusicState.FX_OCEAN_BEADS,
+            FX_HILL = MusicState.FX_HILL,
             FX_OFF = MusicState.FX_OFF;
     public static final int PROG_HILL = MusicState.PROG_HILL,
             PROG_STRAIGHT = MusicState.PROG_STRAIGHT;
-
-    public static boolean beadsOn(int borderEffect) {
-        return MusicState.beadsOn(borderEffect);
-    }
 
     private static int a(int color, float alpha01) {
         int base = (color >>> 24) & 0xFF;
@@ -49,8 +43,16 @@ public final class MusicFx {
             Paint stroke, float barL, float barR, float progY,
             float frac, float tSec, float amp, float s,
             int waveColor, float alpha) {
+        drawHillProgress(cv, fill, stroke, barL, barR, progY, frac,
+                tSec, amp, s, waveColor, alpha, 1.59f);
+    }
+
+    public static void drawHillProgress(Canvas cv, Paint fill,
+            Paint stroke, float barL, float barR, float progY,
+            float frac, float tSec, float amp, float s,
+            int waveColor, float alpha, float sensScale) {
         float f = frac < 0f ? 0f : Math.min(1f, frac);
-        float hillMax = 17f * s;
+        float hillMax = (13f + 7f * sensScale) * s;
         int n = 120;
         // filled silhouette (whole bar, faint) then played part
         for (int pass = 0; pass < 2; pass++) {
@@ -63,7 +65,7 @@ public final class MusicFx {
                 float x = barL + (barR - barL) * x01;
                 if (x > xEnd) x = xEnd;
                 float y = progY - MusicState.hillHeight(
-                        x01, f, tSec, amp) * hillMax;
+                        x01, f, tSec, amp, sensScale) * hillMax;
                 hill.lineTo(x, y);
                 if (x >= xEnd) break;
             }
@@ -93,7 +95,7 @@ public final class MusicFx {
                 float x = barL + (barR - barL) * x01;
                 if (x > xEnd) x = xEnd;
                 float y = progY - MusicState.hillHeight(
-                        x01, f, tSec, amp) * hillMax;
+                        x01, f, tSec, amp, sensScale) * hillMax;
                 if (i == 0) crest.moveTo(x, y); else crest.lineTo(x, y);
                 if (x >= xEnd) break;
             }
@@ -124,15 +126,27 @@ public final class MusicFx {
     public static void drawHillBorder(Canvas cv, Paint fill,
             Paint stroke, int w, int h, float tSec, float amp,
             float s, int waveColor, float alpha, boolean perimeter) {
+        drawHillBorder(cv, fill, stroke, w, h, tSec, amp, s,
+                waveColor, alpha, perimeter, 1.59f);
+    }
+
+    public static void drawHillBorder(Canvas cv, Paint fill,
+            Paint stroke, int w, int h, float tSec, float amp,
+            float s, int waveColor, float alpha, boolean perimeter,
+            float sensScale) {
         if (!perimeter) {
-            drawHillProgress(cv, fill, stroke, 16f * s, w - 16f * s,
-                    h - 12f * s, 1f, tSec, amp, s, waveColor,
-                    alpha * 0.9f);
+            // bottom edge: baseline at/below the screen edge,
+            // only the hill swell shows inside
+            drawHillProgress(cv, fill, stroke, 0f, w,
+                    h + 4f * s, 1f, tSec, amp, s, waveColor,
+                    alpha * 0.95f, sensScale);
             return;
         }
-        float inset = 11f * s;
-        float cornerR = Math.max(16f * s, 56f * s - inset);
-        float hillMax = 15f * s;
+        // v2.26: edge line OFF-screen, hills swell inward from
+        // the very edge; bigger amplitude per user
+        float inset = -12f * s;
+        float cornerR = 64f * s;
+        float hillMax = (16f + 14f * sensScale) * s;
         int n = 380;
         float[][] base = new float[n + 1][];
         float[][] crest = new float[n + 1][];
@@ -192,46 +206,4 @@ public final class MusicFx {
         stroke.setShadowLayer(0f, 0f, 0f, 0);
     }
 
-    /**
-     * Crystal bead ring around the album art: translucent beads
-     * with radial-gradient shading + specular highlight, one
-     * small gold bead, slowly rotating while playing (caller
-     * advances angleDeg only when playing).
-     */
-    public static void drawBeadRing(Canvas cv, Paint fill,
-            Paint stroke, float cx, float cy, float ringR,
-            float beadR, float angleDeg, int waveColor, float alpha) {
-        // faint string through the beads
-        stroke.setStyle(Paint.Style.STROKE);
-        stroke.setStrokeWidth(Math.max(1f, beadR * 0.07f));
-        stroke.setColor(a(0xFFFFFFFF, alpha * 0.35f));
-        cv.drawCircle(cx, cy, ringR, stroke);
-        for (int i = 0; i < MusicState.BEAD_COUNT; i++) {
-            float[] c = MusicState.beadCenter(i, cx, cy, ringR,
-                    angleDeg);
-            float r = beadR * MusicState.beadRadiusScale(i);
-            int base = MusicState.beadColor(i, waveColor);
-            int hi = MusicState.lightenColor(base, 0.75f);
-            int lo = MusicState.lerpColor(base, 0xFF2A2438, 0.45f);
-            fill.setStyle(Paint.Style.FILL);
-            fill.setShader(new RadialGradient(
-                    c[0] - r * 0.38f, c[1] - r * 0.42f, r * 1.55f,
-                    new int[]{a(hi, alpha), a(base, alpha * 0.92f),
-                            a(lo, alpha * 0.95f)},
-                    new float[]{0f, 0.55f, 1f},
-                    Shader.TileMode.CLAMP));
-            cv.drawCircle(c[0], c[1], r, fill);
-            fill.setShader(null);
-            // specular window highlight (crystal look)
-            fill.setColor(a(0xFFFFFFFF, alpha * 0.85f));
-            cv.drawCircle(c[0] - r * 0.36f, c[1] - r * 0.44f,
-                    r * 0.20f, fill);
-            fill.setColor(a(0xFFFFFFFF, alpha * 0.45f));
-            cv.drawCircle(c[0] + r * 0.30f, c[1] + r * 0.38f,
-                    r * 0.11f, fill);
-            stroke.setStrokeWidth(Math.max(1f, r * 0.05f));
-            stroke.setColor(a(0xFFFFFFFF, alpha * 0.30f));
-            cv.drawCircle(c[0], c[1], r, stroke);
-        }
-    }
 }

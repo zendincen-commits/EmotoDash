@@ -247,16 +247,23 @@ public class SettingsActivity extends Activity {
         card.addView(Ui.divider(this));
         // v2.25 music border effect + range + progress style
         card.addView(segmentedRow("音乐边框特效",
-                "音乐页边框效果：海浪层层 / 波浪山丘（细线隆起波包）/ 水晶珠串绕专辑图旋转 / 海浪加珠串 / 关",
-                new String[]{"海浪", "山丘", "珠串", "海浪+珠串", "关"},
-                Prefs.musicBorderEffect(this),
-                idx -> Prefs.setMusicBorderEffect(this, idx)));
+                "贴屏幕最边缘的音波：海浪层层 / 波浪山丘（细线隆起波包）/ 关；屏内只看到波的起伏",
+                new String[]{"海浪", "山丘", "关"},
+                Prefs.musicBorderEffect(this) == 4 ? 2
+                        : Prefs.musicBorderEffect(this),
+                idx -> Prefs.setMusicBorderEffect(this,
+                        idx == 2 ? 4 : idx)));
         card.addView(Ui.divider(this));
         card.addView(segmentedRow("音乐波纹范围",
-                "边框特效的范围：绕四周一圈，或只要最下方一条（珠串在专辑图四周，不受此项影响）",
+                "边框特效的范围：绕四周一圈，或只要最下方一条",
                 new String[]{"四周", "仅下方"},
                 Prefs.musicWavePerimeter(this) ? 0 : 1,
                 idx -> Prefs.setMusicWavePerimeter(this, idx == 0)));
+        card.addView(Ui.divider(this));
+        card.addView(sliderRow(Icons.BOLT, "音波灵敏度",
+                "边缘音波与进度条山丘的波幅/律动强度，越大起伏越明显",
+                0, 100, 5, Prefs.musicWaveSens(this), "",
+                v -> Prefs.setMusicWaveSens(this, v)));
         card.addView(Ui.divider(this));
         card.addView(segmentedRow("音乐进度条",
                 "波浪山丘：细线带隆起波包随播放移动（默认）；普通直条：原来的直进度条",

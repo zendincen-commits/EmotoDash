@@ -936,7 +936,15 @@ public class DashMathTest {
                 && Math.abs(rr[2] - 58 * 2.2f) < 0.01f,
                 "rail flush left, full height");
         float[] rrc = DashMath.navRailRect(90, 0, 0, 930, 2.2f);
-        ok(rrc[0] == 90, "rail respects cutout inset only");
+        ok(rrc[0] == 0, "v2.26 rail flush x=0 even with cutout inset");
+        // v2.26 icon fit: 10 icons on 930px @2.6 density fit+centre
+        float[] fit10 = DashMath.navRailFit(930, 2.6f, 10);
+        ok(fit10[2] <= 930 - 16 * 2.6f + 0.01f,
+                "10 rail icons fit screen height, no overflow");
+        ok(fit10[0] < 44 * 2.6f, "icons shrink to fit");
+        float[] fit7 = DashMath.navRailFit(930, 2.6f, 7);
+        ok(Math.abs(fit7[0] - 44 * 2.6f) < 0.01f
+                && fit7[2] < 930, "7 icons full size, centred group");
         // map chrome v2.24: pure button present bottom-left,
         // no dock rect, modules use freed bottom space
         DashMath.MapChrome mc24 = DashMath.mapChromeLayout(
@@ -968,6 +976,10 @@ public class DashMathTest {
         ok(Math.abs((plb[DashMath.PL_CURVE_T]
                         + plb[DashMath.PL_CURVE_B]) / 2f - 465f) < 2f,
                 "speed curve band vertically centred");
+        ok(Math.abs(DashMath.speedBaselineCenterY(
+                        plb[DashMath.PL_CURVE_T],
+                        plb[DashMath.PL_CURVE_B]) - 465f) < 2f,
+                "v2.26 baseline exactly at vertical centre");
 
         System.out.println("DashMathTest OK (" + checks + " checks)");
     }

@@ -56,7 +56,7 @@ public class MainActivity extends Activity implements Engine.Listener, MapPane.H
     // the far-left edge (swipe right / tap edge zone) or by
     // double-tap peek on the map minimal tier. Icons only.
     private android.widget.ScrollView navRail;
-    private android.widget.Button pureBtn, mapBtn; // v2.24 mode buttons
+    private android.widget.Button pureBtn; // v2.24 map-page mode button
     private LinearLayout navContent;
     private View navRecItem, navStopItem;
     private int navModeBuilt = -1;
@@ -609,6 +609,8 @@ public class MainActivity extends Activity implements Engine.Listener, MapPane.H
         musicView.waveColorTarget = musicController.waveColor;
         musicView.progressStyle = Prefs.musicProgressStyle(this);
         musicView.borderEffect = Prefs.musicBorderEffect(this);
+        musicView.waveSens = MusicState.waveSensScale(
+                Prefs.musicWaveSens(this));
         musicView.advance(frameNs);
         if (speedPill != null) {
             speedPill.speedKmh = displaySpeedKmh;
@@ -693,6 +695,8 @@ public class MainActivity extends Activity implements Engine.Listener, MapPane.H
         musicFullView.wavePerimeter = Prefs.musicWavePerimeter(this);
         musicFullView.progressStyle = Prefs.musicProgressStyle(this);
         musicFullView.borderEffect = Prefs.musicBorderEffect(this);
+        musicFullView.waveSens = MusicState.waveSensScale(
+                Prefs.musicWaveSens(this));
         musicFullView.speedKmh = displaySpeedKmh;
         musicFullView.speedDigit = speedDigit;
         musicFullView.mph = Prefs.useMph(this);
@@ -759,6 +763,8 @@ public class MainActivity extends Activity implements Engine.Listener, MapPane.H
         refreshNavRail(false);
         updateStyleChips();
         updateRecButtons();
+        if (rootFrame != null && rootFrame.getHeight() > 0)
+            fitNavRailIcons(rootFrame.getHeight());
     }
 
     /** v2.23 nav-rail style icons: direct pick, highlight follows. */
@@ -1175,10 +1181,12 @@ public class MainActivity extends Activity implements Engine.Listener, MapPane.H
             float[] rr = DashMath.navRailRect(safeL, safeT, safeB, h,
                     getResources().getDisplayMetrics().density);
             lp.width = Math.round(rr[2] - rr[0]);
-            lp.leftMargin = Math.round(rr[0]);
-            lp.topMargin = Math.round(rr[1]);
-            lp.bottomMargin = Math.max(0, h - Math.round(rr[3]));
+            lp.leftMargin = 0; // v2.26 truly flush, no gap
+            lp.topMargin = 0;
+            lp.bottomMargin = 0;
+            lp.height = h;
             navRail.setLayoutParams(lp);
+            fitNavRailIcons(h);
         }
         if (menuHint != null) {
             FrameLayout.LayoutParams lp =
@@ -1255,9 +1263,10 @@ public class MainActivity extends Activity implements Engine.Listener, MapPane.H
             }
             demoBanner.setLayoutParams(lp);
         }
-        // v2.24 persistent mode buttons: 纯仪表 on the map page
-        // (chrome slot, bottom-left), 地图仪表 on the pure page
-        // (bottom-right pill). Hidden in 全隐 / demo / music page.
+        // v2.24 persistent 纯仪表 button on the map page (chrome
+        // slot, bottom-left), shrunk/low-key in v2.26. The pure
+        // page's green 地图仪表 pill was removed per user (nav
+        // rail map icon returns). Hidden in 全隐/demo/music.
         if (pureBtn != null) {
             float[] pr = chrome.r[DashMath.CH_PUREBTN];
             FrameLayout.LayoutParams lp =
@@ -1272,35 +1281,19 @@ public class MainActivity extends Activity implements Engine.Listener, MapPane.H
             pureBtn.setVisibility(show ? View.VISIBLE : View.GONE);
             if (show) pureBtn.bringToFront();
         }
-        if (mapBtn != null) {
-            FrameLayout.LayoutParams lp =
-                    (FrameLayout.LayoutParams) mapBtn.getLayoutParams();
-            lp.rightMargin = safeR + Ui.dp(this, 14);
-            lp.bottomMargin = safeB + Ui.dp(this, 14);
-            mapBtn.setLayoutParams(lp);
-            boolean show = !mapMode && !demoMode && !fullMusicOpen;
-            mapBtn.setVisibility(show ? View.VISIBLE : View.GONE);
-            if (show) mapBtn.bringToFront();
-        }
         if (navRail != null && navRail.getVisibility() == View.VISIBLE)
             navRail.bringToFront();
     }
 
     private android.widget.Button modeButton(String label) {
+        // v2.26: small low-key glass pill (was a big green block)
         android.widget.Button b = new android.widget.Button(this);
         b.setText(label);
-        b.setTextSize(14.5f);
-        b.setTextColor(0xFF06231A);
+        b.setTextSize(13f);
+        b.setTextColor(Ui.ACCENT);
         b.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
-        android.graphics.drawable.GradientDrawable d =
-                new android.graphics.drawable.GradientDrawable(
-                        android.graphics.drawable.GradientDrawable
-                                .Orientation.TOP_BOTTOM,
-                        new int[]{Ui.lighten(Ui.ACCENT, 0.18f),
-                                Ui.ACCENT});
-        d.setCornerRadius(Ui.dp(this, 21));
-        b.setBackground(Ui.pressable(this, 21, d));
-        b.setElevation(Ui.dp(this, 18));
+        b.setBackground(Ui.pressable(this, 17, Ui.glass(this, 17)));
+        b.setElevation(Ui.dp(this, 12));
         b.setVisibility(View.GONE);
         return b;
     }
@@ -1320,21 +1313,10 @@ public class MainActivity extends Activity implements Engine.Listener, MapPane.H
         pureBtn = modeButton("纯仪表");
         pureBtn.setOnClickListener(v -> applyDashMode(1, true));
         FrameLayout.LayoutParams pbLp =
-                new FrameLayout.LayoutParams(Ui.dp(this, 88),
-                        Ui.dp(this, 42));
+                new FrameLayout.LayoutParams(Ui.dp(this, 76),
+                        Ui.dp(this, 36));
         pbLp.gravity = Gravity.TOP | Gravity.START;
         rootFrame.addView(pureBtn, pbLp);
-        mapBtn = modeButton("地图仪表");
-        mapBtn.setOnClickListener(v -> {
-            stopDemo();
-            applyDashMode(0, true);
-        });
-        FrameLayout.LayoutParams mbLp =
-                new FrameLayout.LayoutParams(Ui.dp(this, 96),
-                        Ui.dp(this, 42));
-        mbLp.gravity = Gravity.BOTTOM | Gravity.END;
-        rootFrame.addView(mapBtn, mbLp);
-
         // v2.23: no handle/strip at all when the rail is retracted.
     }
 
@@ -2028,11 +2010,12 @@ public class MainActivity extends Activity implements Engine.Listener, MapPane.H
             navRail.setElevation(Ui.dp(this, 26));
         navContent = new LinearLayout(this);
         navContent.setOrientation(LinearLayout.VERTICAL);
-        navContent.setGravity(Gravity.CENTER_HORIZONTAL);
-        navContent.setPadding(Ui.dp(this, 6), Ui.dp(this, 14),
-                Ui.dp(this, 6), Ui.dp(this, 14));
+        navContent.setGravity(Gravity.CENTER);
+        navContent.setPadding(Ui.dp(this, 6), Ui.dp(this, 8),
+                Ui.dp(this, 6), Ui.dp(this, 8));
+        navRail.setFillViewport(true);
         navRail.addView(navContent,
-                new android.widget.ScrollView.LayoutParams(-1, -2));
+                new android.widget.ScrollView.LayoutParams(-1, -1));
         // v2.24: flush against the far-left edge, full height
         FrameLayout.LayoutParams lp =
                 new FrameLayout.LayoutParams(Ui.dp(this, 58), -1);
@@ -2086,6 +2069,38 @@ public class MainActivity extends Activity implements Engine.Listener, MapPane.H
         if (navContent.getChildCount() > 0)
             lp.topMargin = Ui.dp(this, 5);
         navContent.addView(item, lp);
+    }
+
+    /** v2.26: size rail icons so the whole group fits the
+     *  screen height and centres vertically (equal top/bottom
+     *  space, nothing overflowing). Re-run on layout + rebuild. */
+    private void fitNavRailIcons(int hPx) {
+        if (navContent == null || hPx <= 0) return;
+        int n = navContent.getChildCount();
+        if (n == 0) return;
+        float density = getResources().getDisplayMetrics().density;
+        float[] fit = DashMath.navRailFit(hPx, density, n);
+        int item = Math.round(fit[0]);
+        int gap = Math.round(fit[1]);
+        navContent.setMinimumHeight(hPx);
+        for (int i = 0; i < n; i++) {
+            View child = navContent.getChildAt(i);
+            LinearLayout.LayoutParams lp =
+                    (LinearLayout.LayoutParams) child.getLayoutParams();
+            lp.width = Math.round(46f * density);
+            lp.height = item;
+            lp.topMargin = i == 0 ? 0 : gap;
+            child.setLayoutParams(lp);
+            if (child instanceof FrameLayout
+                    && ((FrameLayout) child).getChildCount() > 0) {
+                View iv = ((FrameLayout) child).getChildAt(0);
+                FrameLayout.LayoutParams ivLp =
+                        (FrameLayout.LayoutParams) iv.getLayoutParams();
+                int icon = Math.round(item * 0.68f);
+                ivLp.width = icon; ivLp.height = icon;
+                iv.setLayoutParams(ivLp);
+            }
+        }
     }
 
     /** Icon-only rail entry: no text label; long-press toasts

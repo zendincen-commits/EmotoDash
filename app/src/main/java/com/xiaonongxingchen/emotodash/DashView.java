@@ -1715,10 +1715,11 @@ public class DashView extends View {
         float x1 = lay[DashMath.PL_CURVE_R];
         float top = lay[DashMath.PL_CURVE_T];
         float bot = lay[DashMath.PL_CURVE_B];
-        // v2.24: curve group vertically centred; current speed
-        // labelled just BELOW the baseline (user request)
-        float amp = Math.max(30f * s, (bot - top) * 0.66f);
-        float baseY = (top + bot) / 2f + amp / 2f - 8f * s;
+        // v2.26: baseline EXACTLY at the vertical centre (the
+        // v2.24 formula put it below centre, so parked it read
+        // off-centre); curve rises above, speed label just below
+        float baseY = DashMath.speedBaselineCenterY(top, bot);
+        float amp = Math.max(30f * s, (bot - top) * 0.42f);
         float maxV = Math.max(60f, maxKmh);
         // the baseline itself: theme-tinted, end ticks, soft glow
         stroke.setStyle(Paint.Style.STROKE);

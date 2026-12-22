@@ -189,16 +189,28 @@ public final class Prefs {
                 .apply();
     }
 
-    /** v2.25 music border effect: 0 = ocean layers (default),
-     *  1 = wave hills, 2 = crystal bead ring, 3 = ocean + beads,
-     *  4 = off. Range （四周/仅下方） is musicWavePerimeter. */
+    /** v2.26 music border effect: 0 = ocean layers (default),
+     *  1 = wave hills, 4 = off. Bead ring removed per user;
+     *  stored v2.25 bead values (2/3) migrate to ocean.
+     *  Range is musicWavePerimeter. */
     public static int musicBorderEffect(Context c) {
         int v = get(c).getInt("music_border_effect", 0);
-        return v < 0 || v > 4 ? 0 : v;
+        return v == 1 || v == 4 ? v : 0;
     }
     public static void setMusicBorderEffect(Context c, int v) {
         get(c).edit().putInt("music_border_effect",
-                v < 0 || v > 4 ? 0 : v).apply();
+                v == 1 || v == 4 ? v : 0).apply();
+    }
+
+    /** v2.26 音波灵敏度 0..100, default 75 (lively): scales
+     *  edge-wave amplitude/motion + hill-progress pulsing. */
+    public static int musicWaveSens(Context c) {
+        int v = get(c).getInt("music_wave_sens", 75);
+        return v < 0 ? 0 : Math.min(v, 100);
+    }
+    public static void setMusicWaveSens(Context c, int v) {
+        get(c).edit().putInt("music_wave_sens",
+                v < 0 ? 0 : Math.min(v, 100)).apply();
     }
 
 

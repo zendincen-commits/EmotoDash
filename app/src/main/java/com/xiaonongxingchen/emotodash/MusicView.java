@@ -51,7 +51,7 @@ public class MusicView extends View {
     /** v2.25: MusicFx.PROG_* / FX_* (mini panel: bottom range). */
     public int progressStyle = MusicFx.PROG_HILL;
     public int borderEffect = MusicFx.FX_OCEAN;
-    private float beadAngle;
+    public float waveSens = 1.59f; // v2.26 音波灵敏度 scale
     private int waveColor = MusicState.WAVE_FALLBACK;
 
     private final Paint fill = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -89,7 +89,6 @@ public class MusicView extends View {
         lastNs = frameNs;
         dt = DashMath.clamp(dt, 0.001f, 0.05f);
         if (playing) artAngle = (artAngle + dt * 14f) % 360f;
-        if (playing) beadAngle = (beadAngle + dt * 9f) % 360f;
         if (lyricAlpha < 1f)
             lyricAlpha = Math.min(1f, lyricAlpha + dt * 3.2f);
         if (pressScale < 1f)
@@ -105,18 +104,17 @@ public class MusicView extends View {
                     : Math.max(bt, bigT - dt / 0.32f);
     }
 
-    /** v2.25 mini-panel border effect (bottom range): ocean
-     *  layers / wave hills / beads-only / off. */
+    /** v2.26 mini-panel border effect (bottom range): ocean
+     *  layers / wave hills / off, hugging the panel bottom edge. */
     void drawBorderFx(Canvas cv, int w, int h, float pad, float s,
                       float alpha) {
-        if (borderEffect == MusicFx.FX_OFF
-                || borderEffect == MusicFx.FX_BEADS) return;
+        if (borderEffect == MusicFx.FX_OFF) return;
         if (borderEffect == MusicFx.FX_HILL) {
             MusicFx.drawHillBorder(cv, fill, stroke, w, h, waveTime,
-                    waveAmp, s, waveColor, alpha, false);
+                    waveAmp, s, waveColor, alpha, false, waveSens);
             return;
         }
-        drawWave(cv, pad, w - pad, h - 6f * s, 26f * s, s, alpha);
+        drawWave(cv, 0f, w, h + 6f * s, 44f * s, s, alpha);
     }
 
     /** Bottom wave (v2.15, layered ocean v2.22): stacked thin
@@ -134,7 +132,7 @@ public class MusicView extends View {
         for (int layer = MusicState.WAVE_LAYERS - 1; layer >= 0; layer--) {
             float[] lp = MusicState.waveLayerParams(layer);
             float midY = baseY - maxH * 0.30f - lp[0] * 8f * s;
-            float ampPx = maxH * 0.34f * lp[1];
+            float ampPx = maxH * 0.30f * waveSens * lp[1];
             Path line = new Path();
             float[][] pts = new float[n + 1][];
             for (int i = 0; i <= n; i++) {
@@ -253,9 +251,7 @@ public class MusicView extends View {
 
         // album art: rotating disc with breathing glow while playing
         float artR = Math.min(h * 0.155f, w * 0.30f);
-        boolean beads = MusicFx.beadsOn(borderEffect);
-        if (beads) artR *= 0.84f; // bead ring room
-        float artCy = 44f * s + artR + (beads ? artR * 0.18f : 0f);
+        float artCy = 44f * s + artR;
         artRect.set(cx - artR, artCy - artR, cx + artR, artCy + artR);
         float glow = playing ? 0.30f + 0.10f
                 * (float) Math.sin(artAngle * Math.PI / 90.0) : 0.16f;
@@ -295,15 +291,7 @@ public class MusicView extends View {
         stroke.setStrokeWidth(1.4f * s);
         stroke.setColor(a(0xFFFFFFFF, 0.35f * alpha));
         cv.drawCircle(cx, artCy, artR, stroke);
-        if (beads) {
-            float beadR = artR * 0.17f;
-            MusicFx.drawBeadRing(cv, fill, stroke, cx, artCy,
-                    artR + beadR * 0.92f, beadR, beadAngle,
-                    waveColor, alpha);
-        }
-
-        float y = artCy + artR + 28f * s
-                + (beads ? artR * 0.34f : 0f);
+        float y = artCy + artR + 28f * s;
         fitText(cv, title == null || title.isEmpty() ? "未知歌曲" : title,
                 cx, y, 19f * s, w - 2 * pad,
                 a(Ui.TEXT, alpha), true, Paint.Align.CENTER);
@@ -331,7 +319,7 @@ public class MusicView extends View {
         if (progressStyle == MusicFx.PROG_HILL) {
             MusicFx.drawHillProgress(cv, fill, stroke, barL, barR,
                     progY, frac, waveTime, waveAmp, s,
-                    waveColor, alpha);
+                    waveColor, alpha, waveSens);
         } else {
             stroke.setStrokeCap(Paint.Cap.ROUND);
             stroke.setStrokeWidth(4.5f * s);
@@ -471,7 +459,7 @@ public class MusicView extends View {
         if (progressStyle == MusicFx.PROG_HILL) {
             MusicFx.drawHillProgress(cv, fill, stroke, barL, barR,
                     progY, frac, waveTime, waveAmp, s,
-                    waveColor, a01);
+                    waveColor, a01, waveSens);
         } else {
             stroke.setStrokeCap(Paint.Cap.ROUND);
             stroke.setStrokeWidth(4.5f * s);

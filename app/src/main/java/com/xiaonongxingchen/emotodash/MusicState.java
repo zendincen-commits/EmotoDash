@@ -833,33 +833,56 @@ public final class MusicState {
         return waveLineOffset(x01, tSec - lag, amp);
     }
 
-    // ---------- v2.25 music effect switches (pure) ----------
-    public static final int FX_OCEAN = 0, FX_HILL = 1, FX_BEADS = 2,
-            FX_OCEAN_BEADS = 3, FX_OFF = 4;
+    // ---------- v2.26 music effect switches (pure) ----------
+    // v2.26: bead-ring effect removed per user; ids compacted.
+    // Stored ids stay stable: old beads 2/3 migrate to ocean
+    // in Prefs; FX_OFF keeps its v2.25 id 4.
+    public static final int FX_OCEAN = 0, FX_HILL = 1, FX_OFF = 4;
     public static final int PROG_HILL = 0, PROG_STRAIGHT = 1;
-    public static boolean beadsOn(int borderEffect) {
-        return borderEffect == FX_BEADS
-                || borderEffect == FX_OCEAN_BEADS;
+
+    /** v2.26 音波灵敏度 slider 0..100 (default 75, lively) ->
+     *  amplitude/motion scale for edge waves + hill progress. */
+    public static float waveSensScale(int sens) {
+        int v = sens < 0 ? 0 : Math.min(sens, 100);
+        return 0.35f + v / 100f * 1.65f; // 0->0.35 75->1.59 100->2
     }
 
     // ---------- v2.25 wave-hill progress + border ----------
     /**
      * Hill height 0..1 at x01 along the progress bar (video
      * reference: a thin line with soft filled hill bumps above
-     * it). Three Gaussian hills drift slowly while playing
-     * (amp envelope), tallest near the playhead frac so the
-     * bump travels with progress; paused (amp 0) rests as a
-     * faint static swell. Playback-state animation only.
+     * it). v2.26: the bump above the playhead visibly PULSES
+     * while playing (height + width breathing + travelling
+     * ripple, scaled by 音波灵敏度) — it looked frozen before.
+     * Paused (amp 0) rests as a faint static swell.
+     * Playback-state animation only.
      */
     public static float hillHeight(float x01, float frac,
                                    float tSec, float amp) {
+        return hillHeight(x01, frac, tSec, amp, 1.59f);
+    }
+
+    public static float hillHeight(float x01, float frac,
+                                   float tSec, float amp,
+                                   float sensScale) {
         float x = x01 < 0f ? 0f : x01 > 1f ? 1f : x01;
         float f = frac < 0f ? 0f : frac > 1f ? 1f : frac;
-        double a = 0.18 + 0.82 * Math.max(0f, Math.min(1f, amp));
-        double beat = 0.75 + 0.25 * waveBeat(tSec);
+        float a01 = Math.max(0f, Math.min(1f, amp));
+        double sens = Math.max(0.2, Math.min(2.2, sensScale));
+        double a = 0.18 + 0.82 * a01;
+        double beat = 0.72 + 0.28 * waveBeat(tSec);
         double h = 0;
-        // main hill riding the playhead
-        h += 0.95 * gauss(x - f, 0.16);
+        // main hill riding the playhead: pulsing height/width
+        double pulse = 1.0 + a01 * sens * 0.34
+                * Math.sin(tSec * 5.2)
+                + a01 * sens * 0.16 * Math.sin(tSec * 9.7 + 1.2);
+        double sigma = 0.16 * (1.0 + a01 * sens * 0.22
+                * Math.sin(tSec * 3.9 + 0.6));
+        h += 0.95 * pulse * gauss(x - f, Math.max(0.07, sigma));
+        // ripple crests travelling out of the playhead bump
+        h += a01 * sens * 0.16 * gauss(x - f, 0.34)
+                * (0.5 + 0.5 * Math.sin(
+                        Math.abs(x - f) * 46.0 - tSec * 7.5));
         // two ambient hills drifting slowly across the bar
         double c1 = 0.5 + 0.38 * Math.sin(tSec * 0.23);
         double c2 = 0.5 + 0.42 * Math.sin(tSec * 0.15 + 2.1);
@@ -889,40 +912,6 @@ public final class MusicState {
                         2 * Math.PI * (9 * t) + tSec * 1.4 + 1.3), 2.6);
         double v = h * a * beat;
         return (float) (v < 0 ? 0 : v > 1 ? 1 : v);
-    }
-
-    // ---------- v2.25 crystal bead ring (optional effect) ----
-    /** Beads around the album art (video reference: translucent
-     *  crystal bracelet slowly rotating). Count fixed; one gold
-     *  bead like the video. Geometry pure for tests. */
-    public static final int BEAD_COUNT = 16;
-    public static final int BEAD_GOLD_INDEX = 5;
-
-    /** Centre of bead i on a ring, angleDeg = ring rotation. */
-    public static float[] beadCenter(int i, float cx, float cy,
-                                     float ringR, float angleDeg) {
-        double a = Math.toRadians(angleDeg
-                + i * 360.0 / BEAD_COUNT - 90.0);
-        return new float[]{cx + ringR * (float) Math.cos(a),
-                cy + ringR * (float) Math.sin(a)};
-    }
-
-    /** Bead radius scale: gentle size variation around the ring,
-     *  gold bead smaller (video has one small gold bead). */
-    public static float beadRadiusScale(int i) {
-        if (i == BEAD_GOLD_INDEX) return 0.55f;
-        return 0.92f + 0.13f * (float) Math.sin(i * 2.39);
-    }
-
-    /** Bead base colour: pale crystal tints (pink/grey/lilac)
-     *  blended toward the album-art wave colour so the ring
-     *  still matches the cover; gold bead stays gold. */
-    public static int beadColor(int i, int waveArgb) {
-        if (i == BEAD_GOLD_INDEX) return 0xFFF2C14E;
-        int[] tints = {0xFFF3D9E4, 0xFFD9DDE3, 0xFFE4D7F2,
-                0xFFF0C9D8, 0xFFC9CDD6, 0xFFEADFF5};
-        int tint = tints[Math.abs(i) % tints.length];
-        return lerpColor(tint, waveArgb, 0.28f);
     }
 
     // ---------- v2.15 album-art dominant colour ----------

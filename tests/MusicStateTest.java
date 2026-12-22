@@ -587,23 +587,31 @@ public class MusicStateTest {
         ok(Math.abs(MusicState.perimeterHillHeight(0f, 2f, 1f)
                 - MusicState.perimeterHillHeight(1f, 2f, 1f)) < 1e-4f,
                 "perimeter hill wraps continuously");
-        float[] b0 = MusicState.beadCenter(0, 100, 100, 50, 0);
-        ok(Math.abs(Math.hypot(b0[0] - 100, b0[1] - 100) - 50) < 0.01,
-                "bead on ring radius");
-        float[] b0r = MusicState.beadCenter(0, 100, 100, 50, 90);
-        ok(Math.hypot(b0r[0] - b0[0], b0r[1] - b0[1]) > 10,
-                "bead ring rotates with angle");
-        ok(MusicState.beadRadiusScale(MusicState.BEAD_GOLD_INDEX)
-                < MusicState.beadRadiusScale(0),
-                "gold bead smaller");
-        ok(MusicState.beadColor(MusicState.BEAD_GOLD_INDEX,
-                0xFF22E6A8) == 0xFFF2C14E, "gold bead gold");
-        ok(MusicState.beadsOn(MusicState.FX_BEADS)
-                && MusicState.beadsOn(MusicState.FX_OCEAN_BEADS)
-                && !MusicState.beadsOn(MusicState.FX_OCEAN)
-                && !MusicState.beadsOn(MusicState.FX_HILL)
-                && !MusicState.beadsOn(MusicState.FX_OFF),
-                "bead effect switch mapping");
+        // v2.26: beads removed; sens scale + hill pulsing
+        ok(MusicState.FX_OFF == 4 && MusicState.FX_OCEAN == 0
+                && MusicState.FX_HILL == 1, "fx ids stable, beads gone");
+        ok(Math.abs(MusicState.waveSensScale(75) - 1.5875f) < 0.01f
+                && MusicState.waveSensScale(0) < 0.4f
+                && MusicState.waveSensScale(100) > 1.99f
+                && MusicState.waveSensScale(50)
+                        < MusicState.waveSensScale(75),
+                "wave sens scale monotonic, default lively");
+        float hMin = 9f, hMax = -9f;
+        for (int i = 0; i <= 40; i++) {
+            float hh = MusicState.hillHeight(0.5f, 0.5f,
+                    i * 0.09f, 1f, MusicState.waveSensScale(75));
+            hMin = Math.min(hMin, hh); hMax = Math.max(hMax, hh);
+        }
+        ok(hMax - hMin > 0.12f,
+                "playhead hill visibly pulses while playing");
+        float pMin = 9f, pMax = -9f;
+        for (int i = 0; i <= 40; i++) {
+            float hh = MusicState.hillHeight(0.5f, 0.5f,
+                    i * 0.09f, 0f, MusicState.waveSensScale(75));
+            pMin = Math.min(pMin, hh); pMax = Math.max(pMax, hh);
+        }
+        ok(pMax - pMin < hMax - hMin,
+                "paused hill calmer than playing");
 
         System.out.println("MusicStateTest OK (" + checks + " checks)");
     }
