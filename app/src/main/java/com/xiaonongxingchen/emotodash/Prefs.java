@@ -235,6 +235,17 @@ public final class Prefs {
         get(c).edit().putBoolean("minimal_hint_shown", true).apply();
     }
 
+    /** v2.27: 本次行程 (trip/avg/max/duration) starts from zero
+     *  every time the app is (re-)entered; total odo + history
+     *  kept. Default on per user; off = keep accumulating
+     *  across launches until manually reset. */
+    public static boolean resetTripOnLaunch(Context c) {
+        return get(c).getBoolean("reset_trip_on_launch", true);
+    }
+    public static void setResetTripOnLaunch(Context c, boolean on) {
+        get(c).edit().putBoolean("reset_trip_on_launch", on).apply();
+    }
+
     /** v2.4 trip-stat persistence: moving clock + max speed + average
      *  baseline travel WITH the trip distance, so a process restart can
      *  never divide old distance by a fresh clock (726 km/h bug). */

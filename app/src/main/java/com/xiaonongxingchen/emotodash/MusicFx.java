@@ -12,8 +12,10 @@ import android.graphics.Path;
  *  - wave-hill border: the same hill language around all four
  *    edges (rounded corners) or the bottom edge only.
  *  v2.26: bead ring removed per user; border waves hug the
- *  very screen edge (centreline at/off edge, only the inner
- *  swell visible) with bigger amplitude, scaled by 音波灵敏度.
+ *  screen edge with bigger amplitude, scaled by 音波灵敏度.
+ *  v2.27: border line pulled just inside the edge so the wave
+ *  reads whole (too much was off-screen); progress hills
+ *  undulate evenly, playhead is only a small marker.
  * All playback-state animation, no audio sampling. Colours are
  * sampled from the album art (waveColor) by the caller.
  */
@@ -51,8 +53,17 @@ public final class MusicFx {
             Paint stroke, float barL, float barR, float progY,
             float frac, float tSec, float amp, float s,
             int waveColor, float alpha, float sensScale) {
+        drawHillProgress(cv, fill, stroke, barL, barR, progY, frac,
+                tSec, amp, s, waveColor, alpha, sensScale, true);
+    }
+
+    static void drawHillProgress(Canvas cv, Paint fill,
+            Paint stroke, float barL, float barR, float progY,
+            float frac, float tSec, float amp, float s,
+            int waveColor, float alpha, float sensScale,
+            boolean playheadDot) {
         float f = frac < 0f ? 0f : Math.min(1f, frac);
-        float hillMax = (13f + 7f * sensScale) * s;
+        float hillMax = (16f + 9f * sensScale) * s; // v2.27 taller, soft-capped in MusicState
         int n = 120;
         // filled silhouette (whole bar, faint) then played part
         for (int pass = 0; pass < 2; pass++) {
@@ -106,7 +117,7 @@ public final class MusicFx {
         stroke.setStrokeWidth(1.4f * s);
         stroke.setColor(a(0xFFFFFFFF, alpha * 0.30f));
         cv.drawLine(barL, progY, barR, progY, stroke);
-        if (frac >= 0f) {
+        if (frac >= 0f && playheadDot) {
             float px = barL + (barR - barL) * f;
             fill.setColor(a(0xFF0A1424, alpha));
             cv.drawCircle(px, progY, 5.5f * s, fill);
@@ -135,16 +146,18 @@ public final class MusicFx {
             float s, int waveColor, float alpha, boolean perimeter,
             float sensScale) {
         if (!perimeter) {
-            // bottom edge: baseline at/below the screen edge,
-            // only the hill swell shows inside
+            // bottom edge: baseline just inside the screen edge,
+            // hills swell up from it, no playhead dot
             drawHillProgress(cv, fill, stroke, 0f, w,
-                    h + 4f * s, 1f, tSec, amp, s, waveColor,
-                    alpha * 0.95f, sensScale);
+                    h - MusicState.HILL_EDGE_INSET_S * s, 1f, tSec,
+                    amp, s, waveColor, alpha * 0.95f, sensScale,
+                    false);
             return;
         }
-        // v2.26: edge line OFF-screen, hills swell inward from
-        // the very edge; bigger amplitude per user
-        float inset = -12f * s;
+        // v2.27: edge line just inside the screen edge, hills
+        // bulge inward from it — whole wave visible, still
+        // hugging the edge
+        float inset = MusicState.HILL_EDGE_INSET_S * s;
         float cornerR = 64f * s;
         float hillMax = (16f + 14f * sensScale) * s;
         int n = 380;

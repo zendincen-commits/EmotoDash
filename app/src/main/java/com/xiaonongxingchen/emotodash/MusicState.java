@@ -848,13 +848,22 @@ public final class MusicState {
     }
 
     // ---------- v2.25 wave-hill progress + border ----------
+    /** v2.27 edge-border insets (in view units s): the border
+     *  line sits just INSIDE the screen edge so the wave reads
+     *  whole, still hugging the edge (v2.26 pushed it off-screen
+     *  and the user said too much was outside). */
+    public static final float HILL_EDGE_INSET_S = 2f;
+    public static final float OCEAN_EDGE_INSET_S = 8f;
+
     /**
      * Hill height 0..1 at x01 along the progress bar (video
      * reference: a thin line with soft filled hill bumps above
-     * it). v2.26: the bump above the playhead visibly PULSES
-     * while playing (height + width breathing + travelling
-     * ripple, scaled by 音波灵敏度) — it looked frozen before.
-     * Paused (amp 0) rests as a faint static swell.
+     * it). v2.27: the WHOLE bar undulates evenly (layered
+     * travelling waves, scaled by 音波灵敏度) with NO linkage
+     * to the playhead at all (frac ignored) — v2.25/2.26 made
+     * the biggest bump ride the playhead and slam into the top
+     * as a flat line; amplitude is soft-capped below the top.
+     * Paused (amp 0) rests low and calm.
      * Playback-state animation only.
      */
     public static float hillHeight(float x01, float frac,
@@ -869,33 +878,26 @@ public final class MusicState {
         float f = frac < 0f ? 0f : frac > 1f ? 1f : frac;
         float a01 = Math.max(0f, Math.min(1f, amp));
         double sens = Math.max(0.2, Math.min(2.2, sensScale));
-        double a = 0.18 + 0.82 * a01;
+        double a = 0.22 + 0.78 * a01;
         double beat = 0.72 + 0.28 * waveBeat(tSec);
-        double h = 0;
-        // main hill riding the playhead: pulsing height/width
-        double pulse = 1.0 + a01 * sens * 0.34
-                * Math.sin(tSec * 5.2)
-                + a01 * sens * 0.16 * Math.sin(tSec * 9.7 + 1.2);
-        double sigma = 0.16 * (1.0 + a01 * sens * 0.22
-                * Math.sin(tSec * 3.9 + 0.6));
-        h += 0.95 * pulse * gauss(x - f, Math.max(0.07, sigma));
-        // ripple crests travelling out of the playhead bump
-        h += a01 * sens * 0.16 * gauss(x - f, 0.34)
-                * (0.5 + 0.5 * Math.sin(
-                        Math.abs(x - f) * 46.0 - tSec * 7.5));
-        // two ambient hills drifting slowly across the bar
-        double c1 = 0.5 + 0.38 * Math.sin(tSec * 0.23);
-        double c2 = 0.5 + 0.42 * Math.sin(tSec * 0.15 + 2.1);
-        h += 0.55 * gauss(x - c1, 0.22);
-        h += 0.42 * gauss(x - c2, 0.28);
-        h += 0.10 * (0.5 + 0.5 * Math.sin(x * 9.0 - tSec * 1.3));
-        double v = h * a * beat;
-        return (float) (v < 0 ? 0 : v > 1 ? 1 : v);
+        // even undulation across the whole bar: three travelling
+        // wave trains, none of them tied to the playhead
+        double h = 0.30
+                + 0.34 * Math.pow(0.5 + 0.5 * Math.sin(
+                        2 * Math.PI * 3 * x - tSec * 1.6), 1.6)
+                + 0.24 * Math.pow(0.5 + 0.5 * Math.sin(
+                        2 * Math.PI * 5 * x + tSec * 2.3 + 1.7), 2.0)
+                + 0.12 * (0.5 + 0.5 * Math.sin(
+                        2 * Math.PI * 9 * x - tSec * 3.1));
+        // no playhead linkage: frac deliberately unused (f kept
+        // for API compatibility with the border variant)
+        double v = h * a * beat * (0.70 + 0.13 * sens);
+        // soft cap: crests round off well below the top instead
+        // of clipping flat against it
+        v = 0.88 * (1.0 - Math.exp(-v / 0.88));
+        return (float) (v < 0 ? 0 : v > 0.88 ? 0.88 : v);
     }
 
-    private static double gauss(double d, double sigma) {
-        return Math.exp(-(d * d) / (2 * sigma * sigma));
-    }
 
     /** Perimeter hill offset 0..1 (border effect, four edges or
      *  bottom): same hill language wrapped around the rounded

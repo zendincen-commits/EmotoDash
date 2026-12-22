@@ -56,7 +56,6 @@ public class MainActivity extends Activity implements Engine.Listener, MapPane.H
     // the far-left edge (swipe right / tap edge zone) or by
     // double-tap peek on the map minimal tier. Icons only.
     private android.widget.ScrollView navRail;
-    private android.widget.Button pureBtn; // v2.24 map-page mode button
     private LinearLayout navContent;
     private View navRecItem, navStopItem;
     private int navModeBuilt = -1;
@@ -792,6 +791,14 @@ public class MainActivity extends Activity implements Engine.Listener, MapPane.H
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         engine = Engine.get(this);
+        // v2.27: 本次行程重进清零 (default on in 设置 → 数据).
+        // Only a FRESH create counts as re-entering: recreate()
+        // (theme/key change) carries a bundle and must not wipe
+        // the trip; page switches never reach here; an active
+        // recording is guarded inside resetTripForLaunch.
+        if (savedInstanceState == null
+                && Prefs.resetTripOnLaunch(this))
+            engine.resetTripForLaunch();
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         applyImmersive();
         buildUi(savedInstanceState);
@@ -1263,39 +1270,10 @@ public class MainActivity extends Activity implements Engine.Listener, MapPane.H
             }
             demoBanner.setLayoutParams(lp);
         }
-        // v2.24 persistent 纯仪表 button on the map page (chrome
-        // slot, bottom-left), shrunk/low-key in v2.26. The pure
-        // page's green 地图仪表 pill was removed per user (nav
-        // rail map icon returns). Hidden in 全隐/demo/music.
-        if (pureBtn != null) {
-            float[] pr = chrome.r[DashMath.CH_PUREBTN];
-            FrameLayout.LayoutParams lp =
-                    (FrameLayout.LayoutParams) pureBtn.getLayoutParams();
-            lp.width = Math.round(pr[2] - pr[0]);
-            lp.height = Math.round(pr[3] - pr[1]);
-            lp.leftMargin = Math.round(pr[0]);
-            lp.topMargin = Math.round(pr[1]);
-            pureBtn.setLayoutParams(lp);
-            boolean show = mapMode && !layoutState.isHidden()
-                    && !demoMode && !musicChromeHidden();
-            pureBtn.setVisibility(show ? View.VISIBLE : View.GONE);
-            if (show) pureBtn.bringToFront();
-        }
+        // v2.27: map-page 纯仪表 pill removed per user — the nav
+        // rail's gauge icon enters the pure dashboard.
         if (navRail != null && navRail.getVisibility() == View.VISIBLE)
             navRail.bringToFront();
-    }
-
-    private android.widget.Button modeButton(String label) {
-        // v2.26: small low-key glass pill (was a big green block)
-        android.widget.Button b = new android.widget.Button(this);
-        b.setText(label);
-        b.setTextSize(13f);
-        b.setTextColor(Ui.ACCENT);
-        b.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
-        b.setBackground(Ui.pressable(this, 17, Ui.glass(this, 17)));
-        b.setElevation(Ui.dp(this, 12));
-        b.setVisibility(View.GONE);
-        return b;
     }
 
     /** One-time hint pill. */
@@ -1309,14 +1287,6 @@ public class MainActivity extends Activity implements Engine.Listener, MapPane.H
         hintLp.topMargin = Ui.dp(this, 12);
         rootFrame.addView(menuHint, hintLp);
 
-        // v2.24 always-findable mode switch buttons
-        pureBtn = modeButton("纯仪表");
-        pureBtn.setOnClickListener(v -> applyDashMode(1, true));
-        FrameLayout.LayoutParams pbLp =
-                new FrameLayout.LayoutParams(Ui.dp(this, 76),
-                        Ui.dp(this, 36));
-        pbLp.gravity = Gravity.TOP | Gravity.START;
-        rootFrame.addView(pureBtn, pbLp);
         // v2.23: no handle/strip at all when the rail is retracted.
     }
 

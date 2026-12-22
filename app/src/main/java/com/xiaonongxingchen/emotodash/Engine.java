@@ -129,10 +129,21 @@ public class Engine implements LocationListener {
         this.app = app;
         lm = (LocationManager) app.getSystemService(Context.LOCATION_SERVICE);
         odoM = Prefs.odoM(app);
-        tripM = Prefs.tripM(app);
-        movingMs = Prefs.tripMovingMs(app);
-        maxSpeedKmh = Prefs.tripMaxKmh(app);
-        avgBaseTripM = Prefs.avgBaseTripM(app);
+        if (Prefs.resetTripOnLaunch(app)) {
+            // v2.27: 本次行程每次重进从零开始 (user: 重进还是旧
+            // 数据) — trip/avg/max/duration zeroed, total odo and
+            // ride history kept; stale inconsistent leftovers go
+            // with it. Page switches never reset (see MainActivity
+            // fresh-create guard + recording guard).
+            tripM = 0; movingMs = 0; maxSpeedKmh = 0;
+            avgBaseTripM = 0;
+            sessionStartMs = System.currentTimeMillis();
+        } else {
+            tripM = Prefs.tripM(app);
+            movingMs = Prefs.tripMovingMs(app);
+            maxSpeedKmh = Prefs.tripMaxKmh(app);
+            avgBaseTripM = Prefs.avgBaseTripM(app);
+        }
         if (!(maxSpeedKmh >= 0) || maxSpeedKmh > 220) maxSpeedKmh = 0;
         // v2.5 storage reconciliation: trip must never exceed total
         // odo (user screenshot: trip 1.24 km > odo 1.2 km). Raise odo
@@ -395,6 +406,14 @@ public class Engine implements LocationListener {
         persistStats();
         notifyListeners();
         return id;
+    }
+
+    /** v2.27: re-entering the app (fresh MainActivity, process
+     *  may still be alive) zeroes 本次行程 — but never mid-ride:
+     *  an active/paused recording keeps its counters. */
+    public void resetTripForLaunch() {
+        if (recState != 0) return;
+        resetTrip();
     }
 
     public void resetTrip() {

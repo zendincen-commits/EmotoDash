@@ -945,18 +945,16 @@ public class DashMathTest {
         float[] fit7 = DashMath.navRailFit(930, 2.6f, 7);
         ok(Math.abs(fit7[0] - 44 * 2.6f) < 0.01f
                 && fit7[2] < 930, "7 icons full size, centred group");
-        // map chrome v2.24: pure button present bottom-left,
-        // no dock rect, modules use freed bottom space
+        // map chrome: no dock rect, modules use freed bottom
+        // space; v2.27 纯仪表 pill gone, follow bottom-left
         DashMath.MapChrome mc24 = DashMath.mapChromeLayout(
                 2048, 930, 0, 0, 0, 0, 2.2f, true, false, true,
                 700, 2048 - 8f * 2.2f, 3);
-        float[] pb = mc24.r[DashMath.CH_PUREBTN];
-        ok(pb[2] > pb[0] && pb[3] > 930 - 30f * 2.2f
-                && pb[0] < 40f * 2.2f,
-                "pure button bottom-left in freed dock space");
         ok(mc24.r[DashMath.CH_DOCK][2] == 0, "dock rect gone");
-        ok(mc24.r[DashMath.CH_FOLLOW][0] >= pb[2],
-                "follow sits right of pure button, no overlap");
+        ok(mc24.r[DashMath.CH_FOLLOW][0] < 40f * 2.2f
+                && mc24.r[DashMath.CH_FOLLOW][3]
+                        > 930 - 30f * 2.2f,
+                "follow bottom-left in freed space, no pill");
         ok(mc24.r[DashMath.CH_ADDRESS][3] > 930 - 30f * 2.2f,
                 "address row dropped into freed bottom space");
         // fewer arc rows => arc span shrinks and centres

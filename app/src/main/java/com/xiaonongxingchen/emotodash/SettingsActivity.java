@@ -691,6 +691,11 @@ public class SettingsActivity extends Activity {
     // ---------------- 数据 ----------------
     private void buildDataSection() {
         LinearLayout card = Ui.card(this);
+        card.addView(switchRow(Icons.TIMER, "重进自动清零本次行程",
+                "每次打开应用，本次里程/平均/最高/骑行时长从零开始；总里程与历史记录保留。关 = 跨次累计，手动重置",
+                Prefs.resetTripOnLaunch(this),
+                on -> Prefs.setResetTripOnLaunch(this, on)));
+        card.addView(Ui.divider(this));
         card.addView(Ui.iconRow(this, Icons.TRASH, "重置本次行程",
                 "本次里程/均速/最高速清零，总里程不受影响", null,
                 v -> confirm("重置本次行程？", "本次里程/均速/最高速清零，总里程不受影响。",

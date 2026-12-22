@@ -415,8 +415,8 @@ public class MusicFullView extends View {
      *  Playback-state animation only — no audio sampling. */
     private void drawEdgeWave(Canvas cv, int w, int h, float s,
                               float alpha) {
-        // v2.26 border effect switch; waves hug the very screen
-        // edge (centreline at/off edge, only swell visible)
+        // v2.26 border effect switch; v2.27 waves hug the edge
+        // from just inside so the whole wave reads
         if (borderEffect == MusicFx.FX_OFF) return;
         if (borderEffect == MusicFx.FX_HILL) {
             MusicFx.drawHillBorder(cv, fill, stroke, w, h, waveTime,
@@ -425,8 +425,9 @@ public class MusicFullView extends View {
             return;
         }
         if (!wavePerimeter) {
-            drawWave(cv, 0f, w, h + 8f * s,
-                    64f * s, s, alpha);
+            // v2.27: pulled inside — most of the wave visible
+            drawWave(cv, 0f, w, h - 4f * s,
+                    56f * s, s, alpha);
             return;
         }
         float glow = 0.25f + 0.75f * waveAmp;
@@ -436,9 +437,11 @@ public class MusicFullView extends View {
         int n = 380;
         for (int layer = MusicState.WAVE_LAYERS - 1; layer >= 0; layer--) {
             float[] lp = MusicState.waveLayerParams(layer);
-            float inset = (-10f + lp[0] * 9f) * s;
+            // v2.27: centreline inside the edge (was off-screen)
+            float inset = (MusicState.OCEAN_EDGE_INSET_S
+                    + lp[0] * 8f) * s;
             float cornerR = 68f * s;
-            float ampPx = (9f + 11f * waveSens) * s * lp[1];
+            float ampPx = (6f + 7.5f * waveSens) * s * lp[1];
             int col = MusicState.waveLayerColor(waveColor, layer);
             Path line = new Path();
             float[][] pts = new float[n + 1][];

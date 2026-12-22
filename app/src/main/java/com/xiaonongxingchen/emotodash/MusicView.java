@@ -114,7 +114,7 @@ public class MusicView extends View {
                     waveAmp, s, waveColor, alpha, false, waveSens);
             return;
         }
-        drawWave(cv, 0f, w, h + 6f * s, 44f * s, s, alpha);
+        drawWave(cv, 0f, w, h - 2f * s, 44f * s, s, alpha);
     }
 
     /** Bottom wave (v2.15, layered ocean v2.22): stacked thin

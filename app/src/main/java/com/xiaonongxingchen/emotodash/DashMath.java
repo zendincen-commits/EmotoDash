@@ -1251,7 +1251,7 @@ public final class DashMath {
             CH_CONTROL = 7, CH_FOLLOW = 8, CH_ADDRESS = 9, CH_DOCK = 10,
             CH_TRAFFIC = 11, CH_BANNER = 12, CH_CABIN = 13,
             CH_SOURCE = 14, CH_OSMBANNER = 15, CH_NIGHT = 16,
-            CH_PUREBTN = 17, CH_COUNT = 18;
+            CH_COUNT = 17; // v2.27: 纯仪表 pill slot removed
 
     /** One computed map-page chrome layout: every module rect plus
      *  the vertical-arc parameters the scatter view draws from. */
@@ -1321,15 +1321,10 @@ public final class DashMath {
         float bandH = 40f * dp;
         float bandBottom = top + bandH;
         // v2.24: bottom dock is GONE (icon rail) — modules use
-        // the freed bottom space; only the pure-button row sits low
+        // the freed bottom space. v2.27: 纯仪表 pill also gone
+        // (nav-rail gauge icon instead), follow sits bottom-left.
         float dockTop = h - safeB - 12f * dp;
         float gap = 8f * dp;
-
-        // v2.24 persistent 纯仪表 button, bottom-left, always
-        // findable (user nearly could not get back to pure dash).
-        float pureW = 76f * dp, pureH = 36f * dp; // v2.26 smaller
-        setRect(c, CH_PUREBTN, marginL, dockTop - pureH,
-                marginL + pureW, dockTop);
 
         // control column （缩放 +/- over 回到我）: far right edge in
         // scatter, just left of the cabin in cabin layout; vertically
@@ -1352,7 +1347,7 @@ public final class DashMath {
                 topBand(c, marginL, ctlRight, top, bandH, gap, dp, s,
                         gaode, false);
                 float folW = 118f * dp, folH = 40f * dp;
-                float folX = marginL + pureW + 8f * dp;
+                float folX = marginL;
                 setRect(c, CH_FOLLOW, folX, dockTop - folH,
                         folX + folW, dockTop);
             }
@@ -1364,7 +1359,7 @@ public final class DashMath {
         if (minimal) {
             // ---- scatter minimal: speed disc + vertical arc only ----
             float bottomMin = h - safeB - 14f * s;
-            float discBottomMin = dockTop - pureH - 10f * s;
+            float discBottomMin = dockTop - 10f * s;
             float d = Math.min(176f * s,
                     (discBottomMin - (safeT + 10f * s)) * 0.72f);
             d = Math.max(90f * s, d);
@@ -1385,7 +1380,7 @@ public final class DashMath {
         // follow + address share their own row above the dock
         float folW = 118f * dp, folH = 40f * dp;
         float rowBottom = dockTop;
-        float folX2 = marginL + pureW + 8f * dp;
+        float folX2 = marginL;
         setRect(c, CH_FOLLOW, folX2, rowBottom - folH,
                 folX2 + folW, rowBottom);
 

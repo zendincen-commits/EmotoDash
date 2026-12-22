@@ -574,10 +574,35 @@ public class MusicStateTest {
                 "longer lyric mentioning title survives");
 
         // ---- v2.25 hill progress / border / beads ----
+        // v2.27: NO playhead linkage, soft-capped below the top
         float hAtHead = MusicState.hillHeight(0.5f, 0.5f, 1f, 1f);
-        float hFar = MusicState.hillHeight(0.02f, 0.5f, 1f, 1f);
-        ok(hAtHead > hFar, "hill tallest near playhead");
-        ok(hAtHead <= 1f && hFar >= 0f, "hill height bounded");
+        ok(hAtHead <= 0.88f && hAtHead >= 0f,
+                "hill height capped below top");
+        for (int i = 0; i <= 40; i++) {
+            float x = i / 40f;
+            ok(MusicState.hillHeight(x, 0.1f, 3.7f, 1f)
+                    == MusicState.hillHeight(x, 0.9f, 3.7f, 1f),
+                    "hill independent of playhead frac");
+            for (int k = 0; k <= 12; k++)
+                ok(MusicState.hillHeight(x, 0.5f, k * 0.37f, 1f,
+                        MusicState.waveSensScale(100)) <= 0.88f,
+                        "hill never slams the top, any sens");
+        }
+        // even undulation: mean height left vs right comparable
+        double meanL = 0, meanR = 0;
+        for (int i = 0; i < 50; i++) {
+            meanL += MusicState.hillHeight(i / 100f, 0.5f, 2f, 1f);
+            meanR += MusicState.hillHeight(0.5f + i / 100f, 0.5f,
+                    2f, 1f);
+        }
+        ok(Math.abs(meanL - meanR) / 50.0 < 0.12,
+                "hill undulates evenly across the bar");
+        // v2.27 border insets inside the edge, still hugging it
+        ok(MusicState.HILL_EDGE_INSET_S > 0
+                && MusicState.HILL_EDGE_INSET_S <= 4f
+                && MusicState.OCEAN_EDGE_INSET_S > 0
+                && MusicState.OCEAN_EDGE_INSET_S <= 12f,
+                "edge waves pulled inside, still at the edge");
         ok(MusicState.hillHeight(0.5f, 0.5f, 1f, 0f)
                 < hAtHead, "paused hill settles lower");
         for (int i = 0; i <= 20; i++) {
@@ -602,8 +627,8 @@ public class MusicStateTest {
                     i * 0.09f, 1f, MusicState.waveSensScale(75));
             hMin = Math.min(hMin, hh); hMax = Math.max(hMax, hh);
         }
-        ok(hMax - hMin > 0.12f,
-                "playhead hill visibly pulses while playing");
+        ok(hMax - hMin > 0.08f,
+                "hill visibly undulates while playing");
         float pMin = 9f, pMax = -9f;
         for (int i = 0; i <= 40; i++) {
             float hh = MusicState.hillHeight(0.5f, 0.5f,

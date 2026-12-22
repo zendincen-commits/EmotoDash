@@ -525,54 +525,8 @@ public class MapDashView extends View {
             sub += " · " + DashMath.driveModeLabel(speedKmh, accelKmhS);
         fitText(cv, sub, cx, cy + r * 0.45f, 14f * s, r * 1.6f, acc, true,
                 Paint.Align.CENTER);
-        // lean horizon: short, below the unit text, never crosses it
-        float ly = cy + r * 0.58f, lw = r * 0.30f;
-        if (leanValid) {
-            double la = Math.toRadians(DashMath.clamp(leanDeg, -60f, 60f));
-            stroke.setColor(Math.abs(leanDeg) > 35 ? Ui.WARN : Ui.ACCENT2);
-            stroke.setStrokeWidth(Math.max(2f, 3f * s));
-            cv.drawLine(cx - lw * (float) Math.cos(la), ly + lw * (float) Math.sin(la),
-                    cx + lw * (float) Math.cos(la), ly - lw * (float) Math.sin(la), stroke);
-        }
-        // lean + G on ONE row under the horizon, clear of tick labels
-        // and of the data-row hairline below
-        String leanTxt = !leanValid ? "倾角 --"
-                : String.format(Locale.US, "倾角 %s%.0f° · 最大 左%.0f° 右%.0f°",
-                        leanDeg > 0.5f ? "右" : leanDeg < -0.5f ? "左" : "",
-                        Math.min(60f, Math.abs(leanDeg)), maxLeanL, maxLeanR);
-        String gTxt = String.format(Locale.US, "G %.2f/%.2f", gForce, maxG);
-        float rowY = cy + r * 0.88f;
-        text.setTypeface(Typeface.DEFAULT);
-        text.setTextSize(11.5f * s);
-        float leanW = text.measureText(leanTxt);
-        float gW = text.measureText(gTxt) + 26f * s;
-        float total = leanW + 18f * s + gW;
-        float maxTotal = r * 2.05f;
-        float scale = total > maxTotal ? maxTotal / total : 1f;
-        float x0 = cx - total * scale / 2f;
-        fill.setStyle(Paint.Style.FILL);
-        fill.setShader(null);
-        fill.setColor(0x960A1220);
-        oval.set(x0 - 12f * s, rowY - 13f * s,
-                x0 + total * scale + 12f * s, rowY + 6f * s);
-        cv.drawRoundRect(oval, 12f * s, 12f * s, fill);
-        fitText(cv, leanTxt, x0, rowY, 11.5f * s * scale, leanW * scale + 2,
-                Ui.SUB, false, Paint.Align.LEFT);
-        float gx = x0 + (leanW + 18f * s) * scale + 9f * s;
-        float gr = 8f * s;
-        stroke.setColor(0x44FFFFFF);
-        stroke.setStrokeWidth(1.2f * s);
-        cv.drawCircle(gx, rowY - 4f * s, gr, stroke);
-        cv.drawLine(gx - gr, rowY - 4f * s, gx + gr, rowY - 4f * s, stroke);
-        cv.drawLine(gx, rowY - 4f * s - gr, gx, rowY - 4f * s + gr, stroke);
-        fill.setStyle(Paint.Style.FILL);
-        fill.setShader(null);
-        fill.setColor(acc);
-        cv.drawCircle(gx + DashMath.clamp(leanDeg / 60f, -1f, 1f) * gr * 0.8f,
-                rowY - 4f * s + DashMath.clamp(accelKmhS / 20f, -1f, 1f) * gr * 0.8f,
-                2.8f * s, fill);
-        fitText(cv, gTxt, gx + 13f * s, rowY, 11.5f * s * scale,
-                gW * scale, Ui.SUB, false, Paint.Align.LEFT);
+        // v2.27: lean/G capsule removed per user — it covered the
+        // tick labels; lean readout stays on the pure dashboard
     }
 
     /** v2.24 cabin data cells on tray lines (same language as
