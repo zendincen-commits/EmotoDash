@@ -669,6 +669,7 @@ public class MainActivity extends Activity implements Engine.Listener, MapPane.H
         musicView.sonicTunnelInward =
                 Prefs.musicSonicTunnelInward(this);
         musicView.sonicRealActive = ensureSonicAudio();
+        musicView.sonicBands = sonicAudio.bandsIfFresh();
         if (musicView.sonicRealActive)
             musicView.queueSonicBeats(sonicAudio.drainBeats(),
                     sonicAudio.lastStrength());
@@ -769,6 +770,7 @@ public class MainActivity extends Activity implements Engine.Listener, MapPane.H
         musicFullView.sonicTunnelInward =
                 Prefs.musicSonicTunnelInward(this);
         musicFullView.sonicRealActive = ensureSonicAudio();
+        musicFullView.sonicBands = sonicAudio.bandsIfFresh();
         if (musicFullView.sonicRealActive)
             musicFullView.queueSonicBeats(sonicAudio.drainBeats(),
                     sonicAudio.lastStrength());

@@ -172,11 +172,13 @@ public final class MusicFx {
         stroke.setStrokeJoin(Paint.Join.ROUND);
         stroke.setShader(null);
         float gt = fx.glowTime();
-        float depth01 = MusicState.sonicGlowDepth01(gt, amp,
+        // flashlight-smooth: halo driven by the smoothed amp
+        float ampS = glowStyle ? fx.glowAmp() : amp;
+        float depth01 = MusicState.sonicGlowDepth01(gt, ampS,
                 sensScale);
-        float amb = MusicState.sonicAmbient(gt, amp, sensScale);
+        float amb = MusicState.sonicAmbient(gt, ampS, sensScale);
         // ---- diffuse glow （更晕， no layers) ----
-        drawDiffuseGlow(cv, w, h, glowStyle, gt, amp, s,
+        drawDiffuseGlow(cv, w, h, fx, glowStyle, gt, ampS, s,
                 waveColor, alpha, sensScale, depth01, amb);
         // ---- resident border: ONE clean line on the
         // canonical frame, soft shadow, gentle pulse ----
@@ -186,11 +188,16 @@ public final class MusicFx {
                     cx + fs[0], cy + fs[1]);
             stroke.setStyle(Paint.Style.STROKE);
             stroke.setShadowLayer(12f * s, 0f, 0f,
-                    a(waveColor, alpha * amb * 1.4f));
+                    a(glowStyle ? MusicState.softenColor(waveColor)
+                            : waveColor,
+                    alpha * amb * (glowStyle ? 0.9f : 1.4f)));
             stroke.setStrokeWidth(1.7f * s);
             stroke.setColor(a(MusicState.lightenColor(
-                    waveColor, 0.25f),
-                    alpha * Math.min(0.8f, amb * 1.5f)));
+                    glowStyle ? MusicState.softenColor(waveColor)
+                            : waveColor, 0.25f),
+                    alpha * (glowStyle
+                            ? Math.min(0.55f, amb * 1.1f)
+                            : Math.min(0.8f, amb * 1.5f))));
             cv.drawRoundRect(rect, fs[2], fs[2], stroke);
             stroke.setShadowLayer(0f, 0f, 0f, 0);
         }
@@ -217,22 +224,28 @@ public final class MusicFx {
                     * (float) Math.abs(Math.sin(prog * 30.0));
             stroke.setStyle(Paint.Style.STROKE);
             stroke.setShadowLayer(14f * s, 0f, 0f,
-                    a(waveColor, alpha * ra * 0.55f));
+                    a(glowStyle ? MusicState.softenColor(waveColor)
+                            : waveColor,
+                    alpha * ra * (glowStyle ? 0.38f : 0.55f)));
             stroke.setStrokeWidth((5.5f + 3.5f * prog)
                     * s * vib);
-            stroke.setColor(a(waveColor, alpha * ra * 0.20f));
+            stroke.setColor(a(glowStyle
+                    ? MusicState.softenColor(waveColor) : waveColor,
+                    alpha * ra * (glowStyle ? 0.13f : 0.20f)));
             cv.drawRoundRect(rect, fs[2], fs[2], stroke);
             stroke.setShadowLayer(0f, 0f, 0f, 0);
             stroke.setStrokeWidth((1.8f + 1.2f * prog)
                     * s * vib);
             stroke.setColor(a(MusicState.lightenColor(
-                    waveColor, 0.3f), alpha * ra * 0.66f));
+                    glowStyle ? MusicState.softenColor(waveColor)
+                            : waveColor, 0.3f),
+                    alpha * ra * (glowStyle ? 0.50f : 0.66f)));
             cv.drawRoundRect(rect, fs[2], fs[2], stroke);
         }
         stroke.setShadowLayer(0f, 0f, 0f, 0);
     }
 
-    // ---- v2.44 diffuse glow off-screen (UI thread only) ----
+    // ---- v2.45 diffuse glow off-screen (UI thread only) ----
     private static android.graphics.Bitmap glowBmp;
     private static Canvas glowCanvas;
     private static final Paint glowPaint = new Paint(
@@ -240,18 +253,31 @@ public final class MusicFx {
     private static final Paint glowBlit = new Paint(
             Paint.FILTER_BITMAP_FLAG);
 
-    /** True diffuse glow: paint the glow shape into a
-     *  ~1/6-size bitmap, then draw it back full-size with
-     *  bilinear filtering (plus a slightly expanded, fainter
-     *  pass) — the upscale IS the blur, so the halo melts
-     *  inward with no layer stripes, however it was painted
-     *  underneath. Cheap: the bitmap is a few hundred px. */
+    /** v2.45 diffuse glow (user: 一整块没有一块块起伏、颜色
+     *  只有一种、起伏小、颜色太重、没有渐变、不够丝滑、
+     *  一层层叠上去的): segmented multi-colour blobs are
+     *  painted into a ~1/4-size off-screen bitmap with a
+     *  real BlurMaskFilter, then blitted back upscaled with
+     *  bilinear filtering — blur + upscale fuse every
+     *  segment boundary, so no layer stripes survive.
+     *  Colours come from MusicState.glowPalette (hue
+     *  neighbours of the sampled colour, desaturated +
+     *  lifted = translucent), flowing along the perimeter
+     *  and shifting again toward the inside, so the glow
+     *  is a gradient in both directions, never one heavy
+     *  solid block. Segment depth/alpha contrast is wide
+     *  （一块块起伏） and every term is a smooth function of
+     *  the glow clock, so motion interpolates silkily. */
     private static void drawDiffuseGlow(Canvas cv, int w,
-            int h, boolean glowStyle, float gt, float amp,
+            int h, MusicState.SonicFx fx, boolean glowStyle,
+            float gt, float amp,
             float s, int waveColor, float alpha,
             float sensScale, float depth01, float amb) {
-        int bw = Math.max(96, Math.min(360, w / 6));
-        int bh = Math.max(48, bw * h / Math.max(1, w));
+        int bw = glowStyle
+                ? Math.max(160, Math.min(560, w / 4))
+                : Math.max(96, Math.min(360, w / 6));
+        int bh = Math.max(glowStyle ? 80 : 48,
+                bw * h / Math.max(1, w));
         if (glowBmp == null || glowBmp.getWidth() != bw
                 || glowBmp.getHeight() != bh) {
             if (glowBmp != null) glowBmp.recycle();
@@ -262,59 +288,100 @@ public final class MusicFx {
         }
         glowBmp.eraseColor(0);
         Canvas g = glowCanvas;
+        float k = bw / (float) w; // bitmap scale
         g.save();
-        g.scale(bw / (float) w, bh / (float) h);
+        g.scale(k, bh / (float) h);
         float cx = w / 2f, cy = h / 2f;
         float half = Math.min(w, h) / 2f;
         Paint p = glowPaint;
         p.setShader(null);
         p.setShadowLayer(0f, 0f, 0f, 0);
-        android.graphics.RectF rect = new android.graphics.RectF();
+        int[] palette = MusicState.glowPalette(waveColor);
+        float[] fs = DashMath.frameShape(w, h, 0.995f);
+        int n = 120;
+        p.setStyle(Paint.Style.STROKE);
+        p.setStrokeCap(Paint.Cap.ROUND);
         if (glowStyle) {
-            // 光晕律动： segmented perimeter strokes on the
-            // canonical frame — depth/brightness staggered
-            // segment by segment （起起落落错落有致）, bottom
-            // strongest; the blur melts them into one漫射
+            // 光晕律动： blocks around the whole perimeter,
+            // bottom strongest, each block its own depth,
+            // alpha and palette colour
             float wash = alpha * MusicState.atomGlowAlpha(
                     gt, amp, sensScale);
-            if (wash > 0.01f) {
-                float[] fs = DashMath.frameShape(w, h, 0.99f);
-                int n = 140;
-                p.setStyle(Paint.Style.STROKE);
-                p.setStrokeCap(Paint.Cap.ROUND);
+            if (wash > 0.008f) {
                 float[] prev = null;
-                float prevA = 0f, prevWdt = 0f;
+                float prevA = 0f, prevWdt = 0f, prevPos = 0f;
                 for (int i = 0; i <= n; i++) {
                     float t01 = i / (float) n;
                     float[] b = MusicState.perimeterBasePoint(
                             t01, cx - fs[0], cy - fs[1],
                             cx + fs[0], cy + fs[1], fs[2]);
-                    float seg = MusicState.atomGlowSegment01(
-                            t01, gt, amp, sensScale);
-                    float depthPx = MusicState
-                            .atomGlowSegmentDepth01(
-                                    t01, gt, amp, sensScale)
+                    float seg = fx.segmentGain(t01, gt, amp,
+                            sensScale);
+                    float depthPx = Math.min(
+                            MusicState.SONIC_GLOW_MAX01,
+                            MusicState.sonicGlowDepth01(gt, amp,
+                                    sensScale)
+                                    * (0.20f + 0.92f * seg))
                             * half;
                     float bottomness = (1f - b[3]) / 2f;
-                    float weight = 0.78f + 0.42f * bottomness;
-                    float sa = wash * (0.30f + 0.80f * seg)
-                            * weight;
+                    // atom-island mechanism (frame-checked):
+                    // brightest AT the edge (bottom + corners
+                    // strongest), dissolving inward, hue
+                    // shifting along the edge; blocks undulate
+                    // mainly in DEPTH with a continuous alpha
+                    // floor — no gaps, no hard boundary
+                    float corner = Math.abs(b[2] * b[3]) * 2f;
+                    float weight = 0.52f + 0.68f * bottomness
+                            + 0.22f * corner;
+                    float sa = wash * weight
+                            * (0.30f + 0.58f * seg);
+                    float pos = MusicState.glowPalettePos(
+                            t01, gt);
                     if (prev != null) {
-                        p.setStrokeWidth(
-                                (prevWdt + depthPx) * 0.5f);
-                        p.setColor(a(waveColor, Math.min(
-                                0.85f, (prevA + sa) * 0.5f)));
+                        float wdt = (prevWdt + depthPx) * 0.5f;
+                        // inner pass: colour shifted along the
+                        // palette + lighter = inward gradient
+                        p.setMaskFilter(new android.graphics
+                                .BlurMaskFilter(
+                                Math.max(2f, wdt * k * 0.80f),
+                                android.graphics.BlurMaskFilter
+                                        .Blur.NORMAL));
+                        p.setStrokeWidth(wdt * 1.25f);
+                        p.setColor(a(MusicState.lightenColor(
+                                MusicState.glowPaletteAt(
+                                        palette,
+                                        (prevPos + pos) * 0.5f
+                                                + 1.2f), 0.18f),
+                                Math.min(0.42f,
+                                        (prevA + sa) * 0.30f)));
+                        g.drawLine(prev[0], prev[1],
+                                b[0], b[1], p);
+                        // edge pass: palette colour at the rim
+                        p.setStrokeWidth(wdt * 0.72f);
+                        p.setColor(a(MusicState.glowPaletteAt(
+                                palette,
+                                (prevPos + pos) * 0.5f),
+                                Math.min(0.62f,
+                                        (prevA + sa) * 0.5f)));
                         g.drawLine(prev[0], prev[1],
                                 b[0], b[1], p);
                     }
                     prev = b; prevA = sa; prevWdt = depthPx;
+                    prevPos = pos;
                 }
+                p.setMaskFilter(null);
             }
         } else {
-            // 镜面反射 (original): bottom diffuse wash +
-            // uniform glow band inside the canonical frame
+            // 镜面反射: v2.44 ORIGINAL exactly as the user
+            // confirmed （还是这样就行 / 镜面反射别动、不需要
+            // 光晕） — bottom diffuse wash + uniform glow band
+            // inside the canonical frame, single sampled
+            // colour, 1/6 bitmap upscale. The v2.45 glow
+            // rework applies to 光晕律动 only.
             float wash = alpha * Math.min(0.62f,
                     0.16f + amb * 1.5f);
+            android.graphics.RectF rect =
+                    new android.graphics.RectF();
             if (wash > 0.01f) {
                 float top = h - depth01 * half * 2.6f;
                 p.setStyle(Paint.Style.FILL);
@@ -329,11 +396,9 @@ public final class MusicFx {
             float bandA = alpha * Math.min(0.80f,
                     0.22f + amb * 1.25f);
             if (bandA > 0.01f) {
-                // two nested bands; the blur fuses them into
-                // one gradient, brightest at the edge
-                for (int k = 0; k < 2; k++) {
+                for (int k2 = 0; k2 < 2; k2++) {
                     float inner = 1f - depth01
-                            * (k == 0 ? 1f : 0.52f);
+                            * (k2 == 0 ? 1f : 0.52f);
                     float[] fo = DashMath.frameShape(
                             w, h, 1.02f);
                     float[] fi = DashMath.frameShape(
@@ -351,7 +416,7 @@ public final class MusicFx {
                             Path.Direction.CW);
                     p.setStyle(Paint.Style.FILL);
                     p.setColor(a(waveColor,
-                            bandA * (k == 0 ? 0.55f : 0.45f)));
+                            bandA * (k2 == 0 ? 0.55f : 0.45f)));
                     g.drawPath(band, p);
                 }
             }
@@ -360,7 +425,7 @@ public final class MusicFx {
         // blit: exact pass + slightly expanded faint pass
         // so the halo blooms past the edge a touch （更晕）
         float bloom = Math.max(6f, w * 0.012f);
-        glowBlit.setAlpha(90);
+        glowBlit.setAlpha(glowStyle ? 70 : 90);
         cv.drawBitmap(glowBmp, null,
                 new android.graphics.RectF(-bloom, -bloom,
                         w + bloom, h + bloom), glowBlit);

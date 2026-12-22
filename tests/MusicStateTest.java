@@ -1430,12 +1430,12 @@ public class MusicStateTest {
         for (float ts = 0; ts < 6f; ts += 0.1f)
             gwPlay = Math.max(gwPlay,
                     MusicState.atomGlowAlpha(ts, 1f, 1.59f));
-        ok(gwPlay > 0.5f && gwPlay <= 0.85f
+        ok(gwPlay > 0.35f && gwPlay <= 0.62f
                 && MusicState.atomGlowAlpha(1f, 0f, 1.59f)
                         < gwPlay
                 && !Float.isNaN(MusicState.atomGlowAlpha(
                         Float.NaN, 9f, 99f)),
-                "atom glow strong, breathing, finite");
+                "atom glow translucent (not heavy), breathing, finite");
         // staggered segments: around the perimeter at one
         // instant values rise/fall out of step, and a fixed
         // segment changes over time; depth stays in bounds
@@ -1448,7 +1448,7 @@ public class MusicStateTest {
             segMax = Math.max(segMax, sg);
             float dd = MusicState.atomGlowSegmentDepth01(
                     x, 2.3f, 1f, 1.59f);
-            if (dd < 0.10f
+            if (dd < 0.04f
                     || dd > MusicState.SONIC_GLOW_MAX01 + 0.0001f
                     || Float.isNaN(dd)) depthOk = false;
         }
@@ -1459,10 +1459,56 @@ public class MusicStateTest {
             if (Math.abs(MusicState.atomGlowSegment01(
                     0.2f, ts, 1f, 1.59f) - segT0) > 0.15f)
                 segMoves = true;
-        ok(segMax - segMin > 0.35f && depthOk && segMoves
+        ok(segMax - segMin > 0.85f && depthOk && segMoves
                 && !Float.isNaN(MusicState.atomGlowSegment01(
                         Float.NaN, Float.NaN, 9f, 99f)),
-                "atom glow segments staggered, depth capped");
+                "atom glow blocks rise/rest wide contrast, depth capped");
+        // v2.45 multi-colour translucent palette: hue
+        // neighbours, desaturated vs sampled colour, smooth
+        // cyclic interpolation, flowing position
+        int[] pal = MusicState.glowPalette(0xFF00C8E8);
+        boolean palDistinct = pal.length == 5;
+        for (int i = 0; i < 5; i++)
+            for (int j = i + 1; j < 5; j++)
+                if (pal[i] == pal[j]) palDistinct = false;
+        int cMid = MusicState.glowPaletteAt(pal, 2.5f);
+        ok(palDistinct
+                && MusicState.glowPaletteAt(pal, 0f) == pal[0]
+                && MusicState.glowPaletteAt(pal, 5f) == pal[0]
+                && cMid != pal[2] && cMid != pal[3]
+                && MusicState.glowPalettePos(0.9f, 0f)
+                        != MusicState.glowPalettePos(0.9f, 4f)
+                && MusicState.softenColor(0xFF00C8E8)
+                        != 0xFF00C8E8
+                && MusicState.glowPalette(0xFF808080).length == 5,
+                "glow palette multi-colour gradient, softened");
+        // v2.45 silky halo drive: smoothed amp rises/falls
+        // gradually, never steps with raw amp
+        MusicState.SonicFx fxS = new MusicState.SonicFx();
+        fxS.update(0.016f, true, 1f, 1f, false);
+        float ga1 = fxS.glowAmp();
+        for (int i = 0; i < 120; i++)
+            fxS.update(0.016f, true, 1f, 1f, false);
+        float ga2 = fxS.glowAmp();
+        fxS.update(0.016f, false, 0f, 1f, false);
+        ok(ga1 > 0f && ga1 < 0.2f && ga2 > 0.9f
+                && fxS.glowAmp() > 0.85f,
+                "halo amp smoothed silky rise/fall");
+        // v2.45 frequency-band glow: band that rises lights
+        // its segment; spectrum bands from synthetic FFT
+        byte[] fftC = new byte[1024];
+        fftC[2 * 4] = 100; // ~187Hz bin at 48k/1024
+        float[] sb = MusicState.spectrumBands(fftC, 48000);
+        MusicState.SonicFx fxB = new MusicState.SonicFx();
+        float[] lv = new float[MusicState.GLOW_BANDS];
+        lv[2] = 1.0f;
+        for (int i = 0; i < 60; i++) fxB.feedBands(lv, 0.016f);
+        float segHot = fxB.segmentGain(2.5f / 8f, 1f, 1f, 1f);
+        float segCold = fxB.segmentGain(6.5f / 8f, 1f, 1f, 1f);
+        fxB.feedBands(null, 0.016f);
+        ok(sb.length == 8 && sb[2] > 0.1f && fxB.bandsLive() == false
+                && segHot > segCold + 0.5f,
+                "frequency band rises -> its glow segment rises");
         // corners rounder than the original frame, and stay
         // round travelling inward
         float md = 930f;

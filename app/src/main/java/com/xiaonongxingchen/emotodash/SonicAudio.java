@@ -29,6 +29,8 @@ public final class SonicAudio {
     private volatile long pendingAtMs;
     private volatile float pendingStrength = 1f;
     private volatile boolean active;
+    private volatile float[] latestBands;
+    private volatile long bandsAtMs;
     private int statDiscarded, statCoalesced;
     private long statLastLogMs;
 
@@ -63,6 +65,10 @@ public final class SonicAudio {
                             // instruments must not fire waves
                             float[] bands = MusicState
                                     .bandEnergies(fft, rateHz);
+                            latestBands = MusicState
+                                    .spectrumBands(fft, rateHz);
+                            bandsAtMs = SystemClock
+                                    .uptimeMillis();
                             long now = SystemClock.uptimeMillis();
                             float st = detector.feedFrame(
                                     bands[0], bands[1], bands[2],
@@ -104,8 +110,17 @@ public final class SonicAudio {
         }
     }
 
+    /** Fresh spectrum bands for glow segments, else null. */
+    public float[] bandsIfFresh() {
+        float[] b = latestBands;
+        if (b == null || !active) return null;
+        return SystemClock.uptimeMillis() - bandsAtMs <= 600
+                ? b : null;
+    }
+
     public synchronized void stop() {
         active = false;
+        latestBands = null;
         pendingBeat = false;
         statDiscarded = 0; statCoalesced = 0; statLastLogMs = 0;
         detector.reset();

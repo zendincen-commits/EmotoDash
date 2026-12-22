@@ -64,6 +64,7 @@ public class MusicView extends View {
     /** v2.37 true while real Visualizer beats feed the rings
      *  (simulated rhythm off); false = simulated / 不用录音. */
     public boolean sonicRealActive;
+    public float[] sonicBands; // v2.45 real spectrum
     private int sonicBeatsQueued;
     private float sonicBeatStrength = 1f;
     /** v2.40 音波移动速度 scale (Prefs.musicSonicSpeed). */
@@ -141,6 +142,8 @@ public class MusicView extends View {
                         waveSens),
                 sonicFx, sonicTunnelInward);
         if (sonicFx) {
+            sonic.feedBands(sonicRealActive ? sonicBands
+                    : null, dt);
             sonic.update(dt, playing, waveAmp, waveSens,
                     !sonicRealActive, sonicSpeed);
             if (sonicBeatsQueued > 0) {

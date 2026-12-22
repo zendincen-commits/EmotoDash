@@ -857,9 +857,9 @@ public final class MusicState {
     public static int sonicStyleValid(int v) {
         return v == SONIC_STYLE_GLOW ? v : SONIC_STYLE_MIRROR;
     }
-    /** v2.43 光晕律动 wash strength 0..~0.85: saturated
-     *  atom-island diffuse glow, breathing with amp on the
-     *  glow clock. Applied around the whole perimeter. */
+    /** v2.45 光晕律动 wash strength 0..~0.62 (user: 颜色太重):
+     *  translucent atom-island diffuse glow, breathing with
+     *  amp on the glow clock. Around the whole perimeter. */
     public static float atomGlowAlpha(float tSec, float amp,
             float sensScale) {
         float t = Float.isNaN(tSec) || Float.isInfinite(tSec)
@@ -869,19 +869,21 @@ public final class MusicState {
                 ? sensScale : 1f;
         double pulse = 0.5 + 0.5 * Math.sin(t * 2.1)
                 * Math.sin(t * 0.83 + 1.1);
-        float v = (0.30f + 0.55f * a)
+        float v = (0.26f + 0.44f * a)
                 * (0.72f + 0.28f * (float) pulse)
                 * (0.6f + 0.4f * Math.min(1.6f, sens));
-        return v < 0f ? 0f : Math.min(v, 0.85f);
+        return v < 0f ? 0f : Math.min(v, 0.62f);
     }
     /** v2.43 光晕律动 segment gain around the perimeter:
      *  neighbouring stretches rise and fall out of step
      *  （分段/分频错落涨落） instead of one uniform band.
      *  Integer cycle counts keep it continuous across the
      *  wrap and around every corner; the cyclic band gain
-     *  adds the music's own staggered frequencies. Range
-     *  roughly 0.35..1.30 while playing, gentler paused,
-     *  always finite. */
+     *  adds the music's own staggered frequencies. v2.45
+     *  (user: 一整块没有一块块起伏、起伏有点小): contrast
+     *  widened hard — range roughly 0.05..1.65 while
+     *  playing so blocks clearly rise and rest, gentler
+     *  paused, always finite and smooth in t01/tSec. */
     public static float atomGlowSegment01(float t01,
             float tSec, float amp, float sensScale) {
         float t = Float.isNaN(tSec) || Float.isInfinite(tSec)
@@ -900,10 +902,10 @@ public final class MusicState {
         float band = bandGainCyclic((float) x, t, a);
         double drive = (0.38 + 0.62 * a)
                 * (0.65 + 0.35 * Math.min(1.6f, sens));
-        double v = 0.78 + wave * drive * 0.82
-                + (band - 0.90) * 0.35 * drive;
-        return v < 0.25 ? 0.25f
-                : v > 1.40 ? 1.40f : (float) v;
+        double v = 0.62 + wave * drive * 1.45
+                + (band - 0.90) * 0.55 * drive;
+        return v < 0.05 ? 0.05f
+                : v > 1.65 ? 1.65f : (float) v;
     }
     /** v2.43 segment glow depth (inset fraction of
      *  min(w,h)/2): the perimeter diffuse reaches deeper
@@ -914,8 +916,8 @@ public final class MusicState {
         float base = sonicGlowDepth01(tSec, amp, sensScale);
         float seg = atomGlowSegment01(t01, tSec, amp,
                 sensScale);
-        float d = base * (0.48f + 0.62f * seg);
-        return d < 0.10f ? 0.10f
+        float d = base * (0.20f + 0.92f * seg);
+        return d < 0.04f ? 0.04f
                 : Math.min(d, SONIC_GLOW_MAX01);
     }
     /** v2.43 光晕律动 corner radius: rounder than the
@@ -1123,6 +1125,9 @@ public final class MusicState {
         private float beatAcc;
         private int beatIdx;
         private float glowTime; // v2.40 independent halo phase
+        private float glowAmp; // v2.45 smoothed halo drive
+        private final float[] bandLv = new float[GLOW_BANDS];
+        private boolean bandsLive;
         public int spawnedTotal;
         public SonicFx() {
             java.util.Arrays.fill(ages, -1f);
@@ -1153,6 +1158,17 @@ public final class MusicState {
             // glow floats on its OWN clock, beat or no beat
             glowTime += dt * (playing ? 1f : 0.35f);
             if (glowTime > 10000f) glowTime -= 10000f;
+            // v2.45 flashlight-smooth halo （像手电筒一样的光晕，
+            // 丝滑动效）: exponential smoothing of the drive
+            // amp — rises in ~0.35s, falls in ~0.6s — so the
+            // glow gradient breathes silkily and never steps
+            // with raw amplitude jumps
+            float target = playing
+                    ? Math.max(0f, Math.min(1f, amp)) : 0f;
+            float tau = target > glowAmp ? 0.35f : 0.60f;
+            float kk = dt <= 0f ? 0f
+                    : 1f - (float) Math.exp(-dt / tau);
+            glowAmp += (target - glowAmp) * kk;
             for (int i = 0; i < ages.length; i++) {
                 if (ages[i] < 0f) continue;
                 ages[i] += dt * spd;
@@ -1195,6 +1211,62 @@ public final class MusicState {
         }
         /** Independent halo phase (seconds, own clock). */
         public float glowTime() { return glowTime; }
+        /** Smoothed halo drive amp 0..1 (silky motion). */
+        public float glowAmp() { return glowAmp; }
+        /** Feed real spectrum bands (null = simulated):
+         *  attack fast, release slow, so a band that rises
+         *  lights its glow segment promptly and lets it
+         *  settle silkily （那段频率起来了光就起来）. */
+        public void feedBands(float[] bands, float dtSec) {
+            if (bands == null || bands.length < GLOW_BANDS) {
+                bandsLive = false;
+                return;
+            }
+            bandsLive = true;
+            float dt = dtSec < 0f ? 0f : Math.min(dtSec, 0.1f);
+            for (int i = 0; i < GLOW_BANDS; i++) {
+                float target = Math.max(0f,
+                        Math.min(1.2f, bands[i]));
+                float tau = target > bandLv[i] ? 0.09f : 0.45f;
+                float kk = dt <= 0f ? 1f
+                        : 1f - (float) Math.exp(-dt / tau);
+                bandLv[i] += (target - bandLv[i]) * kk;
+            }
+        }
+        public boolean bandsLive() { return bandsLive; }
+        /** Segment gain: real band level when live (cyclic
+         *  cosine blend between neighbouring bands), else
+         *  the simulated staggered segment function. */
+        public float segmentGain(float t01, float tSec,
+                float amp, float sensScale) {
+            float sim = atomGlowSegment01(t01, tSec, amp,
+                    sensScale);
+            if (!bandsLive) return sim;
+            double x = t01 - Math.floor(t01);
+            double u = x * GLOW_BANDS - 0.5;
+            int i = (int) Math.floor(u);
+            double frac = u - i;
+            double w = 0.5 - 0.5 * Math.cos(Math.PI * frac);
+            float a = bandLv[((i % GLOW_BANDS) + GLOW_BANDS)
+                    % GLOW_BANDS];
+            float b = bandLv[(((i + 1) % GLOW_BANDS)
+                    + GLOW_BANDS) % GLOW_BANDS];
+            float lv = (float) (a * (1 - w) + b * w);
+            // relative to the mean band level: when another
+            // band rises, the previous band's light falls
+            // away — light transfers silkily around the edge
+            // （另一段频率起来光在相应位置起来，之前的落下消失，
+            // 营造光丝滑转移）; attack/release smoothing in
+            // feedBands + cosine blend make the hand-over
+            // continuous, never a jump
+            float mean = 0f;
+            for (float v : bandLv) mean += v;
+            mean /= GLOW_BANDS;
+            float real = 0.15f + 1.05f * lv / (mean + 0.25f);
+            // mostly the real band, a little simulated sway
+            float v = real * 0.82f + sim * 0.18f;
+            return v < 0.05f ? 0.05f : Math.min(v, 1.65f);
+        }
         public int ringCount() {
             int n = 0;
             for (float a : ages) if (a >= 0f) n++;
@@ -1275,6 +1347,43 @@ public final class MusicState {
             float e = (float) (0.55 * (acc[i][0] / cnt[i])
                     + 0.45 * acc[i][1]);
             out[i] = e < 0f ? 0f : Math.min(e, 1.5f);
+        }
+        return out;
+    }
+
+    /** v2.45 eight log-spaced spectrum bands 40Hz..12kHz
+     *  from one FFT capture, each 0..~1.2 (user: 那段频率
+     *  起来了，光就起来 — each glow segment is driven by
+     *  its own frequency band). Pure/testable. */
+    public static final int GLOW_BANDS = 8;
+    public static float[] spectrumBands(byte[] fft,
+            int samplingRateHz) {
+        float[] out = new float[GLOW_BANDS];
+        if (fft == null || fft.length < 8 || samplingRateHz <= 0)
+            return out;
+        int bins = fft.length / 2;
+        float binHz = samplingRateHz / (float) fft.length;
+        double[] acc = new double[GLOW_BANDS];
+        double[] peak = new double[GLOW_BANDS];
+        int[] cnt = new int[GLOW_BANDS];
+        double lo = Math.log(40.0), hi = Math.log(12000.0);
+        for (int b = 1; b < bins; b++) {
+            float hz = b * binHz;
+            if (hz < 40f || hz > 12000f) continue;
+            int band = (int) ((Math.log(hz) - lo)
+                    / (hi - lo) * GLOW_BANDS);
+            if (band < 0) band = 0;
+            if (band >= GLOW_BANDS) band = GLOW_BANDS - 1;
+            double re = fft[2 * b], im = fft[2 * b + 1];
+            double mag = Math.sqrt(re * re + im * im) / 128.0;
+            acc[band] += mag; cnt[band]++;
+            if (mag > peak[band]) peak[band] = mag;
+        }
+        for (int i = 0; i < GLOW_BANDS; i++) {
+            if (cnt[i] == 0) continue;
+            float e = (float) (0.5 * (acc[i] / cnt[i])
+                    + 0.5 * peak[i]);
+            out[i] = e < 0f ? 0f : Math.min(e, 1.2f);
         }
         return out;
     }
@@ -2366,6 +2475,94 @@ public final class MusicState {
         int b = Math.round((from & 0xFF)
                 + ((to & 0xFF) - (from & 0xFF)) * k);
         return (a << 24) | (r << 16) | (g << 8) | b;
+    }
+
+
+    /** v2.45 multi-colour glow palette (user: 颜色只有一种、
+     *  没有渐变、颜色太重): five colours derived from the
+     *  sampled album colour — hue neighbours either side,
+     *  saturation pulled down and value lifted so the glow
+     *  is translucent, never one heavy solid block. Mono
+     *  covers vary by lightness instead. Pure HSV maths. */
+    public static int[] glowPalette(int color) {
+        float[] hsv = rgbToHsv(color);
+        float[] dh = {-36f, -17f, 0f, 19f, 38f};
+        float[] ks = {0.42f, 0.58f, 0.70f, 0.58f, 0.42f};
+        float[] kv = {0.92f, 1.0f, 1.06f, 1.0f, 0.92f};
+        int[] out = new int[5];
+        for (int i = 0; i < 5; i++) {
+            float sat = Math.min(0.62f, hsv[1] * ks[i]);
+            float val = Math.min(1f,
+                    Math.max(0.45f, hsv[2] * kv[i] + 0.08f));
+            out[i] = hsvToRgb(hsv[0] + dh[i], sat, val);
+        }
+        return out;
+    }
+    /** Position 0..5 along the palette for a perimeter
+     *  point, drifting slowly with the glow clock so colours
+     *  flow around the screen instead of sitting static. */
+    public static float glowPalettePos(float t01, float tSec) {
+        double x = Float.isNaN(t01) || Float.isInfinite(t01)
+                ? 0.0 : t01 - Math.floor(t01);
+        double t = Float.isNaN(tSec) || Float.isInfinite(tSec)
+                ? 0.0 : tSec;
+        double pos = x * 5.0 + t * 0.11;
+        pos -= Math.floor(pos / 5.0) * 5.0;
+        return (float) pos;
+    }
+    /** Palette colour at a fractional position, smoothly
+     *  interpolated (cyclic) — gradient, not banding. */
+    public static int glowPaletteAt(int[] palette, float pos) {
+        if (palette == null || palette.length == 0)
+            return 0xFF808080;
+        int n = palette.length;
+        double pp = Float.isNaN(pos) || Float.isInfinite(pos)
+                ? 0.0 : pos - Math.floor(pos / n) * n;
+        int i = (int) Math.floor(pp) % n;
+        float f = (float) (pp - Math.floor(pp));
+        float sm = f * f * (3f - 2f * f); // smoothstep
+        return lerpColor(palette[i], palette[(i + 1) % n], sm);
+    }
+    /** Soften a colour for border/drum lines: desaturate +
+     *  lighten so lines sit in the glow, not on top of it. */
+    public static int softenColor(int color) {
+        float[] hsv = rgbToHsv(color);
+        return hsvToRgb(hsv[0], Math.min(0.55f, hsv[1] * 0.62f),
+                Math.min(1f, Math.max(0.55f, hsv[2] + 0.10f)));
+    }
+    static float[] rgbToHsv(int color) {
+        float r = ((color >> 16) & 0xFF) / 255f;
+        float g = ((color >> 8) & 0xFF) / 255f;
+        float b = (color & 0xFF) / 255f;
+        float mx = Math.max(r, Math.max(g, b));
+        float mn = Math.min(r, Math.min(g, b));
+        float d = mx - mn;
+        float hue = 0f;
+        if (d > 0.0001f) {
+            if (mx == r) hue = 60f * (((g - b) / d) % 6f);
+            else if (mx == g) hue = 60f * ((b - r) / d + 2f);
+            else hue = 60f * ((r - g) / d + 4f);
+        }
+        if (hue < 0f) hue += 360f;
+        return new float[]{hue, mx <= 0f ? 0f : d / mx, mx};
+    }
+    static int hsvToRgb(float hue, float sat, float val) {
+        float hh = ((hue % 360f) + 360f) % 360f;
+        float ss = sat < 0f ? 0f : Math.min(sat, 1f);
+        float vv = val < 0f ? 0f : Math.min(val, 1f);
+        float c = vv * ss;
+        float x = c * (1f - Math.abs((hh / 60f) % 2f - 1f));
+        float m = vv - c;
+        float r, g, b;
+        if (hh < 60f) { r = c; g = x; b = 0f; }
+        else if (hh < 120f) { r = x; g = c; b = 0f; }
+        else if (hh < 180f) { r = 0f; g = c; b = x; }
+        else if (hh < 240f) { r = 0f; g = x; b = c; }
+        else if (hh < 300f) { r = x; g = 0f; b = c; }
+        else { r = c; g = 0f; b = x; }
+        return 0xFF000000 | (clamp255((r + m) * 255) << 16)
+                | (clamp255((g + m) * 255) << 8)
+                | clamp255((b + m) * 255);
     }
 
     /** Whiten a colour toward the bright core of the glow line. */
