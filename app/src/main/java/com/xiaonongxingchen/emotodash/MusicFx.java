@@ -336,8 +336,8 @@ public final class MusicFx {
                     // perimeter normal (b[2],b[3]) so the
                     // spot hugs the edge like a flashlight
                     // outside the screen shining in
-                    float ox = b[0] + b[2] * radius * 0.28f;
-                    float oy = b[1] + b[3] * radius * 0.28f;
+                    float ox = b[0] + b[2] * radius * 0.16f;
+                    float oy = b[1] + b[3] * radius * 0.16f;
                     int col = MusicState.glowPaletteAt(
                             palette, MusicState.glowPalettePos(
                                     t01, gt));
@@ -346,8 +346,8 @@ public final class MusicFx {
                     p.setShader(new android.graphics
                             .RadialGradient(ox, oy, radius,
                             new int[]{a(core, ba),
-                                    a(col, ba * 0.55f),
-                                    a(col, ba * 0.18f),
+                                    a(col, ba * 0.74f),
+                                    a(col, ba * 0.36f),
                                     a(col, 0f)},
                             new float[]{0f, 0.38f, 0.72f, 1f},
                             android.graphics.Shader

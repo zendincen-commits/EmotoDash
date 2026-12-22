@@ -1430,12 +1430,13 @@ public class MusicStateTest {
         for (float ts = 0; ts < 6f; ts += 0.1f)
             gwPlay = Math.max(gwPlay,
                     MusicState.atomGlowAlpha(ts, 1f, 1.59f));
-        ok(gwPlay > 0.35f && gwPlay <= 0.62f
+        ok(gwPlay > 0.55f && gwPlay <= 0.82f
+                && MusicState.atomGlowAlpha(1f, 0f, 1.59f) > 0.25f
                 && MusicState.atomGlowAlpha(1f, 0f, 1.59f)
                         < gwPlay
                 && !Float.isNaN(MusicState.atomGlowAlpha(
                         Float.NaN, 9f, 99f)),
-                "atom glow translucent (not heavy), breathing, finite");
+                "atom glow clearly visible, base light, breathing, finite");
         // staggered segments: around the perimeter at one
         // instant values rise/fall out of step, and a fixed
         // segment changes over time; depth stays in bounds
@@ -1599,8 +1600,10 @@ public class MusicStateTest {
             if(d>0.03f||a<0f||a>=1f) blobSlots=false;
         }
         ok(blobMove&&blobSlots
-            &&MusicState.glowBlobRadius01(1.65f)>MusicState.glowBlobRadius01(0.05f)*1.8f
-            &&MusicState.glowBlobAlpha01(1.65f,0.6f)>MusicState.glowBlobAlpha01(0.05f,0.6f)*3f
+            &&MusicState.glowBlobRadius01(1.65f)>MusicState.glowBlobRadius01(0.05f)*1.7f
+            &&MusicState.glowBlobRadius01(0.05f)>0.40f
+            &&MusicState.glowBlobAlpha01(1.65f,0.6f)>MusicState.glowBlobAlpha01(0.05f,0.6f)*2f
+            &&MusicState.glowBlobAlpha01(0.05f,0.6f)>0.25f
             &&!Float.isNaN(MusicState.glowBlobT(3,Float.NaN)),
             "v2.46 blobs move in slots, risen big/bright resting small/dim");
         boolean mono=true; float prevS=2f,prevA=2f;

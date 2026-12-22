@@ -869,10 +869,14 @@ public final class MusicState {
                 ? sensScale : 1f;
         double pulse = 0.5 + 0.5 * Math.sin(t * 2.1)
                 * Math.sin(t * 0.83 + 1.1);
-        float v = (0.26f + 0.44f * a)
-                * (0.72f + 0.28f * (float) pulse)
-                * (0.6f + 0.4f * Math.min(1.6f, sens));
-        return v < 0f ? 0f : Math.min(v, 0.62f);
+        // v2.47 (user: 刚开始能看到一点光晕，很浅，之后
+        // 好像没了，能放大点吗): floor raised so the halo
+        // stays clearly visible the whole song, never
+        // fading away after the opening seconds
+        float v = (0.38f + 0.46f * a)
+                * (0.82f + 0.18f * (float) pulse)
+                * (0.65f + 0.35f * Math.min(1.6f, sens));
+        return v < 0f ? 0f : Math.min(v, 0.82f);
     }
     /** v2.43 光晕律动 segment gain around the perimeter:
      *  neighbouring stretches rise and fall out of step
@@ -1262,7 +1266,8 @@ public final class MusicState {
             float mean = 0f;
             for (float v : bandLv) mean += v;
             mean /= GLOW_BANDS;
-            float real = 0.15f + 1.05f * lv / (mean + 0.25f);
+            // v2.47: base floor so quiet bands keep base light
+            float real = 0.55f + 0.95f * lv / (mean + 0.25f);
             // mostly the real band, a little simulated sway
             float v = real * 0.82f + sim * 0.18f;
             return v < 0.05f ? 0.05f : Math.min(v, 1.65f);
@@ -2549,7 +2554,8 @@ public final class MusicState {
     public static float glowBlobRadius01(float gain) {
         float g = Float.isNaN(gain) ? 0f
                 : Math.max(0f, Math.min(1.65f, gain));
-        return 0.24f + 0.36f * (g / 1.65f);
+        // v2.47 放大点: resting blob already big
+        return 0.42f + 0.40f * (g / 1.65f);
     }
     /** Blob peak alpha 0..~0.75: resting near-invisible so
      *  gaps stay dark between blobs. */
@@ -2559,8 +2565,10 @@ public final class MusicState {
                 : Math.max(0f, Math.min(1.65f, gain));
         float w = Float.isNaN(wash) ? 0f
                 : Math.max(0f, Math.min(1f, wash));
-        float v = w * (0.14f + 1.0f * (g / 1.65f));
-        return Math.min(0.80f, v);
+        // v2.47: resting blob keeps a clear base light
+        // （底光持续可见）, risen blob much brighter
+        float v = w * (0.45f + 0.80f * (g / 1.65f));
+        return Math.min(0.95f, v);
     }
     /** v2.46 镜面反射恢复视频里金色分层镜面：layer count
      *  and per-layer frame scale/alpha — many concentric
