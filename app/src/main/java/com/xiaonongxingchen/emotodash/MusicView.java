@@ -59,6 +59,18 @@ public class MusicView extends View {
     public boolean wavePerimeter = true;
     /** v2.31 rectangular perspective tunnel background. */
     public boolean rectTunnel = true;
+    /** v2.37 sonic-wave layer: ambient base glow + beat rings. */
+    public boolean sonicFx = true;
+    /** v2.37 true while real Visualizer beats feed the rings
+     *  (simulated rhythm off); false = simulated / 不用录音. */
+    public boolean sonicRealActive;
+    private int sonicBeatsQueued;
+    private float sonicBeatStrength = 1f;
+    private final MusicState.SonicFx sonic = new MusicState.SonicFx();
+    public void queueSonicBeats(int n, float strength) {
+        sonicBeatsQueued += n;
+        sonicBeatStrength = strength;
+    }
     private float tunnelPhase;
     private int waveColor = MusicState.WAVE_FALLBACK;
 
@@ -108,6 +120,14 @@ public class MusicView extends View {
         waveTime += dt;
         tunnelPhase += dt * MusicState.musicTunnelRate(
                 playing, waveAmp, waveSens);
+        if (sonicFx) {
+            sonic.update(dt, playing, waveAmp, waveSens,
+                    !sonicRealActive);
+            while (sonicBeatsQueued > 0) {
+                sonic.spawnBeat(sonicBeatStrength);
+                sonicBeatsQueued--;
+            }
+        } else sonic.clear();
         if (tunnelPhase > 1000f) tunnelPhase -= 1000f;
         waveColor = MusicState.lerpColor(waveColor, waveColorTarget,
                 1f - (float) Math.exp(-dt * 3f));
@@ -215,6 +235,11 @@ public class MusicView extends View {
             cv.clipPath(clipPath);
             MusicFx.drawRectTunnel(cv, stroke, w, h, tunnelPhase,
                     s, waveColor, alpha, waveAmp);
+            // v2.37 sonic base glow + beat rings, under content
+            if (sonicFx)
+                MusicFx.drawSonicWaves(cv, stroke, w, h, sonic,
+                        waveTime, waveAmp, s, waveColor, alpha,
+                        waveSens);
             cv.restore();
         }
 
@@ -414,6 +439,10 @@ public class MusicView extends View {
         if (rectTunnel)
             MusicFx.drawRectTunnel(cv, stroke, w, h, tunnelPhase,
                     s, waveColor, a01, waveAmp);
+        if (sonicFx)
+            MusicFx.drawSonicWaves(cv, stroke, w, h, sonic,
+                    waveTime, waveAmp, s, waveColor, a01,
+                    waveSens);
         cv.restore();
 
         // big square art, growing from disc size with bigT

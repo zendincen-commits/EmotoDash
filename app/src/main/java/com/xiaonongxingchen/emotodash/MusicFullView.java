@@ -65,6 +65,18 @@ public class MusicFullView extends View {
     public float waveSens = 1.59f; // v2.26 音波灵敏度 scale
     /** v2.31 rectangular perspective tunnel background. */
     public boolean rectTunnel = true;
+    /** v2.37 sonic-wave layer: ambient base glow + beat rings. */
+    public boolean sonicFx = true;
+    /** v2.37 true while real Visualizer beats feed the rings
+     *  (simulated rhythm off); false = simulated / 不用录音. */
+    public boolean sonicRealActive;
+    private int sonicBeatsQueued;
+    private float sonicBeatStrength = 1f;
+    private final MusicState.SonicFx sonic = new MusicState.SonicFx();
+    public void queueSonicBeats(int n, float strength) {
+        sonicBeatsQueued += n;
+        sonicBeatStrength = strength;
+    }
     private float tunnelPhase;
     private int waveColor = MusicState.WAVE_FALLBACK;
 
@@ -108,6 +120,14 @@ public class MusicFullView extends View {
         waveTime += dt;
         tunnelPhase += dt * MusicState.musicTunnelRate(
                 playing, waveAmp, waveSens);
+        if (sonicFx) {
+            sonic.update(dt, playing, waveAmp, waveSens,
+                    !sonicRealActive);
+            while (sonicBeatsQueued > 0) {
+                sonic.spawnBeat(sonicBeatStrength);
+                sonicBeatsQueued--;
+            }
+        } else sonic.clear();
         if (tunnelPhase > 1000f) tunnelPhase -= 1000f;
         waveColor = MusicState.lerpColor(waveColor, waveColorTarget,
                 1f - (float) Math.exp(-dt * 3f));
@@ -219,6 +239,12 @@ public class MusicFullView extends View {
         if (rectTunnel)
             MusicFx.drawRectTunnel(cv, stroke, w, h, tunnelPhase,
                     s, waveColor, alpha, waveAmp);
+        // v2.37 sonic layer over tunnel, under content: small
+        // ambient base glow + beat rings rolling in and fading
+        if (sonicFx)
+            MusicFx.drawSonicWaves(cv, stroke, w, h, sonic,
+                    waveTime, waveAmp, s, waveColor, alpha,
+                    waveSens);
         // v2.35 edge wave drawn LAST (over content, translucent):
         // behind content it was压住/显示不全; band is thinner
         // than the content inset so text/buttons stay clear

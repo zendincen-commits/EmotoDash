@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- v2.36 adaptive foreground (scaled into safe zone, moon centred): moon + speed ring + needle,
-     all inside the 66dp safe zone. Matches icon_gen.py PNGs. -->
+<!-- v2.37 adaptive foreground: moon disc centre FIXED to (54,54) =
+     speed-ring/hub centre (was (54,37), moon floated high on vivo);
+     scaled into safe zone. Matches icon_gen.py PNGs. -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="108dp" android:height="108dp"
     android:viewportWidth="108" android:viewportHeight="108">
@@ -12,7 +13,7 @@
     <path android:pathData="M70,14 m-0.7,0 a0.7,0.7 0 1,0 1.4,0 a0.7,0.7 0 1,0 -1.4,0" android:fillColor="#C8E6F5"/>
     <path android:pathData="M14,48 m-0.7,0 a0.7,0.7 0 1,0 1.4,0 a0.7,0.7 0 1,0 -1.4,0" android:fillColor="#C8E6F5"/>
     <!-- moon -->
-    <path android:pathData="M54,37 m-17,0 a17,17 0 1,0 34,0 a17,17 0 1,0 -34,0"
+    <path android:pathData="M54,54 m-17,0 a17,17 0 1,0 34,0 a17,17 0 1,0 -34,0"
         android:fillColor="#E2ECF2"/>
     <path android:pathData="M58,37.5 A17,17 0 0,1 58,70.5 A21,21 0 0,0 58,37.5 Z"
         android:fillColor="#CBD9E4"/>

@@ -833,6 +833,194 @@ public final class MusicState {
         return base * (0.55f + 0.45f * sens);
     }
 
+    // ---------- v2.37 sonic-wave layer (音波特效) ----------
+    // User: 平时灵敏度小、波动小的光晕跳动；敲鼓时一道波从屏幕外
+    // 向内波动进去再渐渐消失，打多少次鼓就有几次波. Beat source:
+    // real low-band peaks via Visualizer when RECORD_AUDIO is
+    // granted (local analysis only), else simulated rhythm
+    // (不用录音 in settings / permission denied).
+    // Each beat spawns ONE independent ring in the queue; rings
+    // advance inward and fade on their own clock.
+    public static final float SONIC_RING_LIFE = 1.7f; // sec
+    public static final int SONIC_MAX_RINGS = 6;
+    // simulated beat pattern (multipliers of the base interval):
+    // steady hits with occasional double-time, like a drum groove
+    private static final float[] SONIC_BEAT_PATTERN =
+            {1f, 1f, 0.5f, 1f, 1f, 1f, 0.5f, 0.5f, 1f, 1f};
+
+    /** Base simulated-beat interval (sec): livelier with higher
+     *  音波灵敏度, calmer at low sensitivity. Always sane. */
+    public static float sonicBeatInterval(float sensScale) {
+        float sens = sensScale > 0.1f && sensScale < 4f
+                ? sensScale : 1f;
+        return 0.62f / (0.55f + 0.45f * sens);
+    }
+
+    /** Ring progress 0..1 -> inset fraction of min(w,h)/2:
+     *  starts OUTSIDE the screen (-0.10) and rolls inward to
+     *  0.78 (deep inside), easing out as it travels. */
+    public static float sonicRingInset01(float progress) {
+        float p = progress < 0f ? 0f : progress > 1f ? 1f : progress;
+        float e = 1f - (1f - p) * (1f - p); // ease-out travel
+        return -0.10f + 0.88f * e;
+    }
+
+    /** Ring alpha envelope: quick swell in, gradual fade out
+     *  to nothing by the end of its life. */
+    public static float sonicRingAlpha(float progress) {
+        float p = progress < 0f ? 0f : progress > 1f ? 1f : progress;
+        float in = Math.min(1f, p / 0.10f);
+        float out = 1f - p;
+        return in * out * out * (3f - 2f * out) / 1.0f
+                * (p >= 1f ? 0f : 1f);
+    }
+
+    /** Ambient base glow （底衬常驻层）: deliberately SMALL —
+     *  low sensitivity, gentle small pulsing. It is the BASE
+     *  layer under the beat rings: always present on the
+     *  music page (faint when paused, small jumps while
+     *  playing), beat waves stack on top of it. */
+    public static float sonicAmbient(float tSec, float amp,
+            float sensScale) {
+        float a = amp < 0f ? 0f : amp > 1f ? 1f : amp;
+        float sens = sensScale > 0.1f && sensScale < 4f
+                ? sensScale : 1f;
+        double pulse = 0.5 + 0.5 * Math.sin(tSec * 2.4)
+                * Math.sin(tSec * 0.9 + 1.3);
+        return (float) ((0.35f + 0.65f * a) * (0.05 + 0.05 * pulse)
+                * (0.5 + 0.5 * Math.min(1.6f, sens)));
+    }
+
+    /** Independent beat-ring queue. update() advances every
+     *  live ring and, while playing, spawns one ring per
+     *  simulated beat (打几次鼓几道波). Paused: no new rings,
+     *  live ones finish fading. */
+    public static final class SonicFx {
+        private final float[] ages = new float[SONIC_MAX_RINGS];
+        private final float[] strengths = new float[SONIC_MAX_RINGS];
+        private float beatAcc;
+        private int beatIdx;
+        public int spawnedTotal;
+        public SonicFx() {
+            java.util.Arrays.fill(ages, -1f);
+            beatAcc = 0.18f; // first beat soon after play starts
+        }
+        /** Returns how many rings this step spawned
+         *  (simulated-beat mode). */
+        public int update(float dtSec, boolean playing,
+                float amp, float sensScale) {
+            return update(dtSec, playing, amp, sensScale, true);
+        }
+        /** simulateBeats=false when real Visualizer beats feed
+         *  spawnBeat() instead — rings still advance/fade. */
+        public int update(float dtSec, boolean playing,
+                float amp, float sensScale, boolean simulateBeats) {
+            float dt = dtSec < 0f ? 0f : Math.min(dtSec, 0.1f);
+            for (int i = 0; i < ages.length; i++) {
+                if (ages[i] < 0f) continue;
+                ages[i] += dt;
+                if (ages[i] >= SONIC_RING_LIFE) ages[i] = -1f;
+            }
+            if (!simulateBeats || !playing || amp < 0.25f) {
+                beatAcc = 0.18f; return 0;
+            }
+            beatAcc -= dt;
+            int spawned = 0;
+            while (beatAcc <= 0f) {
+                spawnBeat(1f);
+                spawned++;
+                float mul = SONIC_BEAT_PATTERN[
+                        beatIdx % SONIC_BEAT_PATTERN.length];
+                beatIdx++;
+                beatAcc += sonicBeatInterval(sensScale) * mul;
+                if (spawned > 4) { beatAcc = 0.18f; break; }
+            }
+            return spawned;
+        }
+        /** One beat = one ring. strength ~0.6..1.3 scales the
+         *  ring alpha (real drum hits vary; simulated = 1). */
+        public void spawnBeat(float strength) {
+            int slot = -1;
+            float oldest = -1f;
+            for (int i = 0; i < ages.length; i++) {
+                if (ages[i] < 0f) { slot = i; break; }
+                if (ages[i] > oldest) { oldest = ages[i]; slot = i; }
+            }
+            ages[slot] = 0f;
+            strengths[slot] = strength < 0.3f ? 0.3f
+                    : Math.min(strength, 1.4f);
+            spawnedTotal++;
+        }
+        public int ringCount() {
+            int n = 0;
+            for (float a : ages) if (a >= 0f) n++;
+            return n;
+        }
+        /** Progress 0..1 of live ring i (0 = just spawned at
+         *  the screen edge), or -1 if that slot is empty. */
+        public float ringProgress(int i) {
+            if (i < 0 || i >= ages.length || ages[i] < 0f)
+                return -1f;
+            return ages[i] / SONIC_RING_LIFE;
+        }
+        public float ringStrength(int i) {
+            if (i < 0 || i >= ages.length || ages[i] < 0f)
+                return 0f;
+            return strengths[i];
+        }
+        public void clear() {
+            java.util.Arrays.fill(ages, -1f);
+            beatAcc = 0.18f;
+        }
+    }
+
+    /** Low-band (drum) energy 0..~1 from a Visualizer FFT
+     *  capture: magnitudes of bins in ~40..180Hz. fft is
+     *  interleaved re/im bytes; samplingRateHz from
+     *  Visualizer.getSamplingRate()/1000. Pure/testable. */
+    public static float lowBandEnergy(byte[] fft,
+            int samplingRateHz) {
+        if (fft == null || fft.length < 8 || samplingRateHz <= 0)
+            return 0f;
+        int bins = fft.length / 2;
+        float binHz = samplingRateHz / (float) fft.length;
+        int lo = Math.max(1, (int) (40f / binHz));
+        int hi = Math.min(bins - 1, (int) (180f / binHz) + 1);
+        if (hi < lo) hi = lo;
+        double sum = 0;
+        for (int b = lo; b <= hi; b++) {
+            double re = fft[2 * b], im = fft[2 * b + 1];
+            sum += Math.sqrt(re * re + im * im) / 128.0;
+        }
+        float e = (float) (sum / (hi - lo + 1));
+        return e < 0f ? 0f : Math.min(e, 1.5f);
+    }
+
+    /** Adaptive low-band peak detector: a beat is a rising
+     *  low-band energy well above its recent average, with a
+     *  refractory gap so one drum hit = one wave. Returns
+     *  strength ~0.6..1.3, or 0 for no beat. */
+    public static final class BeatDetector {
+        private float mean = -1f, prev;
+        private long lastBeatMs = -1000;
+        public float feed(float energy, long nowMs) {
+            float e = energy < 0f ? 0f : Math.min(energy, 1.5f);
+            if (mean < 0f) { mean = e; prev = e; return 0f; }
+            float threshold = mean * 1.45f + 0.012f;
+            float strength = 0f;
+            if (e > threshold && e > prev * 1.12f
+                    && nowMs - lastBeatMs >= 190) {
+                strength = 0.6f + Math.min(0.7f,
+                        (e / threshold - 1f) * 0.9f);
+                lastBeatMs = nowMs;
+            }
+            mean += (e - mean) * 0.06f;
+            prev = e;
+            return strength;
+        }
+        public void reset() { mean = -1f; prev = 0f; }
+    }
+
     /** v2.17: rateScale from effect sensitivity. */
     public static float waveAmpStep(float amp, boolean playing,
                                     float dtSec, float rateScale) {

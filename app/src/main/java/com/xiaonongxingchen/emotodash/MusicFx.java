@@ -106,6 +106,93 @@ public final class MusicFx {
         stroke.setShadowLayer(0f, 0f, 0f, 0);
     }
 
+    /**
+     * v2.37 sonic-wave layer （音波特效） for every music page:
+     * between beats a SMALL ambient glow pulses gently around
+     * the edge （灵敏度小、波动小）; on each simulated beat one
+     * wave ring rolls in FROM OFF-SCREEN, undulating like a
+     * sound wave as it travels inward, then fades away —
+     * one ring per beat, queue in MusicState.SonicFx. Caller
+     * draws it over the tunnel/background and UNDER content,
+     * so it coexists with ocean/hill border + tunnel without
+     * covering text/buttons. Beats are real low-band peaks
+     * (Visualizer) when permitted, else simulated rhythm.
+     */
+    public static void drawSonicWaves(Canvas cv, Paint stroke,
+            int w, int h, MusicState.SonicFx fx, float tSec,
+            float amp, float s, int waveColor, float alpha,
+            float sensScale) {
+        if (fx == null || w <= 0 || h <= 0) return;
+        stroke.setStyle(Paint.Style.STROKE);
+        stroke.setStrokeCap(Paint.Cap.ROUND);
+        stroke.setStrokeJoin(Paint.Join.ROUND);
+        // ambient glow: segmented edge halo, band-modulated,
+        // deliberately faint/small between beats
+        float amb = MusicState.sonicAmbient(tSec, amp, sensScale);
+        if (amb > 0.004f) {
+            float inset = 7f * s;
+            float cornerR = Math.min(w, h) * 0.09f;
+            int seg = 72;
+            float[] prev = MusicState.perimeterBasePoint(0f,
+                    inset, inset, w - inset, h - inset, cornerR);
+            stroke.setShadowLayer(12f * s, 0f, 0f,
+                    a(waveColor, alpha * amb * 0.9f));
+            for (int k = 1; k <= seg; k++) {
+                float t01 = k / (float) seg;
+                float[] pt = MusicState.perimeterBasePoint(t01,
+                        inset, inset, w - inset, h - inset,
+                        cornerR);
+                float g = MusicState.bandGainCyclic(
+                        t01 - 0.5f / seg, tSec, amp);
+                stroke.setStrokeWidth((3.2f + 2.2f * g) * s);
+                stroke.setColor(a(waveColor,
+                        alpha * amb * g));
+                cv.drawLine(prev[0], prev[1], pt[0], pt[1], stroke);
+                prev = pt;
+            }
+        }
+        // beat rings: off-screen -> inward, undulating, fading
+        float half = Math.min(w, h) / 2f;
+        int n = 200;
+        for (int i = 0; i < MusicState.SONIC_MAX_RINGS; i++) {
+            float prog = fx.ringProgress(i);
+            if (prog < 0f) continue;
+            float ra = MusicState.sonicRingAlpha(prog)
+                    * fx.ringStrength(i);
+            if (ra < 0.01f) continue;
+            float inset = MusicState.sonicRingInset01(prog) * half;
+            float cornerR = Math.max(16f * s,
+                    Math.min(w, h) * 0.10f - inset * 0.35f);
+            float undAmp = (10f + 8f * Math.min(1.6f, sensScale))
+                    * s * (1f - prog * 0.7f);
+            Path ring = new Path();
+            for (int k = 0; k <= n; k++) {
+                float t01 = k / (float) n;
+                float[] b = MusicState.perimeterBasePoint(t01,
+                        inset, inset, w - inset, h - inset,
+                        cornerR);
+                float off = (float) Math.sin(t01 * Math.PI * 18
+                        - prog * 9.0) * undAmp * 0.45f;
+                float x = b[0] + b[2] * off;
+                float y = b[1] + b[3] * off;
+                if (k == 0) ring.moveTo(x, y); else ring.lineTo(x, y);
+            }
+            ring.close();
+            // glow pass then bright core, like the wave crest
+            stroke.setShadowLayer(14f * s, 0f, 0f,
+                    a(waveColor, alpha * ra * 0.55f));
+            stroke.setStrokeWidth((5.5f + 4f * prog) * s);
+            stroke.setColor(a(waveColor, alpha * ra * 0.20f));
+            cv.drawPath(ring, stroke);
+            stroke.setStrokeWidth((1.7f + 1.3f * prog) * s);
+            stroke.setColor(a(
+                    MusicState.lightenColor(waveColor, 0.3f),
+                    alpha * ra * 0.62f));
+            cv.drawPath(ring, stroke);
+        }
+        stroke.setShadowLayer(0f, 0f, 0f, 0);
+    }
+
     private static int a(int color, float alpha01) {
         int base = (color >>> 24) & 0xFF;
         return Ui.withAlpha(color,

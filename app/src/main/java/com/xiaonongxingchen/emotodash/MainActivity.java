@@ -145,6 +145,7 @@ public class MainActivity extends Activity implements Engine.Listener, MapPane.H
     private MusicView musicView;
     private SpeedPillView speedPill;
     private MusicController musicController;
+    private final SonicAudio sonicAudio = new SonicAudio(); // v2.37
     private float musicT;           // 0 closed, 1 open (slide anim)
     private boolean swipeFired;     // page swipe already handled
     private boolean swipeOnSpeed;   // touch started on speed card/disc
@@ -591,6 +592,32 @@ public class MainActivity extends Activity implements Engine.Listener, MapPane.H
         syncLayoutVisibility();
     }
 
+    /** v2.37 sonic beat source: real Visualizer drum detection
+     *  when 音波特效 on + 音波鼓点来源=真实采样 + RECORD_AUDIO
+     *  granted (asked once on first music-page open; denial or
+     *  不用录音 -> simulated rhythm, never nagged). Returns
+     *  true while real beats are flowing. */
+    private boolean ensureSonicAudio() {
+        if (!Prefs.musicSonicFx(this)
+                || !Prefs.musicSonicRealAudio(this)) {
+            sonicAudio.stop();
+            return false;
+        }
+        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO)
+                == PackageManager.PERMISSION_GRANTED)
+            return sonicAudio.start();
+        sonicAudio.stop();
+        if (!Prefs.sonicPermAsked(this)) {
+            Prefs.setSonicPermAsked(this);
+            Toast.makeText(this,
+                    "音波特效想用录音权限做真实鼓点检测（仅本地分析，不录音不上传；可在设置→音乐选不用录音）",
+                    Toast.LENGTH_LONG).show();
+            requestPermissions(new String[]{
+                    Manifest.permission.RECORD_AUDIO}, 101);
+        }
+        return false;
+    }
+
     private void feedMusic(long frameNs) {
         if (musicController == null || musicView == null) return;
         musicView.accent = styleAccent();
@@ -617,6 +644,11 @@ public class MainActivity extends Activity implements Engine.Listener, MapPane.H
         musicView.waveSens = MusicState.waveSensScale(
                 Prefs.musicWaveSens(this));
         musicView.rectTunnel = Prefs.musicRectTunnel(this); // v2.31
+        musicView.sonicFx = Prefs.musicSonicFx(this); // v2.37
+        musicView.sonicRealActive = ensureSonicAudio();
+        if (musicView.sonicRealActive)
+            musicView.queueSonicBeats(sonicAudio.drainBeats(),
+                    sonicAudio.lastStrength());
         musicView.advance(frameNs);
         if (speedPill != null) {
             speedPill.speedKmh = displaySpeedKmh;
@@ -704,6 +736,11 @@ public class MainActivity extends Activity implements Engine.Listener, MapPane.H
         musicFullView.waveSens = MusicState.waveSensScale(
                 Prefs.musicWaveSens(this));
         musicFullView.rectTunnel = Prefs.musicRectTunnel(this);
+        musicFullView.sonicFx = Prefs.musicSonicFx(this); // v2.37
+        musicFullView.sonicRealActive = ensureSonicAudio();
+        if (musicFullView.sonicRealActive)
+            musicFullView.queueSonicBeats(sonicAudio.drainBeats(),
+                    sonicAudio.lastStrength());
         musicFullView.speedKmh = displaySpeedKmh;
         musicFullView.speedDigit = speedDigit;
         musicFullView.mph = Prefs.useMph(this);
@@ -898,6 +935,7 @@ public class MainActivity extends Activity implements Engine.Listener, MapPane.H
         super.onPause();
         frameRunning = false;
         if (musicController != null) musicController.stop();
+        sonicAudio.stop(); // v2.37 release Visualizer
         handler.removeCallbacks(clockTick);
         engine.removeListener(this);
         if (mapResumed) { mapPane.onPause(); mapResumed = false; }
@@ -2705,6 +2743,21 @@ public class MainActivity extends Activity implements Engine.Listener, MapPane.H
     @Override
     public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+        if (requestCode == 101) { // v2.37 RECORD_AUDIO for sonic beats
+            boolean granted = grantResults.length > 0
+                    && grantResults[0]
+                            == PackageManager.PERMISSION_GRANTED;
+            if (granted) {
+                sonicAudio.start();
+                Toast.makeText(this, "真实鼓点检测已开启（仅本地分析）",
+                        Toast.LENGTH_SHORT).show();
+            } else {
+                Toast.makeText(this,
+                        "未授予录音权限：音波鼓点自动回退模拟节拍",
+                        Toast.LENGTH_LONG).show();
+            }
+            return;
+        }
         if (engine.hasLocationPermission()) {
             engine.startGps();
             if (Prefs.dashMode(this) == 0 && !mapResumed) {

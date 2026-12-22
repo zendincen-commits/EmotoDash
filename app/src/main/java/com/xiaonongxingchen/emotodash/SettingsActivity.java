@@ -660,6 +660,29 @@ public class SettingsActivity extends Activity {
                 Prefs.musicRectTunnel(this),
                 on -> Prefs.setMusicRectTunnel(this, on)));
         card.addView(Ui.divider(this));
+        // v2.37 sonic-wave layer on every music page
+        card.addView(switchRow(Icons.BOLT, "音波特效",
+                "所有音乐页（大页+小卡片）：先有一层小光晕小跳动做底衬，鼓点时一道波从屏幕外向内波动推进再渐渐消失，打几次鼓几道波，叠在底衬之上；与海浪/山丘边框、长方形隧道共存不遮挡。鼓点来源见下一项（真实采样/不用录音）",
+                Prefs.musicSonicFx(this),
+                on -> Prefs.setMusicSonicFx(this, on)));
+        card.addView(Ui.divider(this));
+        card.addView(segmentedRow("音波鼓点来源",
+                "真实采样：申请录音权限，用系统 Visualizer 分析输出音频的低频峰值做鼓点检测，打几次鼓几道波（仅本地分析，不录音、不保存、不上传）；不用录音：不申请权限，播放状态模拟节拍。拒绝录音权限会自动回退模拟节拍",
+                new String[]{"真实采样", "不用录音"},
+                Prefs.musicSonicRealAudio(this) ? 0 : 1,
+                idx -> {
+                    Prefs.setMusicSonicRealAudio(this, idx == 0);
+                    if (idx == 0 && checkSelfPermission(
+                            android.Manifest.permission.RECORD_AUDIO)
+                            != android.content.pm.PackageManager
+                                    .PERMISSION_GRANTED) {
+                        Prefs.setSonicPermAsked(this);
+                        requestPermissions(new String[]{
+                                android.Manifest.permission
+                                        .RECORD_AUDIO}, 101);
+                    }
+                }));
+        card.addView(Ui.divider(this));
         card.addView(segmentedRow("音乐边框特效",
                 "海浪（默认）：半透明波浪一层层叠在边缘，层距渐小、颜色渐淡；山丘：多层山峰层叠起伏，基线贴边、四周完整可见；或关",
                 new String[]{"海浪", "山丘", "关"},

@@ -234,6 +234,35 @@ public final class Prefs {
         get(c).edit().putBoolean("music_rect_tunnel", on).apply();
     }
 
+    /** v2.37 sonic-wave layer on every music page (full page
+     *  + mini card): small ambient glow pulsing, plus a wave
+     *  ring rolling in from off-screen on each simulated beat
+     *  and fading. Playback-state animation, NOT real audio
+     *  sampling / drum detection. Default on. */
+    public static boolean musicSonicFx(Context c) {
+        return get(c).getBoolean("music_sonic_fx", true);
+    }
+    public static void setMusicSonicFx(Context c, boolean on) {
+        get(c).edit().putBoolean("music_sonic_fx", on).apply();
+    }
+
+    /** v2.37 sonic beat source: true = real drum detection
+     *  (RECORD_AUDIO + Visualizer low-band peaks, local only),
+     *  false = 不用录音 (simulated beat, no permission asked).
+     *  Default real; denial auto-falls back to simulated. */
+    public static boolean musicSonicRealAudio(Context c) {
+        return get(c).getBoolean("music_sonic_real_audio", true);
+    }
+    public static void setMusicSonicRealAudio(Context c, boolean on) {
+        get(c).edit().putBoolean("music_sonic_real_audio", on).apply();
+    }
+    public static boolean sonicPermAsked(Context c) {
+        return get(c).getBoolean("sonic_perm_asked", false);
+    }
+    public static void setSonicPermAsked(Context c) {
+        get(c).edit().putBoolean("sonic_perm_asked", true).apply();
+    }
+
     /** v2.26 音波灵敏度 0..100, default 75 (lively): scales
      *  edge-wave amplitude/motion + hill-progress pulsing. */
     public static int musicWaveSens(Context c) {

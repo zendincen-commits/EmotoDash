@@ -1174,6 +1174,88 @@ public class MusicStateTest {
                 3000, true, 72000),
                 "next song line", "song change takes new line");
 
+        // ---- v2.37 sonic-wave layer ----
+        // ring travels from off-screen inward, alpha fades out
+        ok(MusicState.sonicRingInset01(0f) < 0f,
+                "sonic ring starts outside the screen");
+        ok(MusicState.sonicRingInset01(0.5f)
+                > MusicState.sonicRingInset01(0.1f)
+                && MusicState.sonicRingInset01(1f)
+                > MusicState.sonicRingInset01(0.5f),
+                "sonic ring rolls inward");
+        ok(MusicState.sonicRingAlpha(0f) == 0f
+                && MusicState.sonicRingAlpha(0.15f) > 0.5f
+                && MusicState.sonicRingAlpha(0.9f)
+                < MusicState.sonicRingAlpha(0.4f)
+                && MusicState.sonicRingAlpha(1f) == 0f,
+                "sonic ring swells then fades to nothing");
+        // ambient base: small, permanent (paused faint, playing
+        // small jumps), never big
+        float ambPaused = MusicState.sonicAmbient(1.0f, 0f, 1.59f);
+        float ambPlay = 0f;
+        for (float ts = 0; ts < 6f; ts += 0.1f)
+            ambPlay = Math.max(ambPlay,
+                    MusicState.sonicAmbient(ts, 1f, 1.59f));
+        ok(ambPaused > 0f && ambPaused < ambPlay && ambPlay < 0.16f,
+                "sonic ambient base small + permanent");
+        // beat queue: one ring per simulated beat, independent
+        MusicState.SonicFx fx = new MusicState.SonicFx();
+        int spawned = 0;
+        for (int i = 0; i < 200; i++)
+            spawned += fx.update(0.016f, true, 1f, 1.59f);
+        ok(spawned >= 4 && fx.spawnedTotal == spawned,
+                "sonic beats spawn rings while playing");
+        ok(fx.ringCount() >= 1
+                && fx.ringCount() <= MusicState.SONIC_MAX_RINGS,
+                "sonic ring queue bounded, rings alive");
+        // paused: no new beats, live rings finish fading
+        int before = fx.spawnedTotal;
+        for (int i = 0; i < 200; i++)
+            fx.update(0.016f, false, 0f, 1.59f);
+        ok(fx.spawnedTotal == before && fx.ringCount() == 0,
+                "sonic paused: no beats, rings fade out");
+        // sensitivity: higher -> shorter beat interval
+        ok(MusicState.sonicBeatInterval(2f)
+                < MusicState.sonicBeatInterval(0.35f),
+                "sonic beat interval follows sensitivity");
+        ok(MusicState.sonicBeatInterval(99f) > 0f
+                && MusicState.sonicAmbient(0f, 5f, 99f) >= 0f,
+                "sonic finite for bad inputs");
+
+        // v2.37 real beat detection (Visualizer low-band peaks)
+        MusicState.BeatDetector bd = new MusicState.BeatDetector();
+        float hit = 0f;
+        for (int i = 0; i < 40; i++)
+            bd.feed(0.05f, i * 23L); // steady low energy
+        hit = bd.feed(0.30f, 1000L); // drum hit: peak
+        ok(hit >= 0.6f, "beat detector fires on low-band peak");
+        ok(bd.feed(0.32f, 1050L) == 0f,
+                "beat refractory: one hit one wave");
+        for (int i = 0; i < 40; i++) bd.feed(0.05f, 1100 + i * 23L);
+        ok(bd.feed(0.28f, 2200L) >= 0.6f,
+                "beat detector fires again after gap");
+        ok(bd.feed(0.01f, 3000L) == 0f,
+                "beat detector quiet on silence");
+        // lowBandEnergy: strong low bin vs silent fft
+        byte[] fft = new byte[1024];
+        ok(MusicState.lowBandEnergy(fft, 44100) == 0f,
+                "lowBandEnergy silent = 0");
+        fft[2 * 3] = 100; fft[2 * 3 + 1] = 60; // ~129Hz bin
+        ok(MusicState.lowBandEnergy(fft, 44100) > 0.05f,
+                "lowBandEnergy hears drum bin");
+        byte[] hi = new byte[1024];
+        hi[2 * 300] = 120; // high freq only
+        ok(MusicState.lowBandEnergy(hi, 44100) == 0f,
+                "lowBandEnergy ignores high freq");
+        // external beats: spawnBeat strength, no simulation
+        MusicState.SonicFx fx2 = new MusicState.SonicFx();
+        fx2.update(0.016f, true, 1f, 1.59f, false);
+        ok(fx2.ringCount() == 0,
+                "sonic real mode: no simulated beats");
+        fx2.spawnBeat(1.2f); fx2.spawnBeat(0.7f);
+        ok(fx2.ringCount() == 2 && fx2.spawnedTotal == 2,
+                "sonic real beats spawn one ring each");
+
         System.out.println("MusicStateTest OK (" + checks + " checks)");
     }
 }
