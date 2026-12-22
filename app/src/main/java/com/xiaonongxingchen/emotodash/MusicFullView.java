@@ -398,18 +398,28 @@ public class MusicFullView extends View {
         // ---- right: lyrics ----
         float rx = layout[3], rRight = w - pad;
         float rcx = (rx + rRight) / 2f;
-        float lyrTop = 96f * s;
-        float lyrBottom = waveTop - 118f * s;
+        float progY = waveTop - 84f * s;
+        float lyrTop = 92f * s;
+        // v2.53: lyric glyphs stop above the progress crest —
+        // the old lyrBottom + lineH cull let the last scrolling
+        // line land exactly on the bar (user screenshot:
+        // 歌词和进度条重叠了）
+        float lyrBottom = MusicState.fullLyricBottomY(progY, s,
+                waveSens, progressStyle == MusicFx.PROG_HILL);
         int idx = currentLyricIndex();
         if (idx >= 0 && lyricLines.length >= 2) {
             // timed multi-line: scroll, current highlighted
-            float lineH = 34f * s;
+            float lineH = 32f * s;
             float midY = (lyrTop + lyrBottom) / 2f;
             for (int i = 0; i < lyricLines.length; i++) {
                 float y = midY + (i - lyricScroll) * lineH;
-                if (y < lyrTop - lineH || y > lyrBottom + lineH) continue;
+                if (y < lyrTop - lineH) continue;
+                // baseline is y + 7s, descenders reach ~y + 11s
+                float fade = MusicState.lyricBottomFade(
+                        y + 11f * s, lyrBottom, lineH);
+                if (fade <= 0.02f) continue;
                 float dist = Math.abs(i - lyricScroll);
-                float la = alpha * DashMath.clamp(
+                float la = alpha * fade * DashMath.clamp(
                         1f - dist * 0.28f, 0.12f, 1f);
                 boolean cur = i == idx;
                 fitText(cv, lyricLines[i], rcx, y + 7f * s,
@@ -436,7 +446,6 @@ public class MusicFullView extends View {
         }
 
         // ---- progress (seekable when the session supports it) ----
-        float progY = waveTop - 84f * s;
         float barL = rx + 44f * s, barR = rRight - 44f * s;
         progRect.set(barL, progY - 16f * s, barR, progY + 16f * s);
         float frac = seeking && seekFrac >= 0f ? seekFrac

@@ -1772,6 +1772,63 @@ public class MusicStateTest {
                 110000, true, 521000);
         ok(k6.consumeEvent() != null,
                 "v2.52 real stale still logged after 15s+");
+        // v2.53: lyrics clear of the progress bar / hill crest
+        // design space s=1: waveTop=296, progY=212, lyrTop=92
+        float progY = 212f;
+        float crest = MusicState.hillProgressCrestMax(1.59f);
+        ok(crest > 32f && crest < 34f,
+                "v2.53 hill crest max at default sens");
+        ok(MusicState.hillProgressCrestMax(99f)
+                        == MusicState.hillProgressCrestMax(2.0f)
+                && MusicState.hillProgressCrestMax(-1f)
+                        == MusicState.hillProgressCrestMax(0.35f),
+                "v2.53 crest sens clamped");
+        float lyrBottom = MusicState.fullLyricBottomY(
+                progY, 1f, 1.59f, true);
+        ok(lyrBottom <= progY - crest - 4f + 0.001f,
+                "v2.53 lyric bottom above hill crest + gap");
+        ok(MusicState.fullLyricBottomY(progY, 1f, 1.59f, false)
+                        == progY - 16f,
+                "v2.53 plain bar lyric clearance");
+        ok(MusicState.fullLyricBottomY(progY, 2f, 1.59f, true)
+                        == progY - 2f * (crest + 4f),
+                "v2.53 lyric clearance scales with s");
+        // scrolling lines: lineH=32, mid centred in the window;
+        // the line below current stays clear, the next one
+        // (which used to land on the bar) is fully faded out
+        float lineH = 32f;
+        float midY = (92f + lyrBottom) / 2f;
+        ok(MusicState.lyricBottomFade(midY + lineH + 11f,
+                        lyrBottom, lineH) > 0.9f,
+                "v2.53 line below current fully visible");
+        ok(MusicState.lyricBottomFade(midY + 2f * lineH + 11f,
+                        lyrBottom, lineH) == 0f,
+                "v2.53 second line below never reaches bar");
+        ok(midY + 2f * lineH + 7f > progY - crest,
+                "v2.53 old layout indeed overlapped crest");
+        // mid-scroll: incoming line fades in only once clear
+        float fIn = MusicState.lyricBottomFade(
+                lyrBottom + 4f, lyrBottom, lineH);
+        ok(fIn > 0f && fIn < 1f,
+                "v2.53 incoming line partial fade near boundary");
+        ok(MusicState.lyricBottomFade(lyrBottom + 16f,
+                        lyrBottom, lineH) == 0f
+                && MusicState.lyricBottomFade(lyrBottom,
+                        lyrBottom, lineH) == 1f,
+                "v2.53 fade endpoints");
+        // max sensitivity: crest taller, window shrinks, the
+        // line below current still mostly visible
+        float lyrBottomMax = MusicState.fullLyricBottomY(
+                progY, 1f, 2.0f, true);
+        float midMax = (92f + lyrBottomMax) / 2f;
+        ok(lyrBottomMax < lyrBottom
+                && MusicState.lyricBottomFade(
+                        midMax + lineH + 11f, lyrBottomMax,
+                        lineH) > 0.6f
+                && MusicState.lyricBottomFade(
+                        midMax + 2f * lineH + 11f, lyrBottomMax,
+                        lineH) == 0f,
+                "v2.53 max sens still separated");
         System.out.println("MusicStateTest OK (" + checks + " checks)");
     }
 }

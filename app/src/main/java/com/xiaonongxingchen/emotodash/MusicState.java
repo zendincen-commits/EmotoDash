@@ -2474,6 +2474,46 @@ public final class MusicState {
         return fullMusicLayout(w, s)[4];
     }
 
+    /** v2.53: tallest the wave-hill progress crest can rise
+     *  above its baseline, in design units (multiply by s):
+     *  hillHeight caps at 0.88 and MusicFx scales it by
+     *  (20 + 11 * sensScale). Lyrics must stay clear of this,
+     *  not just of the baseline — v2.52 let the last scrolling
+     *  line sit right on the bar (user screenshot). */
+    public static float hillProgressCrestMax(float sensScale) {
+        float sens = sensScale < 0.35f ? 0.35f
+                : Math.min(sensScale, 2.0f);
+        return 0.88f * (20f + 11f * sens);
+    }
+
+    /** v2.53: lowest y (px) lyric glyphs may reach on the full
+     *  music page: above the progress crest (hill style) or
+     *  above the plain bar, with a small gap either way. */
+    public static float fullLyricBottomY(float progY, float s,
+                                         float sensScale,
+                                         boolean hillStyle) {
+        float clear = hillStyle
+                ? hillProgressCrestMax(sensScale) + 4f : 16f;
+        return progY - clear * s;
+    }
+
+    /** v2.53: fade factor 0..1 for a scrolling lyric line whose
+     *  glyph bottom is glyphBottomY, approaching the lyric
+     *  area bottom: full at the boundary, fading out over the
+     *  next half line-height (descender tips only — the line
+     *  body stays above the crest), so the incoming line
+     *  rises clear of the progress bar instead of landing on
+     *  it at full strength mid-scroll. */
+    public static float lyricBottomFade(float glyphBottomY,
+                                        float lyricBottomY,
+                                        float lineH) {
+        if (lineH <= 0f) return glyphBottomY <= lyricBottomY
+                ? 1f : 0f;
+        float f = (lyricBottomY - glyphBottomY) / (0.5f * lineH)
+                + 1f;
+        return f < 0f ? 0f : f > 1f ? 1f : f;
+    }
+
     // ---------- v2.15 album-art dominant colour ----------
     public static final int WAVE_FALLBACK = 0xFF22E6A8;
 
