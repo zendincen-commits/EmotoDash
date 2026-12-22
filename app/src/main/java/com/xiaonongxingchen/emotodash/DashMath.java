@@ -758,6 +758,30 @@ public final class DashMath {
         return new float[]{cx, cy, Math.max(60f, r), s, leftX, rightX, bottomY};
     }
 
+    /** Compass strip layout (v2.21): the 东南西北 strip hugs the top
+     *  edge — backing top only 4s below the safe-area top (cutout
+     *  inset respected), tick row at 24s, backing bottom at 40s.
+     *  The old strip sat 16s..52s and pressed toward the arc-top
+     *  tick label; user asked for it at the very top. Half-width is
+     *  123.4s, centred, so the corner clock/GPS pills stay clear on
+     *  every supported landscape size.
+     *  Returns {backingTop, tickY, backingBottom, halfWidth} in px. */
+    public static float[] compassStripLayout(float safeT, float s) {
+        float unit = Math.max(0.2f, finiteOr(s, 1f));
+        float st = Math.max(0f, finiteOr(safeT, 0f));
+        return new float[]{st + 4f * unit, st + 24f * unit,
+                st + 40f * unit, 123.4f * unit};
+    }
+
+    /** Bottom trip-progress fraction (v2.21): the bar under the dial
+     *  is 本次里程 within its current 10 km cycle — 3.39 km fills
+     *  ~34%, 10 km wraps to empty and refills. Same fraction as the
+     *  本次里程 card's mini bar. Negative/NaN trip reads empty. */
+    public static float tripBarFrac(double tripM) {
+        if (!(tripM > 0)) return 0f;
+        return (float) ((tripM % 10000.0) / 10000.0);
+    }
+
     /** Side-card column layout (v2.10): three cards per side with a
      *  guaranteed gap, fitted between the top pills and the bottom
      *  odometer bar. Previously card height was fixed at 62s while

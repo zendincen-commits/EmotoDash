@@ -18,7 +18,7 @@ import java.util.Random;
 /**
  * Pure (no-map) dashboard. One canvas, parameters embedded into the
  * instrument itself: central speed + arc (avg/max markers on the arc,
- * battery as outer arc), compass strip, lean-bound confined moon / forward particle tunnel / speed-bound glow per style, trip+odo bottom bar, G dot.
+ * battery as outer arc), compass strip at the top edge, lean-bound confined moon / forward particle tunnel / speed-bound glow per style, trip-progress bottom bar, G dot.
  *
  * v2.2 极速：2400-particle preallocated pool in three layers — background
  * dust, dense mid streaks and foreground beams — all streaming radially
@@ -1214,14 +1214,14 @@ public class DashView extends View {
     private void drawCompassStrip(Canvas canvas, int w, int h, float s,
                                   float cx, float bottomY) {
         if (headingDeg < 0) return;
-        // moon occupies top centre -> compass lives bottom-left, clear
-        // of the arc and side blocks
-        float y = insetT + 36f * s;
+        // v2.21: strip hugs the top edge (backing top 4s below the
+        // safe-area top), clear of the arc-top tick label and the
+        // corner clock/GPS pills. Moon style has no strip.
+        float[] cl = DashMath.compassStripLayout(insetT, s);
+        float y = cl[1];
         float pxPerDeg = 2.1f * s;
-        // glass backing so labels read over moon/particles
-        float halfW = 54f * pxPerDeg;
-        oval.set(cx - halfW - 10f * s, y - 20f * s,
-                cx + halfW + 10f * s, y + 16f * s);
+        // glass backing so labels read over particles
+        oval.set(cx - cl[3], cl[0], cx + cl[3], cl[2]);
         fill.setStyle(Paint.Style.FILL);
         fill.setShader(null);
         fill.setColor(0xB80A1220);
@@ -1620,24 +1620,28 @@ public class DashView extends View {
         stroke.setColor(0x40FFFFFF);
         stroke.setStrokeWidth((5f + 3f * link) * s);
         canvas.drawLine(x0, y, x1, y, stroke);
-        float frac = (float) ((tripM % 10000.0) / 10000.0);
+        // v2.21: this bar is 本次里程 progress within its current
+        // 10 km cycle (3.39 km -> ~34% filled, wraps every 10 km).
+        // The 总里程 pill that rode on it is gone (user: it blocked
+        // the bar) — odometer data stays in records/settings and on
+        // the map page; the bar now shows end labels + 2 km ticks so
+        // it explains itself without covering the fill.
+        float frac = DashMath.tripBarFrac(tripM);
         stroke.setColor(acc);
         if (frac > 0.003f) canvas.drawLine(x0, y, x0 + (x1 - x0) * frac, y, stroke);
-        // odometer pill riding on the bar
-        String odo = String.format(Locale.US, "总里程 %.1f km", odoM / 1000.0);
-        text.setTypeface(Typeface.create(Typeface.MONOSPACE, Typeface.BOLD));
-        text.setTextSize(14.5f * s);
-        float tw = text.measureText(odo);
-        oval.set(cx - tw / 2f - 14f * s, y - 13f * s,
-                cx + tw / 2f + 14f * s, y + 13f * s);
-        fill.setColor(0xD90A1220);
-        canvas.drawRoundRect(oval, 13f * s, 13f * s, fill);
-        stroke.setColor(0x3DFFFFFF);
-        stroke.setStrokeWidth(Math.max(1f, s));
-        canvas.drawRoundRect(oval, 13f * s, 13f * s, stroke);
-        text.setTextAlign(Paint.Align.CENTER);
-        text.setColor(0xFFF2F7FA);
-        canvas.drawText(odo, cx, y + 5f * s, text);
+        stroke.setColor(0x66FFFFFF);
+        stroke.setStrokeWidth(Math.max(1f, 1.4f * s));
+        for (int i = 1; i < 5; i++) {
+            float tx = x0 + (x1 - x0) * i / 5f;
+            canvas.drawLine(tx, y - 5f * s, tx, y + 5f * s, stroke);
+        }
+        text.setTypeface(Typeface.DEFAULT_BOLD);
+        text.setTextSize(11.5f * s);
+        text.setColor(0xB3FFFFFF);
+        text.setTextAlign(Paint.Align.RIGHT);
+        canvas.drawText("本次", x0 - 10f * s, y + 4f * s, text);
+        text.setTextAlign(Paint.Align.LEFT);
+        canvas.drawText("10km", x1 + 10f * s, y + 4f * s, text);
         if (recState != 0) {
             text.setTextAlign(Paint.Align.LEFT);
             text.setTypeface(Typeface.DEFAULT_BOLD);

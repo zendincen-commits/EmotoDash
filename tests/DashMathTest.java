@@ -704,15 +704,30 @@ public class DashMathTest {
                 // cards clear the bottom odometer strip (bottomY-15s)
                 ok(cardBottom <= lay[6] - 15 * s + 0.5f,
                         tag + " cards clear bottom bar");
-                // compass backing (centre, bottom 52s) clears the
-                // arc-top tick label and the side cards horizontally
+                // v2.21 compass strip hugs the top edge: backing
+                // 4s..40s, clears the arc-top tick label, the side
+                // cards and the corner clock/GPS pills horizontally
+                float[] cl = DashMath.compassStripLayout(0, s);
+                ok(Math.abs(cl[0] - 4 * s) < 0.01f
+                                && Math.abs(cl[2] - 40 * s) < 0.01f,
+                        tag + " compass at top edge");
                 float strokeW = r * 0.14f;
                 float arcLabelY = cy - (r - strokeW * 2.45f);
-                ok(52 * s < arcLabelY - 8 * s,
+                ok(cl[2] < arcLabelY - 8 * s,
                         tag + " compass clears arc top label");
                 float cardRight = lay[4] + 152 * s;
-                ok(cardRight < cx - 64 * s || col[0] > 52 * s,
+                ok(cardRight < cx - cl[3] || col[0] > cl[2],
                         tag + " compass clears left cards");
+                // clock pill right edge ~84s, GPS pill left edge
+                // ~w-173s (13s font, longest 已定位 text)
+                ok(cx - cl[3] > 90 * s, tag + " compass clears clock");
+                ok(cx + cl[3] < wh[0] - 180 * s,
+                        tag + " compass clears GPS pill");
+                // bottom trip bar end labels （本次/10km) stay on
+                // screen and clear the side-card columns' x-range
+                float barX0 = cx - r * 1.28f, barX1 = cx + r * 1.28f;
+                ok(barX0 - 40 * s > 0 && barX1 + 48 * s < wh[0],
+                        tag + " trip bar labels on screen");
                 // legend baseline clamp clears bottom strip
                 float legendY = Math.min(cy + r * 0.86f, lay[6] - 25 * s);
                 ok(legendY + 3 * s < lay[6] - 15 * s,
@@ -725,6 +740,24 @@ public class DashMathTest {
                         tag + " moon 60 label clears heading ticks");
             }
         }
+
+        // ---- v2.21 trip-progress bar fraction (10 km cycle) ----
+        ok(DashMath.tripBarFrac(0) == 0f, "trip bar empty at 0");
+        ok(Math.abs(DashMath.tripBarFrac(3390) - 0.339f) < 0.001f,
+                "trip bar 3.39km ~34%");
+        ok(Math.abs(DashMath.tripBarFrac(9999) - 0.9999f) < 0.001f,
+                "trip bar near full at 9.999km");
+        ok(DashMath.tripBarFrac(10000) == 0f, "trip bar wraps at 10km");
+        ok(Math.abs(DashMath.tripBarFrac(12340) - 0.234f) < 0.001f,
+                "trip bar second cycle");
+        ok(DashMath.tripBarFrac(-5) == 0f
+                        && DashMath.tripBarFrac(Double.NaN) == 0f,
+                "trip bar bad input empty");
+        // compass layout respects cutout inset
+        float[] cl2 = DashMath.compassStripLayout(60, 2.5f);
+        ok(Math.abs(cl2[0] - 70f) < 0.01f
+                        && Math.abs(cl2[2] - 160f) < 0.01f,
+                "compass below cutout inset");
 
         System.out.println("DashMathTest OK (" + checks + " checks)");
     }
