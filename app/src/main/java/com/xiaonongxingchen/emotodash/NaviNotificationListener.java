@@ -157,7 +157,15 @@ public class NaviNotificationListener extends NotificationListenerService {
     @Override
     public void onNotificationRemoved(StatusBarNotification sbn) {
         try {
-            if (sbn != null && GAODE_PKG.equals(sbn.getPackageName()))
+            if (sbn == null) return;
+            // v2.25: music lyric may have vanished with the
+            // notification — let the music page re-read (no stale)
+            java.util.function.Consumer<String> ping = musicPing;
+            if (ping != null) {
+                try { ping.accept(sbn.getPackageName()); }
+                catch (Throwable ignored) {}
+            }
+            if (GAODE_PKG.equals(sbn.getPackageName()))
                 TrafficLight.clear();
         } catch (Throwable ignored) {}
     }

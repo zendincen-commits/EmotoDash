@@ -65,6 +65,7 @@ public final class MusicController {
     private String rawTitle, rawDisplayTitle, rawArtist,
             rawAlbumArtist, rawDisplaySubtitle, rawMetaLyric;
     private Bitmap sampledArt;
+    private String lastIdentity = ""; // pkg|title|artist (v2.25)
     private final java.util.List<String> metaTextCandidates =
             new java.util.ArrayList<>();
 
@@ -185,6 +186,11 @@ public final class MusicController {
     }
 
     private void detach() {
+        // v2.25: never carry the previous app/song lyric across
+        // a session switch （汽水->网易云->汽水 left stale text)
+        lyric = null;
+        lyricLines = new String[0]; lyricTimes = new long[0];
+        metaTextCandidates.clear();
         if (controller != null) {
             try { controller.unregisterCallback(callback); }
             catch (Throwable ignored) {}
@@ -202,6 +208,9 @@ public final class MusicController {
             waveColor = MusicState.WAVE_FALLBACK;
             playing = false; durationMs = -1;
             basePosMs = 0; playSpeed = 0; appLabel = "";
+            metaTextCandidates.clear();
+            rawTitle = rawDisplayTitle = rawArtist = null;
+            rawAlbumArtist = rawDisplaySubtitle = rawMetaLyric = null;
             return;
         }
         String rawLabel = null;
@@ -220,6 +229,9 @@ public final class MusicController {
     private void readMetadata(MediaMetadata m) {
         if (m == null) {
             title = ""; artist = ""; album = ""; art = null;
+            lyric = null;
+            lyricLines = new String[0]; lyricTimes = new long[0];
+            metaTextCandidates.clear();
             rawTitle = rawDisplayTitle = rawArtist = null;
             rawAlbumArtist = rawDisplaySubtitle = rawMetaLyric = null;
             durationMs = -1;
@@ -328,14 +340,31 @@ public final class MusicController {
         // riding an unused field (v2.23 汽水音乐 shape variants).
         // Echoes of title/artist/album are rejected inside
         // pickLyric/cleanLyric; no candidate -> 暂无歌词.
-        lyric = MusicState.pickLyric(rawMetaLyric,
-                noti != null ? noti[0] : null,
-                noti != null ? noti[1] : null,
-                noti != null ? noti[2] : null,
-                title, artist, album);
+        // v2.25 order = the path that used to work first:
+        // 1) metadata lyric field, 2) lyric line riding the
+        // title field （汽水音乐 original shape), 3) the playing
+        // app's notification current line, 4) scored deep scan
+        // last (v2.24 put it before 2 and a numeric media id
+        // won over the real lyric sentence).
+        String identity = (controller != null
+                ? controller.getPackageName() : "")
+                + "|" + title + "|" + artist;
+        if (!identity.equals(lastIdentity)) {
+            lastIdentity = identity;
+            lyric = null; // song/app changed: no stale lyric
+        }
+        lyric = MusicState.cleanLyric(rawMetaLyric, title, artist,
+                album);
+        if (lyric == null && titleLyric != null)
+            lyric = MusicState.cleanLyric(titleLyric, title, artist,
+                    album);
+        if (lyric == null)
+            lyric = MusicState.pickLyric(null,
+                    noti != null ? noti[0] : null,
+                    noti != null ? noti[1] : null,
+                    noti != null ? noti[2] : null,
+                    title, artist, album);
         if (lyric == null) {
-            // v2.24 deep scan: all notification extras text, then
-            // all metadata string values (echo-filtered inside)
             lyric = MusicState.pickLyricFromCandidates(
                     NaviNotificationListener.notificationAllTextFor(
                             controller != null
@@ -346,9 +375,6 @@ public final class MusicController {
             lyric = MusicState.pickLyricFromCandidates(
                     metaTextCandidates, title, artist, album);
         }
-        if (lyric == null && titleLyric != null)
-            lyric = MusicState.cleanLyric(titleLyric, title, artist,
-                    album);
     }
 
     public long positionMs() {

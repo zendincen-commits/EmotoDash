@@ -607,6 +607,8 @@ public class MainActivity extends Activity implements Engine.Listener, MapPane.H
         musicView.lyricTimes = musicController.lyricTimes;
         musicView.canSeek = musicController.canSeek;
         musicView.waveColorTarget = musicController.waveColor;
+        musicView.progressStyle = Prefs.musicProgressStyle(this);
+        musicView.borderEffect = Prefs.musicBorderEffect(this);
         musicView.advance(frameNs);
         if (speedPill != null) {
             speedPill.speedKmh = displaySpeedKmh;
@@ -689,6 +691,8 @@ public class MainActivity extends Activity implements Engine.Listener, MapPane.H
         musicFullView.positionMs = musicController.positionMs();
         musicFullView.waveColorTarget = musicController.waveColor;
         musicFullView.wavePerimeter = Prefs.musicWavePerimeter(this);
+        musicFullView.progressStyle = Prefs.musicProgressStyle(this);
+        musicFullView.borderEffect = Prefs.musicBorderEffect(this);
         musicFullView.speedKmh = displaySpeedKmh;
         musicFullView.speedDigit = speedDigit;
         musicFullView.mph = Prefs.useMph(this);

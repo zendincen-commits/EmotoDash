@@ -178,6 +178,29 @@ public final class Prefs {
         get(c).edit().putBoolean("music_wave_perimeter", on).apply();
     }
 
+    /** v2.25 music progress style: 0 = wave-hill (video look,
+     *  default), 1 = plain straight bar. */
+    public static int musicProgressStyle(Context c) {
+        int v = get(c).getInt("music_progress_style", 0);
+        return v == 1 ? 1 : 0;
+    }
+    public static void setMusicProgressStyle(Context c, int v) {
+        get(c).edit().putInt("music_progress_style", v == 1 ? 1 : 0)
+                .apply();
+    }
+
+    /** v2.25 music border effect: 0 = ocean layers (default),
+     *  1 = wave hills, 2 = crystal bead ring, 3 = ocean + beads,
+     *  4 = off. Range （四周/仅下方） is musicWavePerimeter. */
+    public static int musicBorderEffect(Context c) {
+        int v = get(c).getInt("music_border_effect", 0);
+        return v < 0 || v > 4 ? 0 : v;
+    }
+    public static void setMusicBorderEffect(Context c, int v) {
+        get(c).edit().putInt("music_border_effect",
+                v < 0 || v > 4 ? 0 : v).apply();
+    }
+
 
     /** v2.24 left-column / arc module multi-select mask
      *  (DashMath.MOD_* bits). Default all on = previous look. */

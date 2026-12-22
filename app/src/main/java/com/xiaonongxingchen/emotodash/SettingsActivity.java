@@ -245,12 +245,24 @@ public class SettingsActivity extends Activity {
                 Prefs.musicPage(this),
                 on -> Prefs.setMusicPage(this, on)));
         card.addView(Ui.divider(this));
-        // v2.22 pure-dashboard music page ripple scope
-        card.addView(segmentedRow("音乐波纹",
-                "纯仪表上滑音乐页的细波浪光晕：绕四周一圈，或只要最下方一条",
+        // v2.25 music border effect + range + progress style
+        card.addView(segmentedRow("音乐边框特效",
+                "音乐页边框效果：海浪层层 / 波浪山丘（细线隆起波包）/ 水晶珠串绕专辑图旋转 / 海浪加珠串 / 关",
+                new String[]{"海浪", "山丘", "珠串", "海浪+珠串", "关"},
+                Prefs.musicBorderEffect(this),
+                idx -> Prefs.setMusicBorderEffect(this, idx)));
+        card.addView(Ui.divider(this));
+        card.addView(segmentedRow("音乐波纹范围",
+                "边框特效的范围：绕四周一圈，或只要最下方一条（珠串在专辑图四周，不受此项影响）",
                 new String[]{"四周", "仅下方"},
                 Prefs.musicWavePerimeter(this) ? 0 : 1,
                 idx -> Prefs.setMusicWavePerimeter(this, idx == 0)));
+        card.addView(Ui.divider(this));
+        card.addView(segmentedRow("音乐进度条",
+                "波浪山丘：细线带隆起波包随播放移动（默认）；普通直条：原来的直进度条",
+                new String[]{"波浪山丘", "普通直条"},
+                Prefs.musicProgressStyle(this),
+                idx -> Prefs.setMusicProgressStyle(this, idx)));
         card.addView(Ui.divider(this));
         TextView hiddenVal = Ui.valueText(this, hiddenModulesLabel());
         card.addView(Ui.iconRow(this, Icons.EYE, "恢复被隐藏的模块",

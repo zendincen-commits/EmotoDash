@@ -57,6 +57,10 @@ public class MusicFullView extends View {
     public int waveColorTarget = MusicState.WAVE_FALLBACK;
     /** v2.22: true = ripple around all four edges, false = bottom only. */
     public boolean wavePerimeter = true;
+    /** v2.25: MusicFx.PROG_* (default wave-hill) / FX_* border. */
+    public int progressStyle = MusicFx.PROG_HILL;
+    public int borderEffect = MusicFx.FX_OCEAN;
+    private float beadAngle;
     private int waveColor = MusicState.WAVE_FALLBACK;
 
     private final Paint fill = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -95,6 +99,7 @@ public class MusicFullView extends View {
         waveAmp = MusicState.waveAmpStep(waveAmp, playing, dt,
                 Sensitivity.waveRateScale(fxSens));
         waveTime += dt;
+        if (playing) beadAngle = (beadAngle + dt * 9f) % 360f;
         waveColor = MusicState.lerpColor(waveColor, waveColorTarget,
                 1f - (float) Math.exp(-dt * 3f));
         if (lyricAlpha < 1f)
@@ -256,6 +261,8 @@ public class MusicFullView extends View {
         float waveTop = h - 64f * s;
         float leftW = w * 0.42f;
         float side = Math.min(leftW - pad, h * 0.42f);
+        boolean beads = MusicFx.beadsOn(borderEffect);
+        if (beads) side *= 0.82f; // ring room above the title
         float artCx = pad + leftW / 2f - 6f * s;
         float artTop = 88f * s;
         float artCy = artTop + side / 2f;
@@ -267,7 +274,12 @@ public class MusicFullView extends View {
         clipPath.reset();
         rect.set(artCx - side / 2f, artTop,
                 artCx + side / 2f, artTop + side);
-        clipPath.addRoundRect(rect, 20f * s, 20f * s, Path.Direction.CW);
+        if (beads) // v2.25 video look: circular art in bead ring
+            clipPath.addCircle(artCx, artCy, side / 2f,
+                    Path.Direction.CW);
+        else
+            clipPath.addRoundRect(rect, 20f * s, 20f * s,
+                    Path.Direction.CW);
         cv.clipPath(clipPath);
         if (art != null && !art.isRecycled()) {
             float scale = Math.max(side / art.getWidth(),
@@ -290,7 +302,14 @@ public class MusicFullView extends View {
                     a(0xFFFFFFFF, 0.92f * alpha));
         }
         cv.restore();
-        float ty = artTop + side + 30f * s;
+        if (beads) {
+            float beadR = side * 0.085f;
+            MusicFx.drawBeadRing(cv, fill, stroke, artCx, artCy,
+                    side / 2f + beadR * 0.92f, beadR, beadAngle,
+                    waveColor, alpha);
+        }
+        float ty = artTop + side + 30f * s
+                + (beads ? side * 0.10f : 0f);
         fitText(cv, title == null || title.isEmpty() ? "未知歌曲" : title,
                 artCx, ty, 21f * s, leftW + 10f * s,
                 a(Ui.TEXT, alpha), true, Paint.Align.CENTER);
@@ -344,17 +363,24 @@ public class MusicFullView extends View {
         progRect.set(barL, progY - 16f * s, barR, progY + 16f * s);
         float frac = seeking && seekFrac >= 0f ? seekFrac
                 : MusicState.progressFrac(positionMs, durationMs);
-        stroke.setStrokeCap(Paint.Cap.ROUND);
-        stroke.setStrokeWidth(5f * s);
-        stroke.setColor(a(0xFFFFFFFF, 0.18f * alpha));
-        cv.drawLine(barL, progY, barR, progY, stroke);
-        if (frac >= 0f) {
-            stroke.setColor(a(accent, alpha));
-            cv.drawLine(barL, progY, barL + (barR - barL) * frac,
-                    progY, stroke);
-            fill.setColor(a(0xFFFFFFFF, alpha));
-            cv.drawCircle(barL + (barR - barL) * frac, progY,
-                    (seeking ? 8f : 6f) * s, fill);
+        if (progressStyle == MusicFx.PROG_HILL) {
+            // v2.25 default: wave-hill progress (video look)
+            MusicFx.drawHillProgress(cv, fill, stroke, barL, barR,
+                    progY, frac, waveTime, waveAmp, s,
+                    waveColor, alpha);
+        } else {
+            stroke.setStrokeCap(Paint.Cap.ROUND);
+            stroke.setStrokeWidth(5f * s);
+            stroke.setColor(a(0xFFFFFFFF, 0.18f * alpha));
+            cv.drawLine(barL, progY, barR, progY, stroke);
+            if (frac >= 0f) {
+                stroke.setColor(a(accent, alpha));
+                cv.drawLine(barL, progY, barL + (barR - barL) * frac,
+                        progY, stroke);
+                fill.setColor(a(0xFFFFFFFF, alpha));
+                cv.drawCircle(barL + (barR - barL) * frac, progY,
+                        (seeking ? 8f : 6f) * s, fill);
+            }
         }
         long shownPos = seeking && seekFrac >= 0f && durationMs > 0
                 ? (long) (seekFrac * durationMs) : positionMs;
@@ -403,6 +429,14 @@ public class MusicFullView extends View {
      *  Playback-state animation only — no audio sampling. */
     private void drawEdgeWave(Canvas cv, int w, int h, float s,
                               float alpha) {
+        // v2.25 border effect switch (beads drawn around art)
+        if (borderEffect == MusicFx.FX_OFF
+                || borderEffect == MusicFx.FX_BEADS) return;
+        if (borderEffect == MusicFx.FX_HILL) {
+            MusicFx.drawHillBorder(cv, fill, stroke, w, h, waveTime,
+                    waveAmp, s, waveColor, alpha, wavePerimeter);
+            return;
+        }
         if (!wavePerimeter) {
             drawWave(cv, 16f * s, w - 16f * s, h - 10f * s,
                     40f * s, s, alpha);

@@ -527,6 +527,84 @@ public class MusicStateTest {
                 "Forever Kisses", "7u7", null) == null,
                 "null candidates safe");
 
+        // ---- v2.25 lyric ID guard + scored candidates ----
+        ok(MusicState.isNonLyricText("6734013088778946561"),
+                "19-digit media id is not a lyric");
+        ok(MusicState.isNonLyricText("12345678"), "pure digits rejected");
+        ok(MusicState.isNonLyricText("com.luna.music"),
+                "package name rejected");
+        ok(MusicState.isNonLyricText("https://example.com/x"),
+                "url rejected");
+        ok(MusicState.isNonLyricText("a3f9c1e8b7d64f2a9c0e"),
+                "long hex id rejected");
+        ok(!MusicState.isNonLyricText("风吹过山岗"),
+                "chinese lyric line accepted");
+        ok(!MusicState.isNonLyricText("we were kissing in the rain"),
+                "spaced english lyric accepted");
+        ok(MusicState.cleanLyric("6734013088778946561",
+                "Landslide", "Oh Wonder", null) == null,
+                "id never cleaned into a lyric");
+        // scored: ID first in list must not beat real sentence
+        ok("I know the landslide brought it down".equals(
+                MusicState.pickLyricFromCandidates(
+                        java.util.Arrays.asList(
+                                "6734013088778946561", "Landslide",
+                                "Oh Wonder",
+                                "I know the landslide brought it down"),
+                        "Landslide", "Oh Wonder", null)),
+                "scored candidates: real lyric beats id/echoes");
+        ok(MusicState.pickLyricFromCandidates(
+                java.util.Arrays.asList("6734013088778946561"),
+                "Landslide", "Oh Wonder", null) == null,
+                "id only => 暂无歌词");
+        // 汽水 shape: lyric in title field, combo in subtitle
+        String[] qishui = MusicState.resolveTitleArtist(
+                "飞过城市的灯火，风在耳边唱歌", null, null, null,
+                "Airplane Mode — Limbo", null, null);
+        eq(qishui[0], "Airplane Mode", "qishui title from combo");
+        eq(qishui[2], "飞过城市的灯火，风在耳边唱歌",
+                "qishui title-field lyric candidate kept");
+        // 网易云 shape: title/artist plain, lyric in noti text
+        eq(MusicState.pickLyric(null, "山岗", "风吹过山岗的夜",
+                "某歌手", "山岗", "某歌手"),
+                "风吹过山岗的夜", "netease noti-text lyric");
+        // lyric mentioning song name in longer sentence survives
+        ok(MusicState.cleanLyric("oh landslide, take me home tonight",
+                "Landslide", "Oh Wonder", null) != null,
+                "longer lyric mentioning title survives");
+
+        // ---- v2.25 hill progress / border / beads ----
+        float hAtHead = MusicState.hillHeight(0.5f, 0.5f, 1f, 1f);
+        float hFar = MusicState.hillHeight(0.02f, 0.5f, 1f, 1f);
+        ok(hAtHead > hFar, "hill tallest near playhead");
+        ok(hAtHead <= 1f && hFar >= 0f, "hill height bounded");
+        ok(MusicState.hillHeight(0.5f, 0.5f, 1f, 0f)
+                < hAtHead, "paused hill settles lower");
+        for (int i = 0; i <= 20; i++) {
+            float hh = MusicState.perimeterHillHeight(i / 20f, 2f, 1f);
+            ok(hh >= 0f && hh <= 1f, "perimeter hill bounded");
+        }
+        ok(Math.abs(MusicState.perimeterHillHeight(0f, 2f, 1f)
+                - MusicState.perimeterHillHeight(1f, 2f, 1f)) < 1e-4f,
+                "perimeter hill wraps continuously");
+        float[] b0 = MusicState.beadCenter(0, 100, 100, 50, 0);
+        ok(Math.abs(Math.hypot(b0[0] - 100, b0[1] - 100) - 50) < 0.01,
+                "bead on ring radius");
+        float[] b0r = MusicState.beadCenter(0, 100, 100, 50, 90);
+        ok(Math.hypot(b0r[0] - b0[0], b0r[1] - b0[1]) > 10,
+                "bead ring rotates with angle");
+        ok(MusicState.beadRadiusScale(MusicState.BEAD_GOLD_INDEX)
+                < MusicState.beadRadiusScale(0),
+                "gold bead smaller");
+        ok(MusicState.beadColor(MusicState.BEAD_GOLD_INDEX,
+                0xFF22E6A8) == 0xFFF2C14E, "gold bead gold");
+        ok(MusicState.beadsOn(MusicState.FX_BEADS)
+                && MusicState.beadsOn(MusicState.FX_OCEAN_BEADS)
+                && !MusicState.beadsOn(MusicState.FX_OCEAN)
+                && !MusicState.beadsOn(MusicState.FX_HILL)
+                && !MusicState.beadsOn(MusicState.FX_OFF),
+                "bead effect switch mapping");
+
         System.out.println("MusicStateTest OK (" + checks + " checks)");
     }
 }

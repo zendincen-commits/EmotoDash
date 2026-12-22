@@ -142,6 +142,58 @@ public final class MusicState {
     private static String pad(long v) { return v < 10 ? "0" + v : "" + v; }
 
     // ---------- lyric extraction (real text only) ----------
+    /** v2.25: true for texts that can never be a lyric line —
+     *  pure-digit / long numeric IDs (the v2.24 deep scan showed
+     *  a 19-digit media id as "lyrics"), hex/UUID ids, URLs,
+     *  package-name-shaped strings, bare timestamps, and any
+     *  text with no letters at all (CJK counts as letters). */
+    public static boolean isNonLyricText(String s) {
+        if (s == null) return true;
+        String t = s.trim();
+        if (t.length() < 2) return true;
+        if (t.contains("://") || t.startsWith("www.")) return true;
+        if (t.matches("^[A-Za-z][A-Za-z0-9_]*(\\.[A-Za-z][A-Za-z0-9_]*)+$"))
+            return true; // package-name shaped
+        if (t.matches("^\\d{1,2}:\\d{2}(:\\d{2})?$")) return true;
+        int letters = 0, digits = 0, spaces = 0;
+        for (int i = 0; i < t.length(); i++) {
+            char c = t.charAt(i);
+            if (Character.isLetter(c)) letters++;
+            else if (Character.isDigit(c)) digits++;
+            else if (Character.isWhitespace(c)) spaces++;
+        }
+        if (letters == 0) return true;          // digits/punct only
+        if (digits >= 6 && digits > letters * 2) return true;
+        // long spaceless id-ish token (hex / base-ish / media id)
+        if (spaces == 0 && t.length() >= 14
+                && t.matches("^[A-Za-z0-9_\\-]+$")) return true;
+        return false;
+    }
+
+    /** v2.25 candidate score: real lyric sentences (CJK or spaced
+     *  words, punctuation, sane length) beat metadata fragments.
+     *  -1 = rejected outright. */
+    public static int lyricScore(String s) {
+        if (isNonLyricText(s)) return -1;
+        String t = s.trim();
+        int score = 0, cjk = 0, letters = 0, digits = 0, spaces = 0;
+        for (int i = 0; i < t.length(); i++) {
+            char c = t.charAt(i);
+            if (c >= 0x4E00 && c <= 0x9FFF) { cjk++; letters++; }
+            else if (Character.isLetter(c)) letters++;
+            else if (Character.isDigit(c)) digits++;
+            else if (Character.isWhitespace(c)) spaces++;
+            else if ("，。！？、；：,.!?;:'\"".indexOf(c) >= 0) score += 6;
+        }
+        score += Math.min(cjk, 20) * 4;
+        score += Math.min(spaces, 8) * 5;
+        score += Math.min(letters, 40);
+        if (t.length() >= 4 && t.length() <= 48) score += 12;
+        if (t.length() > 60) score -= 15;
+        score -= digits * 3;
+        return score;
+    }
+
     /**
      * Pick a lyric line from candidate texts that actually exist.
      * Candidates: metadata lyric field, notification text /
@@ -209,11 +261,17 @@ public final class MusicState {
             java.util.List<String> candidates, String songTitle,
             String artist, String album) {
         if (candidates == null) return null;
+        // v2.25: scored, not first-wins — an ID/echo fragment
+        // early in the list must not beat a real lyric sentence
+        String best = null;
+        int bestScore = -1;
         for (String c : candidates) {
             String v = cleanLyric(c, songTitle, artist, album);
-            if (v != null) return v;
+            if (v == null) continue;
+            int sc = lyricScore(v);
+            if (sc > bestScore) { bestScore = sc; best = v; }
         }
-        return null;
+        return best;
     }
 
     /** Normalise for echo comparison: lower-case, drop spaces and
@@ -376,7 +434,8 @@ public final class MusicState {
         if (ac != null && normEcho(ac[0]).equals(normEcho(title)))
             singer = ac[1];
         if (normEcho(singer).equals(normEcho(title))) singer = "";
-        if (lyricCand != null && isEcho(lyricCand, title, singer))
+        if (lyricCand != null && (isEcho(lyricCand, title, singer)
+                || isNonLyricText(lyricCand)))
             lyricCand = null;
         return new String[]{title, singer, lyricCand};
     }
@@ -486,6 +545,7 @@ public final class MusicState {
             t = t.replaceAll("(\\[\\d{1,2}:\\d{2}(\\.\\d{1,3})?\\])+", "")
                     .trim();
             if (t.length() < 2) continue;
+            if (isNonLyricText(t)) continue;
             if (isEcho(t, title, artist)) continue;
             if (t.contains("正在播放")) continue;
             out.add(t.length() > 80 ? t.substring(0, 80) : t);
@@ -524,6 +584,7 @@ public final class MusicState {
             String text = t.replaceAll(
                     "(\\[\\d{1,2}:\\d{2}(\\.\\d{1,3})?\\])+", "").trim();
             if (text.length() < 2) continue;
+            if (isNonLyricText(text)) continue;
             if (isEcho(text, title, artist)) continue;
             if (text.contains("正在播放")) continue;
             out.add(ms);
@@ -573,6 +634,7 @@ public final class MusicState {
         // strip a leading [mm:ss.xx] LRC timestamp if present
         line = line.replaceFirst("^\\[\\d{1,2}:\\d{2}(\\.\\d{1,3})?\\]\\s*", "");
         if (line.length() < 2) return null;
+        if (isNonLyricText(line)) return null; // v2.25 ID/URL guard
         if (isEcho(line, songTitle, artist, album)) return null;
         // a "Song — Artist" combo line is metadata, not a lyric
         String[] combo = splitCombo(line);
@@ -769,6 +831,98 @@ public final class MusicState {
                                             float amp, int layer) {
         float lag = waveLayerParams(layer)[3];
         return waveLineOffset(x01, tSec - lag, amp);
+    }
+
+    // ---------- v2.25 music effect switches (pure) ----------
+    public static final int FX_OCEAN = 0, FX_HILL = 1, FX_BEADS = 2,
+            FX_OCEAN_BEADS = 3, FX_OFF = 4;
+    public static final int PROG_HILL = 0, PROG_STRAIGHT = 1;
+    public static boolean beadsOn(int borderEffect) {
+        return borderEffect == FX_BEADS
+                || borderEffect == FX_OCEAN_BEADS;
+    }
+
+    // ---------- v2.25 wave-hill progress + border ----------
+    /**
+     * Hill height 0..1 at x01 along the progress bar (video
+     * reference: a thin line with soft filled hill bumps above
+     * it). Three Gaussian hills drift slowly while playing
+     * (amp envelope), tallest near the playhead frac so the
+     * bump travels with progress; paused (amp 0) rests as a
+     * faint static swell. Playback-state animation only.
+     */
+    public static float hillHeight(float x01, float frac,
+                                   float tSec, float amp) {
+        float x = x01 < 0f ? 0f : x01 > 1f ? 1f : x01;
+        float f = frac < 0f ? 0f : frac > 1f ? 1f : frac;
+        double a = 0.18 + 0.82 * Math.max(0f, Math.min(1f, amp));
+        double beat = 0.75 + 0.25 * waveBeat(tSec);
+        double h = 0;
+        // main hill riding the playhead
+        h += 0.95 * gauss(x - f, 0.16);
+        // two ambient hills drifting slowly across the bar
+        double c1 = 0.5 + 0.38 * Math.sin(tSec * 0.23);
+        double c2 = 0.5 + 0.42 * Math.sin(tSec * 0.15 + 2.1);
+        h += 0.55 * gauss(x - c1, 0.22);
+        h += 0.42 * gauss(x - c2, 0.28);
+        h += 0.10 * (0.5 + 0.5 * Math.sin(x * 9.0 - tSec * 1.3));
+        double v = h * a * beat;
+        return (float) (v < 0 ? 0 : v > 1 ? 1 : v);
+    }
+
+    private static double gauss(double d, double sigma) {
+        return Math.exp(-(d * d) / (2 * sigma * sigma));
+    }
+
+    /** Perimeter hill offset 0..1 (border effect, four edges or
+     *  bottom): same hill language wrapped around the rounded
+     *  rect — integer cycles keep corners continuous, hills
+     *  bulge inward from the edge line. */
+    public static float perimeterHillHeight(float t01, float tSec,
+                                            float amp) {
+        double t = t01 - Math.floor(t01);
+        double a = 0.18 + 0.82 * Math.max(0f, Math.min(1f, amp));
+        double beat = 0.75 + 0.25 * waveBeat(tSec);
+        double h = 0.62 * Math.pow(0.5 + 0.5 * Math.sin(
+                        2 * Math.PI * (5 * t) - tSec * 0.9), 2.2)
+                + 0.38 * Math.pow(0.5 + 0.5 * Math.sin(
+                        2 * Math.PI * (9 * t) + tSec * 1.4 + 1.3), 2.6);
+        double v = h * a * beat;
+        return (float) (v < 0 ? 0 : v > 1 ? 1 : v);
+    }
+
+    // ---------- v2.25 crystal bead ring (optional effect) ----
+    /** Beads around the album art (video reference: translucent
+     *  crystal bracelet slowly rotating). Count fixed; one gold
+     *  bead like the video. Geometry pure for tests. */
+    public static final int BEAD_COUNT = 16;
+    public static final int BEAD_GOLD_INDEX = 5;
+
+    /** Centre of bead i on a ring, angleDeg = ring rotation. */
+    public static float[] beadCenter(int i, float cx, float cy,
+                                     float ringR, float angleDeg) {
+        double a = Math.toRadians(angleDeg
+                + i * 360.0 / BEAD_COUNT - 90.0);
+        return new float[]{cx + ringR * (float) Math.cos(a),
+                cy + ringR * (float) Math.sin(a)};
+    }
+
+    /** Bead radius scale: gentle size variation around the ring,
+     *  gold bead smaller (video has one small gold bead). */
+    public static float beadRadiusScale(int i) {
+        if (i == BEAD_GOLD_INDEX) return 0.55f;
+        return 0.92f + 0.13f * (float) Math.sin(i * 2.39);
+    }
+
+    /** Bead base colour: pale crystal tints (pink/grey/lilac)
+     *  blended toward the album-art wave colour so the ring
+     *  still matches the cover; gold bead stays gold. */
+    public static int beadColor(int i, int waveArgb) {
+        if (i == BEAD_GOLD_INDEX) return 0xFFF2C14E;
+        int[] tints = {0xFFF3D9E4, 0xFFD9DDE3, 0xFFE4D7F2,
+                0xFFF0C9D8, 0xFFC9CDD6, 0xFFEADFF5};
+        int tint = tints[Math.abs(i) % tints.length];
+        return lerpColor(tint, waveArgb, 0.28f);
     }
 
     // ---------- v2.15 album-art dominant colour ----------
