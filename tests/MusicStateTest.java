@@ -366,16 +366,35 @@ public class MusicStateTest {
                 "vivid blue wins over dark background");
         int[] grey = new int[16];
         java.util.Arrays.fill(grey, 0xFF808080);
-        ok(MusicState.dominantColor(grey) == MusicState.WAVE_FALLBACK,
-                "grey cover -> fallback teal");
+        ok(MusicState.dominantColor(grey) != MusicState.WAVE_FALLBACK,
+                "v2.36 grey cover -> mono tint, not green fallback");
         ok(MusicState.dominantColor(null) == MusicState.WAVE_FALLBACK
                 && MusicState.dominantColor(new int[0])
                         == MusicState.WAVE_FALLBACK,
                 "no pixels -> fallback teal");
-        ok(MusicState.dominantColorOrNull(grey) == 0
+        ok(MusicState.dominantColorOrNull(grey) != 0
                 && MusicState.dominantColorOrNull(null) == 0
                 && MusicState.dominantColorOrNull(pink) != 0,
-                "v2.32 unsamplable art returns 0 so caller keeps last colour");
+                "v2.36 mono art samples a tint; no pixels returns 0");
+        // v2.36 black/white crow cover: mostly black + white disc
+        int[] bw = new int[100];
+        java.util.Arrays.fill(bw, 0xFF050505);
+        java.util.Arrays.fill(bw, 60, 100, 0xFFF2F2F2);
+        int[] bwRes = MusicState.sampleColorDetailed(bw);
+        ok(bwRes[0] != 0 && bwRes[0] != MusicState.WAVE_FALLBACK
+                && bwRes[1] >= MusicState.SAMPLE_MONO_COOL,
+                "v2.36 B/W cover -> mono tint kind logged");
+        // low-saturation slate cover keeps its cool bias
+        int[] slate = new int[64];
+        java.util.Arrays.fill(slate, 0xFF5A6672);
+        int[] slRes = MusicState.sampleColorDetailed(slate);
+        ok(slRes[0] != 0 && (slRes[0] & 0xFF) > ((slRes[0] >> 16) & 0xFF),
+                "v2.36 low-sat cover -> amplified cool tint");
+        ok(MusicState.sampleColorDetailed(null)[1] == MusicState.SAMPLE_FAIL,
+                "v2.36 no art -> fail kind for log");
+        int lc = MusicState.lyricColor(0xFF204060);
+        ok(((lc >> 16) & 0xFF) > 0x20 && (lc & 0xFF) > ((lc >> 16) & 0xFF),
+                "v2.36 lyric colour bound to wave colour, lifted");
         int[] whiteLogo = new int[100];
         java.util.Arrays.fill(whiteLogo, 0xFFF5F5F5);
         java.util.Arrays.fill(whiteLogo, 90, 100, 0xFFE02040);

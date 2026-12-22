@@ -316,7 +316,7 @@ public class MusicView extends View {
             lyricAlpha = 0.15f;
         }
         fitText(cv, lyr, cx, y, 14.5f * s, w - 2 * pad,
-                a(lyric != null ? accent : Ui.SUB,
+                a(lyric != null ? MusicState.lyricColor(waveColor) : Ui.SUB,
                         alpha * lyricAlpha),
                 lyric != null, Paint.Align.CENTER);
 
@@ -462,7 +462,7 @@ public class MusicView extends View {
                 ? "未知歌手" : artist)
                 + (lyric != null ? "  ·  " + lyric : "");
         ellipsizeText(cv, sub, cx, y, 13.5f * s, w - 2 * pad,
-                a(lyric != null ? accent : Ui.SUB, a01),
+                a(lyric != null ? MusicState.lyricColor(waveColor) : Ui.SUB, a01),
                 lyric != null);
 
         // progress + controls stay at the panel bottom

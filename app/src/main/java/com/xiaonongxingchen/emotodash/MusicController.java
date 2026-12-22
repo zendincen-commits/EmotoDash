@@ -80,7 +80,12 @@ public final class MusicController {
             if (b == null)
                 b = m.getBitmap(MediaMetadata.METADATA_KEY_DISPLAY_ICON);
             if (b != null) { art = b; sampleWaveColor(b); }
-            else if (sampleRetries < 3) scheduleSampleRetry();
+            else if (sampleRetries < 3) {
+                ErrorLog.log("color", "采样失败 原因=暂无封面图 重试="
+                        + sampleRetries + "/3");
+                scheduleSampleRetry();
+            } else ErrorLog.log("color",
+                    "采样失败 原因=重试3次仍无封面 用主题色");
             notifyChanged();
         } catch (Throwable t) { ErrorLog.logError("music", t); }
     };
@@ -396,16 +401,23 @@ public final class MusicController {
             int[] px = new int[48 * 48];
             small.getPixels(px, 0, 48, 0, 0, 48, 48);
             if (small != b) small.recycle();
-            int c = MusicState.dominantColorOrNull(px);
+            int[] res = MusicState.sampleColorDetailed(px);
+            int c = res[0];
             if (c != 0) {
                 waveColor = c;
                 sampledArt = b; // only mark on success
+                ErrorLog.log("color", "采样成功 类别="
+                        + MusicState.sampleKindName(res[1])
+                        + " 色=#" + String.format("%06X", c & 0xFFFFFF)
+                        + " 重试=" + sampleRetries);
+            } else {
+                ErrorLog.log("color", "采样失败 原因=封面无可用像素 重试="
+                        + sampleRetries + "/3");
+                // retry a few times (art often lands a beat after
+                // the title); still failing keeps theme fallback,
+                // never the previous track's colour
+                scheduleSampleRetry();
             }
-            // c == 0: retry a few times (art often lands a beat
-            // after the title); if it still fails the colour
-            // stays the theme fallback set on track change —
-            // never the previous track's colour
-            else scheduleSampleRetry();
         } catch (Throwable t) {
             ErrorLog.logError("music", t);
         }

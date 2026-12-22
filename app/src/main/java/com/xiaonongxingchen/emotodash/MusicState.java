@@ -1678,7 +1678,32 @@ public final class MusicState {
      *  usable is sampled, so callers can KEEP the previous
      *  track's colour instead of jumping to fallback grey/teal
      *  whenever sampling momentarily fails. */
+    // v2.36 sample kinds (logged, no image content)
+    public static final int SAMPLE_FAIL = 0, SAMPLE_VIVID = 1,
+            SAMPLE_LOWSAT = 2, SAMPLE_MONO_COOL = 3,
+            SAMPLE_MONO_WARM = 4, SAMPLE_MONO_NEUTRAL = 5;
+    public static String sampleKindName(int k) {
+        switch (k) {
+            case SAMPLE_VIVID: return "鲜艳主色";
+            case SAMPLE_LOWSAT: return "低饱和倾向色";
+            case SAMPLE_MONO_COOL: return "黑白封面冷银色";
+            case SAMPLE_MONO_WARM: return "黑白封面暖灰色";
+            case SAMPLE_MONO_NEUTRAL: return "黑白封面月光银";
+            default: return "采样失败";
+        }
+    }
+    /** v2.36: {color, kind}. Black/white/low-saturation covers
+     *  still yield a sensible tint (channel bias / luminance)
+     *  instead of failing to the green fallback. */
+    public static int[] sampleColorDetailed(int[] px) {
+        int c = dominantColorOrNull(px);
+        if (c != 0) return new int[]{c, lastSampleKind};
+        return new int[]{0, SAMPLE_FAIL};
+    }
+    private static int lastSampleKind = SAMPLE_FAIL;
+
     public static int dominantColorOrNull(int[] argbPixels) {
+        lastSampleKind = SAMPLE_FAIL;
         if (argbPixels == null || argbPixels.length == 0)
             return 0;
         final int bins = 24;
@@ -1686,6 +1711,7 @@ public final class MusicState {
         double[] sumR = new double[bins], sumG = new double[bins],
                 sumB = new double[bins];
         double greyW = 0, greyR = 0, greyG = 0, greyB = 0;
+        long nAll = 0, nDark = 0; double biasSum = 0; long biasN = 0;
         for (int px : argbPixels) {
             int a = (px >>> 24) & 0xFF;
             if (a < 128) continue;
@@ -1693,6 +1719,8 @@ public final class MusicState {
                     b = px & 0xFF;
             int mx = Math.max(r, Math.max(g, b));
             int mn = Math.min(r, Math.min(g, b));
+            nAll++; if (mx < 60) nDark++;
+            if (mx >= 40 && mx <= 240) { biasSum += (b - r); biasN++; }
             if (mx < 18) continue;               // near-black (v2.32: dark covers still sample)
             double sat = mx == 0 ? 0 : (mx - mn) / (double) mx;
             double val = mx / 255.0;
@@ -1719,14 +1747,32 @@ public final class MusicState {
             if (weight[i] > bestW) { bestW = weight[i]; best = i; }
         double r, g, b;
         if (best >= 0 && bestW > greyW * 0.22) { // v2.32: small vivid logo on white cover wins
+            lastSampleKind = SAMPLE_VIVID;
             r = sumR[best] / bestW; g = sumG[best] / bestW;
             b = sumB[best] / bestW;
         } else if (greyW > 0) {
             r = greyR / greyW; g = greyG / greyW; b = greyB / greyW;
-            // a grey/white cover gives no glow colour: fall back
             int mx = (int) Math.max(r, Math.max(g, b));
             int mn = (int) Math.min(r, Math.min(g, b));
-            if (mx - mn < 28) return 0;
+            if (mx - mn >= 12) {
+                // v2.36 low-saturation tint: amplify the bias
+                lastSampleKind = SAMPLE_LOWSAT;
+                double avg0 = (r + g + b) / 3.0;
+                r = avg0 + (r - avg0) * 2.4;
+                g = avg0 + (g - avg0) * 2.4;
+                b = avg0 + (b - avg0) * 2.4;
+            } else {
+                // v2.36 black/white cover: derive from luminance
+                // + cool/warm channel bias, never green fallback
+                double bias = biasN > 0 ? biasSum / biasN : 0;
+                boolean dark = nAll > 0 && nDark * 2 > nAll;
+                int mono;
+                if (bias > 4) { mono = 0xFFAFCBDE; lastSampleKind = SAMPLE_MONO_COOL; }
+                else if (bias < -4) { mono = 0xFFE3C9A8; lastSampleKind = SAMPLE_MONO_WARM; }
+                else if (dark) { mono = 0xFFB9C9D6; lastSampleKind = SAMPLE_MONO_NEUTRAL; }
+                else { mono = 0xFFD8CFC0; lastSampleKind = SAMPLE_MONO_WARM; }
+                return mono;
+            }
         } else {
             return 0;
         }
@@ -1747,6 +1793,16 @@ public final class MusicState {
     private static int clamp255(double v) {
         int i = (int) Math.round(v);
         return i < 0 ? 0 : i > 255 ? 255 : i;
+    }
+
+    /** v2.36 lyric colour bound to the sampled wave colour,
+     *  lifted toward white so it stays readable on dark. */
+    public static int lyricColor(int waveColor) {
+        int r = (waveColor >> 16) & 0xFF, g = (waveColor >> 8) & 0xFF,
+                b = waveColor & 0xFF;
+        double lum = 0.299 * r + 0.587 * g + 0.114 * b;
+        float t = lum >= 170 ? 0.12f : lum >= 120 ? 0.30f : 0.48f;
+        return lightenColor(waveColor, t);
     }
 
     /** Smooth colour transition when the track/art changes. */

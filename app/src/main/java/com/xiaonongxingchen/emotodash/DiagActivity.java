@@ -25,15 +25,89 @@ public class DiagActivity extends Activity {
         }
     }
 
+    private String allLogText() {
+        String e = ErrorLog.dump(), c = Diag.readCrash(this);
+        StringBuilder sb = new StringBuilder("电摩仪表日志 v2.36\n");
+        sb.append("== 错误日志 ==\n").append(e.isEmpty() ? "（暂无）" : e);
+        sb.append("\n\n== 崩溃日志 ==\n").append(c.isEmpty() ? "（暂无）" : c);
+        return sb.toString();
+    }
+
+    /** v2.36: save log to Downloads (MediaStore on API 29+). */
+    private void downloadLog() {
+        String name = "EmotoDash-日志-" + new java.text.SimpleDateFormat(
+                "yyyyMMdd-HHmmss", Locale.US).format(new java.util.Date()) + ".txt";
+        try {
+            java.io.OutputStream out;
+            String where;
+            if (android.os.Build.VERSION.SDK_INT >= 29) {
+                android.content.ContentValues cv = new android.content.ContentValues();
+                cv.put(android.provider.MediaStore.Downloads.DISPLAY_NAME, name);
+                cv.put(android.provider.MediaStore.Downloads.MIME_TYPE, "text/plain");
+                android.net.Uri uri = getContentResolver().insert(
+                        android.provider.MediaStore.Downloads.EXTERNAL_CONTENT_URI, cv);
+                if (uri == null) throw new java.io.IOException("insert null");
+                out = getContentResolver().openOutputStream(uri);
+                where = "下载/" + name;
+            } else {
+                java.io.File f = new java.io.File(getExternalFilesDir(null), name);
+                out = new java.io.FileOutputStream(f);
+                where = f.getAbsolutePath();
+            }
+            out.write(allLogText().getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            out.close();
+            Toast.makeText(this, "已保存到 " + where, Toast.LENGTH_LONG).show();
+        } catch (Throwable ex) {
+            Toast.makeText(this, "保存失败：" + ex.getMessage(), Toast.LENGTH_LONG).show();
+        }
+    }
+
     private void build() {
+        // v2.36: fixed top action bar — no scrolling to the bottom
+        LinearLayout root = new LinearLayout(this);
+        root.setOrientation(LinearLayout.VERTICAL);
+        root.setBackgroundColor(Ui.BG);
+        Ui.applySafePadding(root, Ui.dp(this, 20), Ui.dp(this, 12), Ui.dp(this, 20), 0);
+        root.addView(Ui.pageHeader(this, "诊断日志", v -> finish()));
+        LinearLayout bar = new LinearLayout(this);
+        bar.setOrientation(LinearLayout.HORIZONTAL);
+        Button bCopy = Ui.accentButton(this, "复制日志", 15, Ui.ACCENT);
+        bCopy.setOnClickListener(v -> Util.copy(this, "日志", allLogText()));
+        Button bDl = Ui.button(this, "下载日志", 15);
+        bDl.setOnClickListener(v -> downloadLog());
+        Button bShare = Ui.button(this, "分享", 15);
+        bShare.setOnClickListener(v -> {
+            try {
+                android.content.Intent send = new android.content.Intent(
+                        android.content.Intent.ACTION_SEND);
+                send.setType("text/plain");
+                send.putExtra(android.content.Intent.EXTRA_SUBJECT, "电摩仪表日志");
+                send.putExtra(android.content.Intent.EXTRA_TEXT, allLogText());
+                startActivity(android.content.Intent.createChooser(send, "分享日志"));
+            } catch (Throwable ex) { Util.copy(this, "日志", allLogText()); }
+        });
+        Button bClear = Ui.button(this, "清除", 15);
+        bClear.setOnClickListener(v -> {
+            ErrorLog.clear(); Diag.clearCrash(this);
+            Toast.makeText(this, "已清除", Toast.LENGTH_SHORT).show();
+            recreate();
+        });
+        bar.addView(bCopy, Ui.weight(1, Ui.dp(this, 50)));
+        for (Button b : new Button[]{bDl, bShare, bClear}) {
+            LinearLayout.LayoutParams lp = Ui.weight(1, Ui.dp(this, 50));
+            lp.leftMargin = Ui.dp(this, 8);
+            bar.addView(b, lp);
+        }
+        LinearLayout.LayoutParams barLp = new LinearLayout.LayoutParams(-1, -2);
+        barLp.bottomMargin = Ui.dp(this, 10);
+        root.addView(bar, barLp);
         ScrollView scroll = new ScrollView(this);
-        scroll.setBackgroundColor(Ui.BG);
         LinearLayout col = new LinearLayout(this);
         col.setOrientation(LinearLayout.VERTICAL);
-        Ui.applySafePadding(col, Ui.dp(this, 20), Ui.dp(this, 12), Ui.dp(this, 20), Ui.dp(this, 24));
+        col.setPadding(0, 0, 0, Ui.dp(this, 24));
         scroll.addView(col);
-        setContentView(scroll);
-        col.addView(Ui.pageHeader(this, "诊断日志", v -> finish()));
+        root.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1f));
+        setContentView(root);
 
         Engine e = Engine.get(this);
         String gps;
@@ -43,7 +117,7 @@ public class DiagActivity extends Activity {
                 e.accuracyM, e.satsUsed, e.satsTotal, e.speedKmh);
 
         LinearLayout card = Ui.card(this);
-        addRow(card, Icons.INFO, "版本", "电摩仪表 EmotoDash v2.30 (versionCode 34)");
+        addRow(card, Icons.INFO, "版本", "电摩仪表 EmotoDash v2.36 (versionCode 40)");
         card.addView(Ui.divider(this));
         addRow(card, Icons.MAP, "地图模式",
                 Prefs.useGaode(this) ? "高德地图（已填 Key）"
@@ -91,49 +165,6 @@ public class DiagActivity extends Activity {
         elogCard.addView(etv);
         col.addView(elogCard);
 
-        LinearLayout ebtns = new LinearLayout(this);
-        ebtns.setOrientation(LinearLayout.HORIZONTAL);
-        LinearLayout.LayoutParams elp = new LinearLayout.LayoutParams(-1, -2);
-        elp.topMargin = Ui.dp(this, 12);
-        Button ecopy = Ui.accentButton(this, "复制错误日志", 15, Ui.ACCENT);
-        ecopy.setOnClickListener(v -> {
-            String s = ErrorLog.dump();
-            if (s.isEmpty()) Toast.makeText(this, "暂无错误日志", Toast.LENGTH_SHORT).show();
-            else Util.copy(this, "错误日志", "电摩仪表错误日志\n" + s);
-        });
-        Button eshare = Ui.button(this, "分享日志", 15);
-        eshare.setOnClickListener(v -> {
-            String s = ErrorLog.dump();
-            if (s.isEmpty()) {
-                Toast.makeText(this, "暂无错误日志", Toast.LENGTH_SHORT).show();
-                return;
-            }
-            try {
-                android.content.Intent send = new android.content.Intent(
-                        android.content.Intent.ACTION_SEND);
-                send.setType("text/plain");
-                send.putExtra(android.content.Intent.EXTRA_SUBJECT, "电摩仪表错误日志");
-                send.putExtra(android.content.Intent.EXTRA_TEXT,
-                        "电摩仪表错误日志\n" + s);
-                startActivity(android.content.Intent.createChooser(send, "分享错误日志"));
-            } catch (Throwable t) {
-                Util.copy(this, "错误日志", "电摩仪表错误日志\n" + s);
-            }
-        });
-        Button eclear = Ui.button(this, "清除", 15);
-        eclear.setOnClickListener(v -> {
-            ErrorLog.clear();
-            Toast.makeText(this, "已清除", Toast.LENGTH_SHORT).show();
-            recreate();
-        });
-        ebtns.addView(ecopy, Ui.weight(1, Ui.dp(this, 50)));
-        LinearLayout.LayoutParams slp = Ui.weight(1, Ui.dp(this, 50));
-        slp.leftMargin = Ui.dp(this, 10);
-        ebtns.addView(eshare, slp);
-        LinearLayout.LayoutParams xlp = Ui.weight(1, Ui.dp(this, 50));
-        xlp.leftMargin = Ui.dp(this, 10);
-        ebtns.addView(eclear, xlp);
-        col.addView(ebtns, elp);
 
         col.addView(Ui.sectionHeader(this, "崩溃日志"));
         String crash = Diag.readCrash(this);
@@ -145,27 +176,6 @@ public class DiagActivity extends Activity {
         crashCard.addView(tv);
         col.addView(crashCard);
 
-        LinearLayout btns = new LinearLayout(this);
-        btns.setOrientation(LinearLayout.HORIZONTAL);
-        LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(-1, -2);
-        blp.topMargin = Ui.dp(this, 12);
-        Button copy = Ui.accentButton(this, "复制崩溃日志", 15, Ui.ACCENT);
-        copy.setOnClickListener(v -> {
-            String c = Diag.readCrash(this);
-            if (c.isEmpty()) Toast.makeText(this, "暂无崩溃日志", Toast.LENGTH_SHORT).show();
-            else Util.copy(this, "崩溃日志", c);
-        });
-        Button clear = Ui.button(this, "清除日志", 15);
-        clear.setOnClickListener(v -> {
-            Diag.clearCrash(this);
-            Toast.makeText(this, "已清除", Toast.LENGTH_SHORT).show();
-            recreate();
-        });
-        btns.addView(copy, Ui.weight(1, Ui.dp(this, 50)));
-        LinearLayout.LayoutParams clp = Ui.weight(1, Ui.dp(this, 50));
-        clp.leftMargin = Ui.dp(this, 10);
-        btns.addView(clear, clp);
-        col.addView(btns, blp);
     }
 
     private void addRow(LinearLayout card, int icon, String title, String subtitle) {

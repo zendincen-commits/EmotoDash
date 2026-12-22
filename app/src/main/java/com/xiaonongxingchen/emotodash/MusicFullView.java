@@ -367,7 +367,7 @@ public class MusicFullView extends View {
                 boolean cur = i == idx;
                 fitText(cv, lyricLines[i], rcx, y + 7f * s,
                         cur ? 21f * s : 16f * s, rRight - rx,
-                        a(cur ? accent : Ui.TEXT, la), cur,
+                        a(cur ? MusicState.lyricColor(waveColor) : Ui.TEXT, la), cur,
                         Paint.Align.CENTER);
             }
         } else {
@@ -379,7 +379,7 @@ public class MusicFullView extends View {
             }
             float midY = (lyrTop + lyrBottom) / 2f;
             fitText(cv, lyr, rcx, midY, 24f * s, rRight - rx,
-                    a(lyric != null ? accent : Ui.SUB,
+                    a(lyric != null ? MusicState.lyricColor(waveColor) : Ui.SUB,
                             alpha * lyricAlpha),
                     lyric != null, Paint.Align.CENTER);
             if (lyric != null)
