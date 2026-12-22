@@ -307,6 +307,18 @@ public final class Prefs {
                 MusicState.sonicStyleValid(v)).apply();
     }
 
+    /** v2.49 光晕亮度 0..100, default 65 (brighter): only
+     *  shown when 音波样式 = 光晕律动 is selected. */
+    public static int musicGlowBright(Context c) {
+        int v = get(c).getInt("music_glow_bright",
+                MusicState.GLOW_BRIGHT_DEFAULT);
+        return v < 0 ? 0 : Math.min(v, 100);
+    }
+    public static void setMusicGlowBright(Context c, int v) {
+        get(c).edit().putInt("music_glow_bright",
+                v < 0 ? 0 : Math.min(v, 100)).apply();
+    }
+
     /** v2.42: when sonic is selected, music tunnel contracts
      *  inward with the drum wave instead of expanding.
      *  Default off (current outward tunnel retained). */

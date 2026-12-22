@@ -1608,6 +1608,32 @@ public class MusicStateTest {
             &&MusicState.glowBlobAlpha01(0.05f,0.6f)>0.25f
             &&!Float.isNaN(MusicState.glowBlobT(3,Float.NaN)),
             "v2.46 blobs move in slots, risen big/bright resting small/dim");
+        // v2.49 centre off-screen, only top cap; brighter +
+        // 光晕亮度 slider scale
+        ok(MusicState.GLOW_BLOB_OUTWARD>0.5f
+            &&MusicState.GLOW_BLOB_OUTWARD<1f
+            &&MusicState.glowBlobReach01(1.65f)<=0.22f
+            &&MusicState.glowBlobReach01(1.65f)
+                <MusicState.glowBlobRadius01(1.65f)*0.5f
+            &&MusicState.glowBrightScale(0)
+                <MusicState.glowBrightScale(
+                    MusicState.GLOW_BRIGHT_DEFAULT)
+            &&MusicState.glowBrightScale(
+                    MusicState.GLOW_BRIGHT_DEFAULT)>1.2f
+            &&MusicState.glowBrightScale(100)
+                >MusicState.glowBrightScale(
+                    MusicState.GLOW_BRIGHT_DEFAULT)
+            &&MusicState.glowBlobAlpha01(1f,0.6f,
+                    MusicState.glowBrightScale(100))
+                >MusicState.glowBlobAlpha01(1f,0.6f,
+                    MusicState.glowBrightScale(0))
+            &&MusicState.glowBlobAlpha01(1f,0.6f,
+                    MusicState.glowBrightScale(
+                        MusicState.GLOW_BRIGHT_DEFAULT))
+                >MusicState.glowBlobAlpha01(1f,0.6f)
+            &&!Float.isNaN(MusicState.glowBlobAlpha01(
+                Float.NaN,Float.NaN,Float.NaN)),
+            "v2.49 blob centre off-screen cap only, brightness slider brighter");
         boolean mono=true; float prevS=2f,prevA=2f;
         for(int i=0;i<MusicState.MIRROR_LAYERS;i++){
             float sc=MusicState.mirrorLayerScale(i,0.32f);

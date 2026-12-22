@@ -2554,13 +2554,17 @@ public final class MusicState {
     public static float glowBlobRadius01(float gain) {
         float g = Float.isNaN(gain) ? 0f
                 : Math.max(0f, Math.min(1.65f, gain));
-        // v2.48 限制范围: smaller than v2.47 so blobs stay
-        // in an edge band and never wash over buttons/content
-        return 0.30f + 0.24f * (g / 1.65f);
+        // v2.49: radius larger again, but the centre is
+        // hidden off-screen (below) so only the top cap
+        // shows as an edge arc — reach stays in the band
+        return 0.40f + 0.30f * (g / 1.65f);
     }
     /** Blob centre pushed outward by this fraction of its
-     *  radius, so inward reach stays inside the edge band. */
-    public static final float GLOW_BLOB_OUTWARD = 0.42f;
+     *  radius (v2.49 user: 每个光晕只露出上面一部分，中心
+     *  不漏出来): > 0.5 puts the centre itself off-screen,
+     *  only the top cap (< half the disc) shows inside as
+     *  an edge arc; inward reach stays in the edge band. */
+    public static final float GLOW_BLOB_OUTWARD = 0.70f;
     /** Inward reach (fraction of min(w,h)/2) of a blob. */
     public static float glowBlobReach01(float gain) {
         return glowBlobRadius01(gain)
@@ -2569,18 +2573,34 @@ public final class MusicState {
     /** Edge-band depth (fraction of min(w,h)/2): glow is
      *  clipped inside this band, buttons/content stay clear. */
     public static final float GLOW_BAND01 = 0.30f;
-    /** Blob peak alpha 0..~0.75: resting near-invisible so
-     *  gaps stay dark between blobs. */
+    /** v2.49 光晕亮度 slider 0..100 default: brighter than
+     *  v2.48 out of the box （每个光晕再亮一点）, adjustable
+     *  in 设置 → 音乐 when 光晕律动 is selected. */
+    public static final int GLOW_BRIGHT_DEFAULT = 65;
+    /** Slider 0..100 -> blob brightness multiplier:
+     *  0 = 0.35x (dim), 65 (default) = ~1.36x, 100 = 1.90x. */
+    public static float glowBrightScale(int slider) {
+        int v = slider < 0 ? 0 : Math.min(slider, 100);
+        return 0.35f + 1.55f * v / 100f;
+    }
+    /** Blob peak alpha: resting keeps base light, risen
+     *  much brighter; brightScale = 光晕亮度. */
     public static float glowBlobAlpha01(float gain,
             float wash) {
+        return glowBlobAlpha01(gain, wash, 1f);
+    }
+    public static float glowBlobAlpha01(float gain,
+            float wash, float brightScale) {
         float g = Float.isNaN(gain) ? 0f
                 : Math.max(0f, Math.min(1.65f, gain));
         float w = Float.isNaN(wash) ? 0f
                 : Math.max(0f, Math.min(1f, wash));
-        // v2.47: resting blob keeps a clear base light
-        // （底光持续可见）, risen blob much brighter
-        float v = w * (0.45f + 0.80f * (g / 1.65f));
-        return Math.min(0.95f, v);
+        float b = Float.isNaN(brightScale)
+                || brightScale <= 0f ? 1f
+                : Math.min(brightScale, 2.5f);
+        // v2.47 底光持续可见 + v2.49 再亮一点
+        float v = w * (0.55f + 0.95f * (g / 1.65f)) * b;
+        return Math.min(1f, v);
     }
     /** v2.46 镜面反射恢复视频里金色分层镜面：layer count
      *  and per-layer frame scale/alpha — many concentric

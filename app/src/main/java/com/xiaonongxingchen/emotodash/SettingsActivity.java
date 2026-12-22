@@ -682,11 +682,29 @@ public class SettingsActivity extends Activity {
         // the selected border effect （选择音波按钮后下面出来）
         LinearLayout sonicSub = new LinearLayout(this);
         sonicSub.setOrientation(LinearLayout.VERTICAL);
+        // v2.49 光晕亮度: only appears when 光晕律动 selected
+        LinearLayout glowBrightWrap = new LinearLayout(this);
+        glowBrightWrap.setOrientation(LinearLayout.VERTICAL);
+        glowBrightWrap.addView(Ui.divider(this));
+        glowBrightWrap.addView(sliderRow(Icons.BOLT, "光晕亮度",
+                "光晕律动每个光团的亮度，越大越亮。",
+                0, 100, 5, Prefs.musicGlowBright(this), "",
+                v -> Prefs.setMusicGlowBright(this, v)));
+        glowBrightWrap.setVisibility(
+                Prefs.musicSonicStyle(this)
+                        == MusicState.SONIC_STYLE_GLOW
+                        ? View.VISIBLE : View.GONE);
         sonicSub.addView(segmentedRow("音波样式",
-                "镜面反射：金色分层镜面；光晕律动：独立光团贴边涨落、相遇融合，不挡按钮。",
+                "镜面反射：金色分层镜面；光晕律动：光团中心藏屏外、只露边缘弧光。",
                 new String[]{"镜面反射", "光晕律动"},
                 Prefs.musicSonicStyle(this),
-                idx -> Prefs.setMusicSonicStyle(this, idx)));
+                idx -> {
+                    Prefs.setMusicSonicStyle(this, idx);
+                    glowBrightWrap.setVisibility(
+                            idx == MusicState.SONIC_STYLE_GLOW
+                                    ? View.VISIBLE : View.GONE);
+                }));
+        sonicSub.addView(glowBrightWrap);
         sonicSub.addView(Ui.divider(this));
         sonicSub.addView(switchRow(Icons.EYE, "音波时隧道向里收缩",
                 "选音波时隧道向里收缩，与鼓波同向。",

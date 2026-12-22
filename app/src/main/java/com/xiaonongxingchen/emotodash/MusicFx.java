@@ -138,7 +138,9 @@ public final class MusicFx {
             float sensScale) {
         drawSonicWaves(cv, stroke, w, h, fx, tSec, amp, s,
                 waveColor, alpha, sensScale,
-                MusicState.SONIC_STYLE_MIRROR);
+                MusicState.SONIC_STYLE_MIRROR,
+                MusicState.glowBrightScale(
+                        MusicState.GLOW_BRIGHT_DEFAULT));
     }
 
     /** v2.43 corrected styles: MIRROR = 镜面反射 = the
@@ -162,6 +164,18 @@ public final class MusicFx {
             int w, int h, MusicState.SonicFx fx, float tSec,
             float amp, float s, int waveColor, float alpha,
             float sensScale, int style) {
+        drawSonicWaves(cv, stroke, w, h, fx, tSec, amp, s,
+                waveColor, alpha, sensScale, style,
+                MusicState.glowBrightScale(
+                        MusicState.GLOW_BRIGHT_DEFAULT));
+    }
+
+    /** v2.49: glowBright = 光晕亮度 scale, 光晕律动 blobs
+     *  only — mirror reflection is untouched by it. */
+    public static void drawSonicWaves(Canvas cv, Paint stroke,
+            int w, int h, MusicState.SonicFx fx, float tSec,
+            float amp, float s, int waveColor, float alpha,
+            float sensScale, int style, float glowBright) {
         boolean glowStyle = style
                 == MusicState.SONIC_STYLE_GLOW;
         if (fx == null || w <= 0 || h <= 0) return;
@@ -179,7 +193,8 @@ public final class MusicFx {
         float amb = MusicState.sonicAmbient(gt, ampS, sensScale);
         // ---- diffuse glow （更晕， no layers) ----
         drawDiffuseGlow(cv, w, h, fx, glowStyle, gt, ampS, s,
-                waveColor, alpha, sensScale, depth01, amb);
+                waveColor, alpha, sensScale, depth01, amb,
+                glowBright);
         // ---- resident border: ONE clean line on the
         // canonical frame, soft shadow, gentle pulse ----
         if (amb > 0.004f) {
@@ -272,7 +287,8 @@ public final class MusicFx {
             int h, MusicState.SonicFx fx, boolean glowStyle,
             float gt, float amp,
             float s, int waveColor, float alpha,
-            float sensScale, float depth01, float amb) {
+            float sensScale, float depth01, float amb,
+            float glowBright) {
         int bw = glowStyle
                 ? Math.max(160, Math.min(560, w / 4))
                 : Math.max(240, Math.min(960, w / 2));
@@ -330,12 +346,13 @@ public final class MusicFx {
                     float radius = MusicState
                             .glowBlobRadius01(seg) * half;
                     float ba = MusicState.glowBlobAlpha01(
-                            seg, wash);
+                            seg, wash, glowBright);
                     if (ba < 0.01f || radius < 4f) continue;
-                    // centre pushed slightly outward along
-                    // perimeter normal (b[2],b[3]) so the
-                    // spot hugs the edge like a flashlight
-                    // outside the screen shining in
+                    // v2.49 centre pushed OUTWARD past the
+                    // edge along perimeter normal (b[2],b[3])
+                    // by 0.70 radius: the centre itself stays
+                    // off-screen （中心不漏出来）, only the top
+                    // cap shows inside as a bright edge arc
                     float ox = b[0] + b[2] * radius
                             * MusicState.GLOW_BLOB_OUTWARD;
                     float oy = b[1] + b[3] * radius
@@ -344,14 +361,18 @@ public final class MusicFx {
                             palette, MusicState.glowPalettePos(
                                     t01, gt));
                     int core = MusicState.lightenColor(col,
-                            0.35f);
+                            0.45f);
+                    // plateau gradient: with the centre
+                    // off-screen the visible cap sits at
+                    // 0.70..1.0 radius, so keep it bright at
+                    // the edge and fade only toward the tip
                     p.setShader(new android.graphics
                             .RadialGradient(ox, oy, radius,
                             new int[]{a(core, ba),
-                                    a(col, ba * 0.74f),
-                                    a(col, ba * 0.36f),
+                                    a(col, ba * 0.96f),
+                                    a(col, ba * 0.58f),
                                     a(col, 0f)},
-                            new float[]{0f, 0.38f, 0.72f, 1f},
+                            new float[]{0f, 0.55f, 0.80f, 1f},
                             android.graphics.Shader
                                     .TileMode.CLAMP));
                     g.drawCircle(ox, oy, radius, p);

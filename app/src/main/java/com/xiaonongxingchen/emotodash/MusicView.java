@@ -72,6 +72,9 @@ public class MusicView extends View {
             MusicState.SONIC_SPEED_DEFAULT);
     /** v2.43 sonic sub-style (corrected meanings) + tunnel-inward. */
     public int sonicStyle = MusicState.SONIC_STYLE_MIRROR;
+    /** v2.49 光晕亮度 scale (Prefs.musicGlowBright). */
+    public float glowBright = MusicState.glowBrightScale(
+            MusicState.GLOW_BRIGHT_DEFAULT);
     public boolean sonicTunnelInward;
     private final MusicState.SonicFx sonic = new MusicState.SonicFx();
     public void queueSonicBeats(int n, float strength) {
@@ -178,7 +181,7 @@ public class MusicView extends View {
             // v2.39 third border effect, not stacked
             MusicFx.drawSonicWaves(cv, stroke, w, h, sonic,
                     waveTime, waveAmp, s, waveColor, alpha,
-                    waveSens, sonicStyle);
+                    waveSens, sonicStyle, glowBright);
         } else if (borderEffect == MusicFx.FX_HILL) {
             MusicFx.drawHillBorder(cv, fill, stroke, w, h, waveTime,
                     waveAmp, s, waveColor, alpha, wavePerimeter,
