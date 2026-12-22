@@ -57,6 +57,9 @@ public class MusicView extends View {
     /** v2.30: same 四周/仅下方 range as the full page —
      *  the wave runs around the whole mini card. */
     public boolean wavePerimeter = true;
+    /** v2.31 rectangular perspective tunnel background. */
+    public boolean rectTunnel = true;
+    private float tunnelPhase;
     private int waveColor = MusicState.WAVE_FALLBACK;
 
     private final Paint fill = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -103,6 +106,9 @@ public class MusicView extends View {
         waveAmp = MusicState.waveAmpStep(waveAmp, playing, dt,
                 Sensitivity.waveRateScale(fxSens));
         waveTime += dt;
+        tunnelPhase += dt * MusicState.musicTunnelRate(
+                playing, waveAmp, waveSens);
+        if (tunnelPhase > 1000f) tunnelPhase -= 1000f;
         waveColor = MusicState.lerpColor(waveColor, waveColorTarget,
                 1f - (float) Math.exp(-dt * 3f));
         float bt = bigArt ? 1f : 0f;
@@ -198,6 +204,19 @@ public class MusicView extends View {
         stroke.setStrokeWidth(1.2f * s);
         stroke.setColor(a(accent, 0.35f * alpha));
         cv.drawRoundRect(rect, 24f * s, 24f * s, stroke);
+        // v2.31 rectangular tunnel background inside the card,
+        // under all content (border wave still drawn last)
+        if (rectTunnel) {
+            cv.save();
+            clipPath.reset();
+            rect.set(0, 0, w, h);
+            clipPath.addRoundRect(rect, 24f * s, 24f * s,
+                    Path.Direction.CW);
+            cv.clipPath(clipPath);
+            MusicFx.drawRectTunnel(cv, stroke, w, h, tunnelPhase,
+                    s, waveColor, alpha, waveAmp);
+            cv.restore();
+        }
 
         float cx = w / 2f;
         float pad = 20f * s;
@@ -391,6 +410,10 @@ public class MusicView extends View {
         rect.set(0, 0, w, h);
         cv.drawRect(rect, fill);
         fill.setShader(null);
+        // v2.31 tunnel background over the art backdrop too
+        if (rectTunnel)
+            MusicFx.drawRectTunnel(cv, stroke, w, h, tunnelPhase,
+                    s, waveColor, a01, waveAmp);
         cv.restore();
 
         // big square art, growing from disc size with bigT

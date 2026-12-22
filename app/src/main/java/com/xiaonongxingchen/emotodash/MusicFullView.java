@@ -63,6 +63,9 @@ public class MusicFullView extends View {
     public int progressStyle = MusicFx.PROG_HILL;
     public int borderEffect = MusicFx.FX_OCEAN;
     public float waveSens = 1.59f; // v2.26 音波灵敏度 scale
+    /** v2.31 rectangular perspective tunnel background. */
+    public boolean rectTunnel = true;
+    private float tunnelPhase;
     private int waveColor = MusicState.WAVE_FALLBACK;
 
     private final Paint fill = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -103,6 +106,9 @@ public class MusicFullView extends View {
         waveAmp = MusicState.waveAmpStep(waveAmp, playing, dt,
                 Sensitivity.waveRateScale(fxSens));
         waveTime += dt;
+        tunnelPhase += dt * MusicState.musicTunnelRate(
+                playing, waveAmp, waveSens);
+        if (tunnelPhase > 1000f) tunnelPhase -= 1000f;
         waveColor = MusicState.lerpColor(waveColor, waveColorTarget,
                 1f - (float) Math.exp(-dt * 3f));
         if (lyricAlpha < 1f)
@@ -208,6 +214,11 @@ public class MusicFullView extends View {
             cv.drawRect(0, 0, w, h, fill);
         }
 
+        // v2.31 rectangular tunnel background, under the edge
+        // wave and all content (user: 方框界面加到音乐页面)
+        if (rectTunnel)
+            MusicFx.drawRectTunnel(cv, stroke, w, h, tunnelPhase,
+                    s, waveColor, alpha, waveAmp);
         // v2.30 edge wave behind content:贴边但不挡 — buttons
         // and text draw over it, thickness capped by screen
         drawEdgeWave(cv, w, h, s, alpha);

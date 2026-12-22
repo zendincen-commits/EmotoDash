@@ -717,6 +717,20 @@ public final class MusicState {
         return waveAmpStep(amp, playing, dtSec, 1f);
     }
 
+    /** v2.31 music-page rectangular tunnel advance rate
+     *  (phase/sec, one frame layer per 0.1): paused/still it
+     *  creeps slowly forward, playing it streams with the
+     *  wave amplitude; 音波灵敏度 (sensScale) scales both.
+     *  Always > 0 so the tunnel never freezes dead. */
+    public static float musicTunnelRate(boolean playing,
+            float amp, float sensScale) {
+        float a = amp < 0f ? 0f : amp > 1f ? 1f : amp;
+        float sens = sensScale > 0.1f && sensScale < 4f
+                ? sensScale : 1f;
+        float base = playing ? 0.045f + 0.075f * a : 0.016f;
+        return base * (0.55f + 0.45f * sens);
+    }
+
     /** v2.17: rateScale from effect sensitivity. */
     public static float waveAmpStep(float amp, boolean playing,
                                     float dtSec, float rateScale) {

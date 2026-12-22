@@ -26,6 +26,12 @@ import android.graphics.Path;
  *  (MusicState.bandGain) while playing, calm when paused.
  * All playback-state animation, no audio sampling. Colours are
  * sampled from the album art (waveColor) by the caller.
+ *  v2.31: rectangular perspective tunnel ALSO as a music-page
+ *  BACKGROUND layer (pure dashboard keeps its own) — frames
+ *  large-to-small
+ *  toward the centre vanishing point, corner perspective
+ *  lines, glow + layered fade like the wave; drawn under the
+ *  content and under the ocean/hill border, alpha restrained.
  */
 public final class MusicFx {
     private MusicFx() {}
@@ -36,6 +42,69 @@ public final class MusicFx {
             FX_OFF = MusicState.FX_OFF;
     public static final int PROG_HILL = MusicState.PROG_HILL,
             PROG_STRAIGHT = MusicState.PROG_STRAIGHT;
+
+    /**
+     * v2.31 rectangular perspective tunnel background for the
+     * music page / mini card. Rounded-rect frames layered
+     * large-to-small toward the centre vanishing point,
+     * expanding outward toward the viewer; perspective corner
+     * lines converge on the centre. Colour like the music
+     * wave: album-art colour, glow pass + bright core, far
+     * frames paler （层层渐淡）. phase advances by
+     * MusicState.musicTunnelRate (paused creep, playing
+     * stream). Alpha is capped low — background only, never
+     * over text/buttons (caller draws it before content).
+     */
+    public static void drawRectTunnel(Canvas cv, Paint stroke,
+            int w, int h, float phase, float s, int waveColor,
+            float alpha, float amp) {
+        float cx = w / 2f, cy = h / 2f;
+        float glow = 0.45f + 0.55f * DashMath.clamp(amp, 0f, 1f);
+        stroke.setStyle(Paint.Style.STROKE);
+        stroke.setStrokeCap(Paint.Cap.ROUND);
+        stroke.setStrokeJoin(Paint.Join.ROUND);
+        // perspective corner lines: vanishing point at centre
+        // to the four corners, faint gradient segments
+        float[][] corners = {{0, 0}, {w, 0}, {w, h}, {0, h}};
+        for (float[] cn : corners) {
+            for (int seg = 0; seg < 12; seg++) {
+                float t0 = seg / 12f, t1 = (seg + 1) / 12f;
+                float la = alpha * glow * 0.16f * t0 * t0;
+                if (la < 0.004f) continue;
+                stroke.setShadowLayer(0f, 0f, 0f, 0);
+                stroke.setColor(a(MusicState.waveLayerColor(
+                        waveColor, 2), la));
+                stroke.setStrokeWidth((0.7f + 1.3f * t0) * s);
+                cv.drawLine(cx + (cn[0] - cx) * t0,
+                        cy + (cn[1] - cy) * t0,
+                        cx + (cn[0] - cx) * t1,
+                        cy + (cn[1] - cy) * t1, stroke);
+            }
+        }
+        int frames = 10;
+        android.graphics.RectF rect = new android.graphics.RectF();
+        for (int i = frames - 1; i >= 0; i--) {
+            float age = phase + i / (float) frames;
+            age = age - (float) Math.floor(age);
+            float[] f = DashMath.rectTunnelFrame(age, w, h);
+            float fa = f[2] * alpha * glow * 0.42f; // restrained
+            if (fa < 0.01f) continue;
+            int layer = (int) ((1f - age) * 3.99f);
+            int c = MusicState.waveLayerColor(waveColor, layer);
+            rect.set(cx - f[0], cy - f[1], cx + f[0], cy + f[1]);
+            // glow pass （光晕染） then bright core, like wave crest
+            stroke.setShadowLayer(10f * s, 0f, 0f,
+                    a(c, fa * 0.8f));
+            stroke.setColor(a(c, fa * 0.22f));
+            stroke.setStrokeWidth((3.2f + 5.5f * age) * s);
+            cv.drawRoundRect(rect, f[3], f[3], stroke);
+            stroke.setColor(a(MusicState.lightenColor(c, 0.25f),
+                    Math.min(0.55f, fa)));
+            stroke.setStrokeWidth((1.0f + 2.4f * age) * s);
+            cv.drawRoundRect(rect, f[3], f[3], stroke);
+        }
+        stroke.setShadowLayer(0f, 0f, 0f, 0);
+    }
 
     private static int a(int color, float alpha01) {
         int base = (color >>> 24) & 0xFF;

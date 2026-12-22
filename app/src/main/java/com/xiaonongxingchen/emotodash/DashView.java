@@ -56,9 +56,9 @@ public class DashView extends View {
     // v2.4 effect switches (Settings, default on)
     public boolean spaceBg = true, asteroidBelt = true;
     public boolean meteors = true, tunnelRings = true;
-    public int tunnelShape = DashMath.TUNNEL_RECT; // v2.30
-    /** v2.30 tunnel colour like the music wave: album-art
-     *  colour while music plays, style theme otherwise. */
+    public int tunnelShape = DashMath.TUNNEL_RECT; // v2.30, kept v2.31
+    /** Tunnel colour like the music wave: album-art colour
+     *  while music plays, style theme otherwise. */
     public boolean musicPlaying;
     public int musicWaveColor = MusicState.WAVE_FALLBACK;
     private int tunnelColor = MusicState.WAVE_FALLBACK;
@@ -276,7 +276,6 @@ public class DashView extends View {
         int tunnelTarget = musicPlaying ? musicWaveColor : accent();
         tunnelColor = MusicState.lerpColor(tunnelColor, tunnelTarget,
                 1f - (float) Math.exp(-dt * 3f));
-
         phase += dt * (0.6f + speedSpring[0] / 45f);
         spaceTime += dt;
         // tunnel light rings: parked slow breathing, faster/brighter
@@ -419,10 +418,9 @@ public class DashView extends View {
             drawMoon(canvas, w, h, s, cx, cy, r);
         } else if (style == DashMath.STYLE_SPEED) {
             canvas.drawColor(0xFF060503);
-            if (tunnelShape == DashMath.TUNNEL_RECT)
-                drawRectTunnel(canvas, s, cx, cy, w, h,
-                        blend(0xFFFFC400, 0xFFFF3D2E, brake));
-            else drawTunnelRings(canvas, s, cx, cy, w, h);
+            // rect tunnel is classic-only (user); extreme keeps
+            // circular surge rings + particles
+            drawTunnelRings(canvas, s, cx, cy, w, h);
             drawParticles(canvas, w, h, s, cx, cy);
             drawShockwaves(canvas, s, cx, cy, h);
             if (gradStyle != style || Math.abs(gradGlowR - r * 2.7f) > 2) {
@@ -535,12 +533,13 @@ public class DashView extends View {
         }
     }
 
-    /** v2.30 rectangular tunnel: rounded-rect frames layered
+    /** Rectangular tunnel: rounded-rect frames layered
      *  large-to-small toward the centre, expanding outward
      *  toward the viewer （朝屏幕外）. Parked they advance
      *  slowly, accelerating fast, braking slows — rate from
-     *  tunnelRingParams (speed/envelope bound). Theme colour
-     *  follows the style accent. */
+     *  tunnelRingParams (speed/envelope bound). v2.31: kept
+     *  on the pure dashboard (default, settings can switch
+     *  to circular) AND added to the music page background. */
     private void drawRectTunnel(Canvas canvas, float s, float cx,
                                 float cy, int w, int h, int col) {
         if (!tunnelRings) return;

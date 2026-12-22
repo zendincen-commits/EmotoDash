@@ -132,7 +132,8 @@ public final class Prefs {
     public static void setTunnelRings(Context c, boolean on) {
         get(c).edit().putBoolean("tunnel_rings", on).apply();
     }
-    /** v2.30 tunnel shape: 0 rectangular (default), 1 circular. */
+
+    /** Tunnel shape: 0 rectangular (default), 1 circular. */
     public static int tunnelShape(Context c) {
         return get(c).getInt("tunnel_shape", 0);
     }
@@ -221,6 +222,16 @@ public final class Prefs {
     public static void setMusicBorderEffect(Context c, int v) {
         get(c).edit().putInt("music_border_effect",
                 v == 1 || v == 4 ? v : 0).apply();
+    }
+
+    /** v2.31 rectangular perspective tunnel ALSO on the
+     *  music page (full page + mini card background layer),
+     *  in addition to the pure dashboard. Default on. */
+    public static boolean musicRectTunnel(Context c) {
+        return get(c).getBoolean("music_rect_tunnel", true);
+    }
+    public static void setMusicRectTunnel(Context c, boolean on) {
+        get(c).edit().putBoolean("music_rect_tunnel", on).apply();
     }
 
     /** v2.26 音波灵敏度 0..100, default 75 (lively): scales

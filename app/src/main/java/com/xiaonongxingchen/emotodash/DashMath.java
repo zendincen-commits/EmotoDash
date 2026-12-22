@@ -329,16 +329,16 @@ public final class DashMath {
         return new float[]{radius, clamp(alpha, 0f, 1f)};
     }
 
-    // ================= v2.30 rectangular tunnel =================
+    // ================= rectangular tunnel =================
     public static final int TUNNEL_RECT = 0, TUNNEL_CIRCLE = 1;
     /** Rect-tunnel frame at age 0..1: {halfW, halfH, alpha,
      *  cornerR} px for screen w x h. Frames are born small at
      *  the centre and expand toward/out of the screen
      *  （朝屏幕外迎面而来）, aspect follows the screen so they
      *  read as a rectangular tunnel from large to small
-     *  layered toward the centre. Rate comes from
-     *  tunnelRingParams: parked slow advance, accelerating
-     *  fast, braking slows. */
+     *  layered toward the centre. Pure dashboard (classic/
+     *  extreme, default; settings can switch to circular)
+     *  and, since v2.31, the music page background too. */
     public static float[] rectTunnelFrame(float age, float w, float h) {
         float a = clamp(finiteOr(age, 0f), 0f, 1f);
         // perspective: scale ~ 1/(1+z) — far frames compressed

@@ -531,7 +531,7 @@ public class SettingsActivity extends Activity {
                 Prefs.tunnelRings(this), on -> Prefs.setTunnelRings(this, on)));
         card.addView(Ui.divider(this));
         card.addView(segmentedRow("隧道形态",
-                "长方形（默认）：长方形框从大到小一层层向中心收，像进长方形隧道；圆形：原来的同心光圈",
+                "只影响经典风格。长方形（默认）：长方形框从大到小一层层向中心收，像进长方形隧道；圆形：原来的同心光圈。极速/月球不带方框",
                 new String[]{"长方形隧道", "圆形隧道"},
                 Prefs.tunnelShape(this),
                 idx -> Prefs.setTunnelShape(this, idx)));
@@ -655,6 +655,11 @@ public class SettingsActivity extends Activity {
                 on -> Prefs.setMusicPage(this, on)));
         card.addView(Ui.divider(this));
         // v2.25 music border effect + range + progress style
+        card.addView(switchRow(Icons.EYE, "长方形隧道",
+                "音乐页背景：长方形框从大到小一层层向中心收，像进长方形透视隧道，暂停缓慢前进、播放律动前进，颜色跟音乐波一样采样专辑图；与海浪/山丘边框共存，画在内容之下不遮挡",
+                Prefs.musicRectTunnel(this),
+                on -> Prefs.setMusicRectTunnel(this, on)));
+        card.addView(Ui.divider(this));
         card.addView(segmentedRow("音乐边框特效",
                 "海浪（默认）：半透明波浪一层层叠在边缘，层距渐小、颜色渐淡；山丘：单条细线，基线在屏幕外、只有波峰探进来；或关",
                 new String[]{"海浪", "山丘", "关"},

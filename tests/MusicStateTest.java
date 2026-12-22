@@ -970,6 +970,20 @@ public class MusicStateTest {
                         < MusicState.cornerTaper(600, 60, 2048, 930),
                 "corners taper thin, edge centres full");
 
+        // ---- v2.31 music rect tunnel rate ----
+        float paused = MusicState.musicTunnelRate(false, 0f, 1.59f);
+        float playingCalm = MusicState.musicTunnelRate(true, 0f, 1.59f);
+        float playingLoud = MusicState.musicTunnelRate(true, 1f, 1.59f);
+        ok(paused > 0f && paused < playingCalm
+                && playingCalm < playingLoud,
+                "tunnel: paused creeps, playing streams faster");
+        ok(MusicState.musicTunnelRate(true, 1f, 0.35f)
+                < MusicState.musicTunnelRate(true, 1f, 2f),
+                "tunnel rate follows 音波灵敏度");
+        ok(MusicState.musicTunnelRate(false, 5f, 99f) > 0f
+                && MusicState.musicTunnelRate(true, -1f, 0f) > 0f,
+                "tunnel rate finite for bad inputs");
+
         System.out.println("MusicStateTest OK (" + checks + " checks)");
     }
 }
