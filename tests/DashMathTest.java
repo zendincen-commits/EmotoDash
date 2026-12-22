@@ -1085,6 +1085,46 @@ public class DashMathTest {
                 - DashMath.circleTunnelFrame(0.85f, 2048, 930)[0];
         ok(cgNear > cgFar * 3f, "circle perspective spacing compressed far");
 
+        // ---- v2.33 tunnels born outside the speed ring ----
+        float dialR = 930 * 0.355f;
+        float startR = dialR * DashMath.TUNNEL_START_RING_FRAC;
+        ok(DashMath.TUNNEL_START_RING_FRAC > 1.20f
+                && DashMath.TUNNEL_START_RING_FRAC < 1.35f,
+                "birth ring just outside speed ring/ticks/lean arc");
+        float[] cs0 = DashMath.circleTunnelFrame(0f, 2048, 930, startR);
+        float[] cs1 = DashMath.circleTunnelFrame(1f, 2048, 930, startR);
+        ok(Math.abs(cs0[0] - startR) < 0.01f && cs0[0] > dialR,
+                "circle tunnel born at speed-ring outer edge");
+        ok(cs1[0] > 2048 * 0.55f,
+                "circle tunnel still expands past corners");
+        ok(DashMath.circleTunnelFrame(0.25f, 2048, 930, startR)[1] > 0.8f
+                && DashMath.circleTunnelFrame(1f, 2048, 930, startR)[1] < 0.2f,
+                "born visible at birth ring, faded at edge");
+        float prevCr = -1;
+        for (int i = 0; i <= 10; i++) {
+            float[] cf = DashMath.circleTunnelFrame(
+                    i / 10f, 2048, 930, startR);
+            ok(cf[0] > prevCr && cf[0] >= startR,
+                    "circle rings never inside speed ring");
+            prevCr = cf[0];
+        }
+        float[] rs0 = DashMath.rectTunnelFrame(0f, 2048, 930, startR);
+        float[] rs1 = DashMath.rectTunnelFrame(1f, 2048, 930, startR);
+        ok(Math.abs(rs0[0] - startR) < 0.01f
+                && Math.abs(rs0[1] - startR) < 0.01f,
+                "rect tunnel born square just outside speed ring");
+        ok(rs1[0] > 2048 * 0.5f && rs1[1] > 930 * 0.5f,
+                "rect tunnel still expands past screen");
+        float prevRw = -1, prevRh = -1;
+        for (int i = 0; i <= 10; i++) {
+            float[] rf2 = DashMath.rectTunnelFrame(
+                    i / 10f, 2048, 930, startR);
+            ok(rf2[0] > prevRw && rf2[1] > prevRh
+                    && rf2[0] >= startR && rf2[1] >= startR,
+                    "rect frames never inside speed ring");
+            prevRw = rf2[0]; prevRh = rf2[1];
+        }
+
         System.out.println("DashMathTest OK (" + checks + " checks)");
     }
 }

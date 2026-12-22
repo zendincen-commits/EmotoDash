@@ -93,6 +93,24 @@ public final class MusicController {
     // v2.28: lyric keeper — empty updates keep the last line
     private final MusicState.LyricKeeper lyricKeeper =
             new MusicState.LyricKeeper();
+    // v2.33: while playing, re-check the lyric every 2s even
+    // when no metadata/state update arrives, so a pinned
+    // static line hits the keeper's stale detection
+    private boolean lyricTickScheduled;
+    private final Runnable lyricTick = new Runnable() {
+        @Override public void run() {
+            lyricTickScheduled = false;
+            if (!started || !playing || controller == null) return;
+            readLyric();
+            notifyChanged();
+            scheduleLyricTick();
+        }
+    };
+    private void scheduleLyricTick() {
+        if (lyricTickScheduled || !started || !playing) return;
+        lyricTickScheduled = true;
+        handler.postDelayed(lyricTick, 2000);
+    }
     private final java.util.List<String> metaTextCandidates =
             new java.util.ArrayList<>();
     // v2.29 lyric diagnostics: field NAMES only (never values)
@@ -170,6 +188,8 @@ public final class MusicController {
                     + (controller != null
                             ? controller.getPackageName() : "无"));
         started = false;
+        handler.removeCallbacks(lyricTick);
+        lyricTickScheduled = false;
         NaviNotificationListener.musicPing = null;
         try {
             if (sessionManager != null)
@@ -421,6 +441,7 @@ public final class MusicController {
         // lyric line often rides the notification; re-check on
         // state changes (cheap, same-package only)
         readLyric();
+        scheduleLyricTick();
     }
 
     /** Collect text values + field names from a Bundle
@@ -485,21 +506,45 @@ public final class MusicController {
                     rawMetaLyric, title, artist);
         }
         // (empty parse keeps previous lines within the song)
-        // v2.25 parse order = the path that used to work first:
-        // 1) metadata lyric field, 2) title-field lyric line
-        // （汽水音乐）, 3) notification current line, 4) scored
-        // deep scan last (numeric-id/echo filters inside).
+        // v2.33 parse order: 1) title-field current line
+        // （汽水音乐， it changes every line), 2) metadata lyric
+        // field — full LRC yields the line AT the play position,
+        // never its first line (that static line, stamp and
+        // all, stayed pinned on screen), 3) notification
+        // current line, 4) position-aware deep scan last.
         // v2.28: result feeds the keeper — a null candidate
         // keeps the last real line of this song instead of
         // blanking to 暂无歌词 (notification throttling / tail
         // field changes); only a song/app change clears.
-        String cand = MusicState.cleanLyric(rawMetaLyric, title,
-                artist, album);
-        String src = "元数据歌词字段";
-        if (cand == null && titleLyric != null) {
+        long posMs = positionMs();
+        String cand = null, candRaw = null;
+        String src = "";
+        if (titleLyric != null) {
             cand = MusicState.cleanLyric(titleLyric, title, artist,
                     album);
-            src = "标题字段歌词句";
+            if (cand != null) { src = "标题字段歌词句"; candRaw = titleLyric; }
+        }
+        if (cand == null && rawMetaLyric != null) {
+            if (newLines.length > 0) {
+                int idx = MusicState.lyricIndexAt(lyricTimes, posMs);
+                if (idx >= 0 && idx < lyricLines.length
+                        && posMs - lyricTimes[idx] <= 15000) {
+                    cand = lyricLines[idx];
+                    src = "元数据歌词字段（LRC按时间）";
+                    candRaw = rawMetaLyric;
+                }
+            } else {
+                long stamp = MusicState.lyricStampMs(rawMetaLyric);
+                if (stamp < 0 || MusicState.stampNearPosition(
+                        stamp, posMs)) {
+                    cand = MusicState.cleanLyric(rawMetaLyric,
+                            title, artist, album);
+                    if (cand != null) {
+                        src = "元数据歌词字段";
+                        candRaw = rawMetaLyric;
+                    }
+                }
+            }
         }
         if (cand == null) {
             cand = MusicState.pickLyric(null,
@@ -507,7 +552,10 @@ public final class MusicController {
                     noti != null ? noti[1] : null,
                     noti != null ? noti[2] : null,
                     title, artist, album);
-            src = "通知当前句";
+            if (cand != null) {
+                src = "通知当前句";
+                candRaw = noti != null ? noti[1] : null;
+            }
         }
         // v2.29: always gather the deep-scan candidate pool +
         // field names (notification extras, metadata text,
@@ -548,12 +596,25 @@ public final class MusicController {
         deepPool.addAll(sessionCandidates);
         deepPool.addAll(stateTextCandidates);
         if (cand == null) {
-            cand = MusicState.pickLyricFromCandidates(deepPool,
-                    title, artist, album);
-            src = "字段深挖（通知+元数据+会话）";
+            String[] deep = MusicState
+                    .pickLyricFromCandidatesRaw(deepPool,
+                            title, artist, album, posMs);
+            if (deep != null) {
+                cand = deep[0]; candRaw = deep[1];
+                src = "字段深挖（通知+元数据+会话）";
+            }
         }
         lyric = lyricKeeper.update(pkg, title, artist, cand,
-                cand != null ? src : "");
+                cand != null ? src : "", posMs, playing,
+                SystemClock.elapsedRealtime());
+        String keeperEvent = lyricKeeper.consumeEvent();
+        if (keeperEvent != null)
+            ErrorLog.log("lyric", keeperEvent
+                    + " pkg=" + (pkg.isEmpty() ? "无" : pkg)
+                    + " 来源=" + (src.isEmpty() ? "无" : src)
+                    + " 带时间戳="
+                    + (MusicState.hasLyricStamp(candRaw)
+                            ? "是" : "否"));
         if (lyric == null) {
             lyricLines = new String[0]; lyricTimes = new long[0];
         }
@@ -575,6 +636,7 @@ public final class MusicController {
                 + " " + String.join(" ", stateFieldNames);
         logLyricTransitions(pkg, cand != null,
                 cand != null ? src : lyricKeeper.source(),
+                MusicState.hasLyricStamp(candRaw),
                 allFieldNames, diag);
     }
 
@@ -588,6 +650,7 @@ public final class MusicController {
      *  lyric content. */
     private void logLyricTransitions(String pkg,
             boolean candPresent, String source,
+            boolean candStamped,
             java.util.List<String> fieldNames, String diag) {
         boolean present = lyric != null;
         String where = "pkg=" + (pkg == null || pkg.isEmpty()
@@ -595,6 +658,9 @@ public final class MusicController {
                 + " 来源=" + (source == null || source.isEmpty()
                         ? "无" : source)
                 + " 空更新=" + lyricKeeper.emptyUpdates()
+                // v2.33: was the winning candidate raw LRC text?
+                + " 带时间戳=" + (candPresent
+                        ? (candStamped ? "是" : "否") : "无")
                 + " " + diag;
         java.util.Set<String> fieldSet =
                 new java.util.TreeSet<>(fieldNames);

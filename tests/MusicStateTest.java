@@ -994,6 +994,129 @@ public class MusicStateTest {
                 && MusicState.musicTunnelRate(true, -1f, 0f) > 0f,
                 "tunnel rate finite for bad inputs");
 
+        // ---- v2.33 stamped LRC line pinned on screen ----
+        // trailing stamp stripped (the screenshot bug)
+        eq(MusicState.cleanLyric(
+                "The way you felt in my arms, our chemistry"
+                        + " was sacred [00:11]",
+                "The Way You Felt", "Alec Benjamin", null),
+                "The way you felt in my arms, our chemistry"
+                        + " was sacred",
+                "trailing [00:11] stamp stripped");
+        eq(MusicState.cleanLyric("[00:11.23]风吹过山岗的夜晚",
+                "山岗", "某歌手", null),
+                "风吹过山岗的夜晚", "leading stamp stripped");
+        eq(MusicState.stripLyricStamps("a [01:02] b [01:05.5]"),
+                "a b", "embedded stamps stripped");
+        ok(MusicState.lyricStampMs("line [00:11]") == 11000
+                && MusicState.hasLyricStamp("[02:03.45]x")
+                && !MusicState.hasLyricStamp("no stamp here"),
+                "stamp detection");
+        ok(MusicState.stampNearPosition(11000, 13000)
+                && !MusicState.stampNearPosition(11000, 30000)
+                && !MusicState.stampNearPosition(11000, 5000),
+                "stamped line only near its stamp");
+        // deep scan: stamped static line rejected once the song
+        // has moved on, accepted near its stamp, demoted below
+        // an unstamped sentence
+        String stamped = "The way you felt in my arms [00:11]";
+        ok(MusicState.pickLyricFromCandidatesRaw(
+                java.util.Arrays.asList(stamped),
+                "The Way You Felt", "Alec Benjamin", null,
+                30000) == null,
+                "deep: stamped line at 0:30 rejected (moved on)");
+        eq(MusicState.pickLyricFromCandidatesRaw(
+                java.util.Arrays.asList(stamped),
+                "The Way You Felt", "Alec Benjamin", null,
+                13000)[0],
+                "The way you felt in my arms",
+                "deep: stamped line near stamp, stamp stripped");
+        eq(MusicState.pickLyricFromCandidatesRaw(
+                java.util.Arrays.asList(stamped,
+                        "and now the chorus is singing loud"),
+                "The Way You Felt", "Alec Benjamin", null,
+                13000)[0],
+                "and now the chorus is singing loud",
+                "deep: unstamped sentence beats stamped line");
+        // deep scan: full LRC text yields the line AT position,
+        // never its first line
+        String lrc233 = "[ti:The Way You Felt]\n"
+                + "[00:11.00]first line of the song\n"
+                + "[00:17.00]second line comes around\n"
+                + "[00:23.00]third line singing now\n";
+        eq(MusicState.pickLyricFromCandidatesRaw(
+                java.util.Arrays.asList(lrc233),
+                "The Way You Felt", "Alec Benjamin", null,
+                24000)[0],
+                "third line singing now",
+                "deep LRC: line at position, not first line");
+        ok(MusicState.pickLyricFromCandidatesRaw(
+                java.util.Arrays.asList(lrc233),
+                "The Way You Felt", "Alec Benjamin", null,
+                5000) == null,
+                "deep LRC: before first stamp, no line");
+        ok(MusicState.pickLyricFromCandidatesRaw(
+                java.util.Arrays.asList(lrc233),
+                "The Way You Felt", "Alec Benjamin", null,
+                60000) == null,
+                "deep LRC: long gap after last line, no stale line");
+        // keeper: deep-scan line cannot cover title-field line
+        MusicState.LyricKeeper k3 = new MusicState.LyricKeeper();
+        eq(k3.update("com.luna.music", "The Way You Felt",
+                "Alec Benjamin", "current title line here",
+                "标题字段歌词句", 20000, true, 100000),
+                "current title line here", "keeper title line");
+        eq(k3.update("com.luna.music", "The Way You Felt",
+                "Alec Benjamin", "static deep scan line",
+                "字段深挖（通知+元数据+会话）", 22000, true, 102000),
+                "current title line here",
+                "deep line blocked by title-field line");
+        ok(k3.consumeEvent() != null
+                && k3.consumeEvent() == null,
+                "deep-blocked event logged once");
+        eq(k3.update("com.luna.music", "The Way You Felt",
+                "Alec Benjamin", "next title line arrives",
+                "标题字段歌词句", 24000, true, 104000),
+                "next title line arrives",
+                "title line still updates after deep block");
+        // keeper stale: same line >15s of playing position
+        MusicState.LyricKeeper k4 = new MusicState.LyricKeeper();
+        eq(k4.update("com.luna.music", "Song", "Singer",
+                "pinned static line", "字段深挖（通知+元数据+会话）",
+                11000, true, 0),
+                "pinned static line", "stale: line first shown");
+        eq(k4.update("com.luna.music", "Song", "Singer",
+                "pinned static line", "字段深挖（通知+元数据+会话）",
+                20000, true, 9000),
+                "pinned static line", "stale: 9s in, still shown");
+        eq(k4.update("com.luna.music", "Song", "Singer",
+                "pinned static line", "字段深挖（通知+元数据+会话）",
+                27000, true, 16000),
+                null, "stale: >15s same line cleared");
+        ok(k4.consumeEvent() != null, "stale clear event");
+        eq(k4.update("com.luna.music", "Song", "Singer",
+                "pinned static line", "字段深挖（通知+元数据+会话）",
+                29000, true, 18000),
+                null, "stale: same text re-fed stays cleared");
+        eq(k4.update("com.luna.music", "Song", "Singer",
+                "a genuinely new line", "标题字段歌词句",
+                30000, true, 19000),
+                "a genuinely new line",
+                "stale: new text accepted after clear");
+        // seek back unbans; paused never goes stale
+        MusicState.LyricKeeper k5 = new MusicState.LyricKeeper();
+        k5.update("com.luna.music", "Song", "Singer",
+                "held line", "标题字段歌词句", 10000, true, 0);
+        eq(k5.update("com.luna.music", "Song", "Singer",
+                "held line", "标题字段歌词句", 10000, false, 60000),
+                "held line", "paused line never stale");
+        eq(k5.update("com.luna.music", "Song", "Singer",
+                "held line", "标题字段歌词句", 26000, true, 70000),
+                null, "playing past 15s clears held line");
+        eq(k5.update("com.luna.music", "Song", "Singer",
+                "held line", "标题字段歌词句", 9000, true, 80000),
+                "held line", "seek back unbans the line");
+
         System.out.println("MusicStateTest OK (" + checks + " checks)");
     }
 }

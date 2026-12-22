@@ -368,6 +368,52 @@ public final class DashMath {
                 Math.min(w, h) * 0.06f * scale};
     }
 
+    /** v2.33 tunnel birth radius as a multiple of the dial
+     *  radius: just outside the speed ring (arc outer edge
+     *  ~1.05r, tick ring ~1.15r, lean arc 1.20r), so rings /
+     *  frames appear one ring outside the speed ring instead
+     *  of spawning at the vanishing point under the digit. */
+    public static final float TUNNEL_START_RING_FRAC = 1.26f;
+
+    /** Born-visible alpha for start-outside frames: quick
+     *  fade-in at the birth ring, late fade-out at the edge. */
+    private static float tunnelBirthAlpha(float a) {
+        return clamp(Math.min(1f, a * 4f)
+                * (1f - 0.9f * a * a * a), 0f, 1f);
+    }
+
+    /** v2.33 circular tunnel born at startRadiusPx (outside
+     *  the speed ring) expanding past the screen corners. */
+    public static float[] circleTunnelFrame(float age, float w,
+                                            float h,
+                                            float startRadiusPx) {
+        float a = clamp(finiteOr(age, 0f), 0f, 1f);
+        float start = Math.max(0f, finiteOr(startRadiusPx, 0f));
+        float end = (float) Math.hypot(w, h) * 0.5f * 1.205f;
+        float radius = start + Math.max(0f, end - start)
+                * (float) Math.pow(a, 2.3f);
+        return new float[]{radius, tunnelBirthAlpha(a)};
+    }
+
+    /** v2.33 rectangular tunnel born as a square frame just
+     *  outside the speed ring (half-extent startRadiusPx),
+     *  morphing to screen aspect as it expands outward. */
+    public static float[] rectTunnelFrame(float age, float w,
+                                          float h,
+                                          float startRadiusPx) {
+        float a = clamp(finiteOr(age, 0f), 0f, 1f);
+        float start = Math.max(0f, finiteOr(startRadiusPx, 0f));
+        float p = (float) Math.pow(a, 2.3f);
+        float halfW = start + Math.max(0f, w * 0.5f * 1.205f
+                - start) * p;
+        float halfH = start + Math.max(0f, h * 0.5f * 1.205f
+                - start) * p;
+        float cornerR = Math.min(w, h) * 0.06f
+                * (halfH / Math.max(1f, h * 0.5f));
+        return new float[]{halfW, halfH, tunnelBirthAlpha(a),
+                cornerR};
+    }
+
     // ================= v2.4 average-speed sanity =================
     /** Plausible moving average (km/h) from distance + moving time.
      *  Denominator floor caps the result at 160 km/h even if the

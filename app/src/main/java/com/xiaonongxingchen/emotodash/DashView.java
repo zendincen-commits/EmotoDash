@@ -420,7 +420,7 @@ public class DashView extends View {
             canvas.drawColor(0xFF060503);
             // rect tunnel is classic-only (user); extreme keeps
             // circular surge rings + particles
-            drawTunnelRings(canvas, s, cx, cy, w, h);
+            drawTunnelRings(canvas, s, cx, cy, w, h, r);
             drawParticles(canvas, w, h, s, cx, cy);
             drawShockwaves(canvas, s, cx, cy, h);
             if (gradStyle != style || Math.abs(gradGlowR - r * 2.7f) > 2) {
@@ -454,9 +454,9 @@ public class DashView extends View {
             // tunnel rings remain, plus the functional lean arc.
             stroke.setStrokeCap(Paint.Cap.ROUND);
             if (tunnelRings && tunnelShape == DashMath.TUNNEL_RECT)
-                drawRectTunnel(canvas, s, cx, cy, w, h, accent());
+                drawRectTunnel(canvas, s, cx, cy, w, h, r, accent());
             else if (tunnelRings)
-                drawClassicTunnelRings(canvas, s, cx, cy, w, h, accent());
+                drawClassicTunnelRings(canvas, s, cx, cy, w, h, r, accent());
             // lean arc in the dial's bottom gap (v2.7 original,
             // restored v2.9): bottom segment of a 1.20r circle,
             // fill from bottom centre toward the lean side
@@ -504,7 +504,7 @@ public class DashView extends View {
      *  the viewer (contracting under braking) — the layered-wave read,
      *  now facing forward instead of flowing sideways. */
     private void drawTunnelRings(Canvas canvas, float s, float cx, float cy,
-                                 int w, int h) {
+                                 int w, int h, float dialR) {
         if (!tunnelRings) return;
         float maxR = (float) Math.hypot(w, h) * 0.52f;
         int col = blend(0xFFFFC400, 0xFFFF3D2E, brake);
@@ -516,7 +516,10 @@ public class DashView extends View {
             float age = ringPhase + i / (float) rings;
             age = age - (float) Math.floor(age);
             float[] proj = DashMath.tunnelProjection(age);
-            float rr = proj[0] * maxR;
+            // v2.33: born one ring outside the speed ring,
+            // not at the vanishing point under the digit
+            float startR = dialR * DashMath.TUNNEL_START_RING_FRAC;
+            float rr = startR + (maxR * 1.04f - startR) * proj[0];
             if (rr < 4f) continue;
             float alpha = (float) Math.sin(Math.min(1f, age * 1.04f) * Math.PI)
                     * (1f - age * 0.22f)
@@ -536,7 +539,8 @@ public class DashView extends View {
      *  on the pure dashboard (default, settings can switch
      *  to circular) AND added to the music page background. */
     private void drawRectTunnel(Canvas canvas, float s, float cx,
-                                float cy, int w, int h, int col) {
+                                float cy, int w, int h, float dialR,
+                                int col) {
         if (!tunnelRings) return;
         float[] rp = DashMath.tunnelRingParams(
                 speedSpring[0], accel, intensity,
@@ -548,10 +552,17 @@ public class DashView extends View {
         stroke.setStrokeCap(Paint.Cap.ROUND);
         stroke.setStrokeJoin(Paint.Join.ROUND);
         int frames = 10;
-        // perspective corner lines: vanishing point at centre
-        // to the four screen corners, faint gradient segments
+        // perspective corner lines: from the birth frame's
+        // corners (just outside the speed ring, v2.33 — no
+        // longer from the centre under the digit) to the
+        // four screen corners, faint gradient segments
+        float startR = dialR * DashMath.TUNNEL_START_RING_FRAC;
         float[][] corners = {{0, 0}, {w, 0}, {w, h}, {0, h}};
-        for (float[] cn : corners) {
+        float[][] births = {
+                {cx - startR, cy - startR}, {cx + startR, cy - startR},
+                {cx + startR, cy + startR}, {cx - startR, cy + startR}};
+        for (int ci = 0; ci < 4; ci++) {
+            float[] cn = corners[ci], b0 = births[ci];
             for (int seg = 0; seg < 12; seg++) {
                 float t0 = seg / 12f, t1 = (seg + 1) / 12f;
                 float a = (14f + 60f * rp[1]) * t0 * t0;
@@ -560,16 +571,16 @@ public class DashView extends View {
                         (int) a));
                 stroke.setStrokeWidth((0.8f + 1.6f * t0) * s);
                 stroke.setShadowLayer(0f, 0f, 0f, 0);
-                canvas.drawLine(cx + (cn[0] - cx) * t0,
-                        cy + (cn[1] - cy) * t0,
-                        cx + (cn[0] - cx) * t1,
-                        cy + (cn[1] - cy) * t1, stroke);
+                canvas.drawLine(b0[0] + (cn[0] - b0[0]) * t0,
+                        b0[1] + (cn[1] - b0[1]) * t0,
+                        b0[0] + (cn[0] - b0[0]) * t1,
+                        b0[1] + (cn[1] - b0[1]) * t1, stroke);
             }
         }
         for (int i = frames - 1; i >= 0; i--) {
             float age = ringPhase + i / (float) frames;
             age = age - (float) Math.floor(age);
-            float[] f = DashMath.rectTunnelFrame(age, w, h);
+            float[] f = DashMath.rectTunnelFrame(age, w, h, startR);
             float alpha = f[2] * (34f + 126f * rp[1]);
             if (alpha < 3f) continue;
             // far frames paler （层层渐淡）, near frames saturated
@@ -592,14 +603,16 @@ public class DashView extends View {
     }
 
     /** Classic circular tunnel (v2.32): same scale/depth as
-     *  the rectangular tunnel — 10 perspective rings born at
-     *  the vanishing point, expanding past the screen corners
+     *  the rectangular tunnel — 10 perspective rings born one
+     *  ring outside the speed ring (v2.33), expanding past
+     *  the screen corners
      *  toward the viewer, fading out late at the edge. Parked
      *  slow advance, accelerating fast, braking slows; colour
      *  like the music wave (album colour while playing). */
     private void drawClassicTunnelRings(Canvas canvas, float s,
                                         float cx, float cy,
-                                        int w, int h, int acc) {
+                                        int w, int h, float dialR,
+                                        int acc) {
         float[] rp = DashMath.tunnelRingParams(
                 speedSpring[0], accel, intensity, Sensitivity.fxGain(fxSens));
         int base = blend(tunnelColor, 0xFFFF3D2E, brake * 0.8f);
@@ -608,7 +621,8 @@ public class DashView extends View {
         for (int i = rings - 1; i >= 0; i--) {
             float age = ringPhase + i / (float) rings;
             age = age - (float) Math.floor(age);
-            float[] f = DashMath.circleTunnelFrame(age, w, h);
+            float[] f = DashMath.circleTunnelFrame(age, w, h,
+                    dialR * DashMath.TUNNEL_START_RING_FRAC);
             float alpha = f[1] * (34f + 126f * rp[1]);
             if (alpha < 3f || f[0] < 3f) continue;
             int layer = (int) ((1f - age) * 3.99f);
