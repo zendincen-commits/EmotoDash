@@ -265,7 +265,7 @@ public class SettingsActivity extends Activity {
                 }));
         card.addView(Ui.divider(this));
         TextView layoutInfo = Ui.text(this,
-                "地图页操作：点仪表舱（开关开时）数据分散成左侧速度盘+右侧竖弧数据，地图中心回到屏幕正中央，竖弧填充随车速向上满、加速上冲；点速度盘或竖弧收回成仪表舱。点地图空白循环三档显隐：全显（全部模块）→ 精简（舱式只留仪表舱、分散式只留速度盘+竖弧，红绿灯卡片照常）→ 全隐（只剩地图和位置标识）。默认进入地图页是精简档，菜单短暂出现后自动收起；精简档双击空白可临时出菜单（含设置/更多），长按速度盘/仪表舱/竖弧直接进演示（留在精简界面）。长按某个次要模块（路况/卫星/夜间、跟随、缩放、航向、时间、电量、地址等）可单独隐藏它，上面一键恢复。",
+                "地图页操作：点仪表舱（开关开时）数据分散成左侧速度盘+右侧竖弧数据，地图中心回到屏幕正中央，竖弧填充随车速向上满、加速上冲；点速度盘或竖弧收回成仪表舱。点地图空白循环三档显隐：全显（全部模块）→ 精简（舱式只留仪表舱、分散式只留速度盘+竖弧，红绿灯卡片照常）→ 全隐（只剩地图和位置标识）。默认进入地图页是精简档；菜单是图标导航栏，左缘右滑/点左缘唤出，精简档双击空白也可临时弹出（含设置/更多），长按速度盘/仪表舱/竖弧直接进演示（留在精简界面）。长按某个次要模块（路况/卫星/夜间、跟随、缩放、航向、时间、电量、地址等）可单独隐藏它，上面一键恢复。",
                 12.5f, Ui.SUB, false);
         layoutInfo.setPadding(Ui.dp(this, 10), Ui.dp(this, 6),
                 Ui.dp(this, 10), Ui.dp(this, 8));
@@ -619,7 +619,7 @@ public class SettingsActivity extends Activity {
     private void buildDisplaySection() {
         LinearLayout card = Ui.card(this);
         card.addView(switchRow(Icons.EYE, "点按显示菜单",
-                "全屏沉浸：地图页轻点空白浮出菜单、纯仪表点左侧把手滑出抽屉，数秒后自动收起；关 = 菜单/抽屉常驻",
+                "全屏沉浸：图标导航栏平时完全隐藏，从最左边缘右滑/点左缘唤出（地图页也可双击空白），约 3.5 秒自动收起；关 = 图标栏常驻",
                 Prefs.tapMenu(this), on -> Prefs.setTapMenu(this, on)));
         card.addView(Ui.divider(this));
         TextView themeVal = Ui.valueText(this,

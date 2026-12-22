@@ -294,7 +294,8 @@ public final class MusicController {
         // the artist as the lyric
         String[] resolved = MusicState.resolveTitleArtist(
                 rawTitle, rawDisplayTitle, rawArtist, rawAlbumArtist,
-                rawDisplaySubtitle, noti != null ? noti[0] : null);
+                rawDisplaySubtitle, noti != null ? noti[0] : null,
+                noti != null ? noti[1] : null);
         title = resolved[0];
         artist = resolved[1];
         String titleLyric = resolved[2];
@@ -303,10 +304,10 @@ public final class MusicController {
                 ? MusicState.parseLyricTimes(rawMetaLyric, title, artist)
                 : new long[0];
         // lyric candidates, real text only: metadata lyric field,
-        // a lyric line found riding the title field, then the
-        // playing app's notification TEXT (never its title, which
-        // is the song name). Echoes of title/artist/album are
-        // rejected inside pickLyric; no candidate -> 暂无歌词.
+        // notification text/sub-text/title and a lyric line found
+        // riding an unused field (v2.23 汽水音乐 shape variants).
+        // Echoes of title/artist/album are rejected inside
+        // pickLyric/cleanLyric; no candidate -> 暂无歌词.
         lyric = MusicState.pickLyric(rawMetaLyric,
                 noti != null ? noti[0] : null,
                 noti != null ? noti[1] : null,

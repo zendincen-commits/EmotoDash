@@ -404,7 +404,7 @@ public class MusicStateTest {
         float prevAmp = 2f, prevAlpha = 2f, prevLag = -1f, prevW = 2f;
         for (int l = 0; l < MusicState.WAVE_LAYERS; l++) {
             float[] lp = MusicState.waveLayerParams(l);
-            ok(lp[0] == l, "layer inset steps inward");
+            ok(lp[0] >= l * 0.8f, "layer inset steps inward");
             ok(lp[1] < prevAmp && lp[2] < prevAlpha && lp[4] < prevW,
                     "layer amp/alpha/width decay");
             ok(lp[3] > prevLag, "layer phase lag increases (rolls in)");
@@ -417,13 +417,85 @@ public class MusicStateTest {
             float[] a = MusicState.perimeterWavePointLayer(tt,
                     30, 30, 1970, 870, 2.0f, 1f, 16f, 0);
             float[] b = MusicState.perimeterWavePointLayer(tt,
-                    60, 60, 1940, 840, 2.0f, 1f, 13f, 3);
+                    60, 60, 1940, 840, 2.0f, 1f, 13f, 2);
             if (Math.abs(a[0] - b[0]) + Math.abs(a[1] - b[1]) > 20f)
                 differs = true;
         }
         ok(differs, "inner ocean layer is phase-shifted, not duplicated");
         ok(MusicState.waveLineOffsetLayer(0.5f, 1.0f, 0f, 2) == 0f,
                 "bottom ocean layer flat when paused");
+
+
+        // ---- v2.23 lyric shape variants (汽水音乐 regression) ----
+        // lyric in notification title, song in metadata
+        eq(MusicState.pickLyric(null, "风吹过山岗的夜晚", "某歌手",
+                        null, "山岗", "某歌手"),
+                "风吹过山岗的夜晚",
+                "noti title lyric recovered, artist text rejected");
+        // combo in notification text, lyric in metadata title
+        String[] r5 = MusicState.resolveTitleArtist(
+                "风吹过山岗的夜晚", null, null, null, null,
+                "山岗", "山岗 — 某歌手");
+        eq(r5[0], "山岗", "combo in noti text: song");
+        eq(r5[1], "某歌手", "combo in noti text: singer");
+        eq(r5[2], "风吹过山岗的夜晚", "combo in noti text: lyric kept");
+        // lyric in display subtitle, plain artist present
+        String[] r6 = MusicState.resolveTitleArtist(
+                "山岗", null, "某歌手", null, "风吹过山岗的夜晚",
+                "山岗", "某歌手");
+        eq(r6[0], "山岗", "subtitle lyric: song kept");
+        eq(r6[2], "风吹过山岗的夜晚", "subtitle lyric recovered");
+        // lyric in notification title only
+        String[] r7 = MusicState.resolveTitleArtist(
+                "山岗", null, "某歌手", null, null,
+                "风吹过山岗的夜晚", "某歌手");
+        eq(r7[2], "风吹过山岗的夜晚", "noti title lyric recovered");
+        // still no fabrication: everything echoes -> null
+        eq(MusicState.pickLyric(null, "山岗", "某歌手", "山岗",
+                        "山岗", "某歌手"),
+                null, "all echo -> 暂无歌词, never song name");
+        // lyric mentioning artist inside a longer line survives
+        eq(MusicState.pickLyric(null, "山岗",
+                        "某歌手唱起那年山岗上的风", null,
+                        "山岗", "某歌手"),
+                "某歌手唱起那年山岗上的风",
+                "long lyric mentioning names kept");
+
+        // ---- v2.23 ocean: 3 layers, shrinking gaps, fading ----
+        ok(MusicState.WAVE_LAYERS == 3, "three wave layers");
+        float g1 = MusicState.waveLayerParams(1)[0]
+                - MusicState.waveLayerParams(0)[0];
+        float g2 = MusicState.waveLayerParams(2)[0]
+                - MusicState.waveLayerParams(1)[0];
+        ok(g1 > g2 && g2 > 0, "layer gaps shrink inward");
+        int base = 0xFF2288CC;
+        int c0 = MusicState.waveLayerColor(base, 0);
+        int c1 = MusicState.waveLayerColor(base, 1);
+        int c2 = MusicState.waveLayerColor(base, 2);
+        ok(((c1 >> 16) & 0xFF) > ((c0 >> 16) & 0xFF)
+                && ((c2 >> 16) & 0xFF) > ((c1 >> 16) & 0xFF),
+                "layer colour paler inward");
+        ok(MusicState.waveGradientAlpha(0, 0.1f, 1f)
+                != MusicState.waveGradientAlpha(0, 0.35f, 1f),
+                "gradient alpha varies along the line");
+        ok(MusicState.waveGradientAlpha(2, 0.1f, 1f)
+                < MusicState.waveGradientAlpha(0, 0.1f, 1f),
+                "inner layer gradient fainter");
+        // rounded corners: paused points never sit in the sharp
+        // corner square cut-off; path stays smooth (small steps)
+        float[] prevPt = MusicState.perimeterWavePoint(0f,
+                30, 30, 1970, 870, 2f, 0f, 16f, 120f);
+        float maxStep = 0f;
+        for (int i = 1; i <= 400; i++) {
+            float[] pt = MusicState.perimeterWavePoint(i / 400f,
+                    30, 30, 1970, 870, 2f, 0f, 16f, 120f);
+            maxStep = Math.max(maxStep, (float) Math.hypot(
+                    pt[0] - prevPt[0], pt[1] - prevPt[1]));
+            ok(Math.hypot(pt[0] - 30, pt[1] - 30) > 40f,
+                    "rounded corner cuts the sharp corner");
+            prevPt = pt;
+        }
+        ok(maxStep < 30f, "rounded perimeter steps smooth");
 
         System.out.println("MusicStateTest OK (" + checks + " checks)");
     }

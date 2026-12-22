@@ -797,10 +797,10 @@ public class DashMathTest {
         DashMath.DrawerState dr = new DashMath.DrawerState();
         ok(!dr.isOpen(), "drawer starts closed");
         ok(dr.toggle(1000) && dr.isOpen(), "handle tap opens");
-        ok(!dr.tick(1000 + 3999), "no auto-hide before 4s");
+        ok(!dr.tick(1000 + 3499), "no auto-hide before 3.5s");
         dr.interact(4500);
-        ok(!dr.tick(4500 + 3999), "interaction extends deadline");
-        ok(dr.tick(4500 + 4000) && !dr.isOpen(), "auto-retracts at 4s idle");
+        ok(!dr.tick(4500 + 3499), "interaction extends deadline");
+        ok(dr.tick(4500 + 3500) && !dr.isOpen(), "auto-retracts at 3.5s idle");
         dr.open(10000);
         dr.select();
         ok(!dr.isOpen(), "selecting an item retracts");
@@ -812,7 +812,7 @@ public class DashMathTest {
         dr.close(); dr.select();
         ok(dr.isOpen(), "pinned ignores close/select");
         dr.setPinned(false, 40000);
-        ok(dr.tick(40000 + 4000) && !dr.isOpen(),
+        ok(dr.tick(40000 + 3500) && !dr.isOpen(),
                 "unpin resumes auto-hide");
 
         // ---- v2.22 curve buffer ----
@@ -835,6 +835,71 @@ public class DashMathTest {
                 && DashMath.curveDeadband(2f, 0.6f) == 2f
                 && DashMath.curveDeadband(Float.NaN, 0.6f) == 0f,
                 "parked deadband rests flat");
+
+
+        // ---- v2.23 icon nav rail edge summon ----
+        ok(DashMath.navEdgeStart(0, 0, 2.5f)
+                && DashMath.navEdgeStart(60, 0, 2.5f),
+                "edge zone 24dp at density 2.5 = 60px");
+        ok(!DashMath.navEdgeStart(61, 0, 2.5f)
+                && !DashMath.navEdgeStart(400, 0, 2.5f),
+                "outside edge zone never summons (map/music safe)");
+        ok(DashMath.navEdgeStart(150, 90, 2.5f)
+                && !DashMath.navEdgeStart(151, 90, 2.5f),
+                "edge zone shifts with cutout inset");
+        ok(DashMath.navEdgeSwipeOpens(70, 10, 2.5f),
+                "decisive rightward edge swipe opens");
+        ok(!DashMath.navEdgeSwipeOpens(69, 0, 2.5f)
+                && !DashMath.navEdgeSwipeOpens(80, 90, 2.5f)
+                && !DashMath.navEdgeSwipeOpens(-80, 0, 2.5f),
+                "short/vertical/leftward edge moves do not open");
+        DashMath.DrawerState rail = new DashMath.DrawerState();
+        rail.openFor(1000, 4500);
+        ok(rail.isOpen() && !rail.tick(5499) && rail.tick(5500),
+                "double-tap peek holds 4.5s then retracts");
+
+        // ---- v2.23 guide lines ----
+        float[] gp = DashMath.guideLinePoints(200, 300, 2.5f);
+        ok(gp[0] < 200 && gp[1] == 300, "guide node at row left edge");
+        ok(gp[2] < gp[0] && gp[3] == gp[1], "elbow left of node, row height");
+        ok(gp[4] < gp[2] && gp[5] < gp[3], "bend up-left of elbow");
+        ok(gp[6] == gp[4] && gp[7] < gp[5], "tip straight above bend (fading rise)");
+        ok(gp[4] >= 200 - 34 * 2.5f, "guide stays inside gutter");
+        ok(DashMath.guideFadeAlpha(0) == 1f
+                && DashMath.guideFadeAlpha(1) == 0f
+                && DashMath.guideFadeAlpha(0.5f) < DashMath.guideFadeAlpha(0.25f),
+                "guide fade bright at bend, vanished at tip, monotonic");
+        ok(DashMath.guideFadeWidth(1, 4f) < DashMath.guideFadeWidth(0, 4f),
+                "guide width tapers to hairline");
+        float[] pulse0 = DashMath.guidePulse(gp, 0f);
+        float[] pulseMid = DashMath.guidePulse(gp, 0.5f);
+        float[] pulseEnd = DashMath.guidePulse(gp, 0.999f);
+        ok(pulse0[0] == gp[0] && pulse0[2] == 1f, "pulse starts at node bright");
+        ok(pulseMid[0] < gp[0] && pulseMid[2] > 0f, "pulse travels left/up");
+        ok(pulseEnd[2] < 0.05f, "pulse fades out at tip");
+        ok(DashMath.themeAccent(DashMath.STYLE_MOON, 0, false) == 0xFF9FD0FF
+                && DashMath.themeAccent(DashMath.STYLE_SPEED, 0, false) == 0xFFFFC400
+                && DashMath.themeAccent(DashMath.STYLE_CLASSIC, 0, false) == 0xFF22E6A8,
+                "guide theme colour follows style");
+        ok(DashMath.themeAccent(DashMath.STYLE_SPEED, 0.9f, false) == 0xFFFF5252
+                && DashMath.themeAccent(DashMath.STYLE_MOON, 0, true) == 0xFFFF5252,
+                "braking/overspeed redden guide lines");
+
+        // ---- v2.23 speed baseline ----
+        ok(DashMath.speedBaselineY(0, 120, 500, 160) == 500f,
+                "parked speed rests exactly on baseline");
+        ok(DashMath.speedBaselineY(120, 120, 500, 160) == 340f
+                && DashMath.speedBaselineY(240, 120, 500, 160) == 340f,
+                "full scale rises amp above baseline, spikes clamped");
+        ok(DashMath.speedBaselineY(60, 120, 500, 160) == 420f,
+                "half speed half rise");
+        // baseline band is a slim middle band, empty above/below
+        float[] plb = DashMath.pureLayout(2048, 930, 0, 0, 0, 0);
+        ok(plb[DashMath.PL_CURVE_T] > 930 * 0.25f
+                && plb[DashMath.PL_CURVE_B] < 930 * 0.78f,
+                "baseline band leaves big empty areas");
+        ok(plb[DashMath.PL_DATA_L] - plb[DashMath.PL_HANDLE_L] >= 30f,
+                "guide gutter reserved left of data");
 
         System.out.println("DashMathTest OK (" + checks + " checks)");
     }

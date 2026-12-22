@@ -791,16 +791,17 @@ public final class DashMath {
             PL_COUNT = 15;
 
     /**
-     * v2.22 pure-dashboard geometry (user: interaction overhaul):
-     * far-left drawer handle strip, ALL data unified into one left
-     * column right of the handle, central dial shifted right into
-     * the remaining space, live-curve panel on the right. The old
-     * bottom trip bar is integrated into the left column's 本次里程
-     * row (its mini bar already is the 10 km cycle), so nothing
-     * rides under the dial. Rects are guaranteed disjoint: dial
-     * arc extent (1.32r incl. moon ring/labels) stays between the
-     * data column and the curve panel at every landscape size.
-     * Returns PL_* indexed px values.
+     * v2.23 pure-dashboard geometry: NO visible handle (the icon
+     * nav rail is fully hidden until an edge swipe/tap summons
+     * it), a slim guide-line gutter at the far left whose bent
+     * tech lines drag the left data column, central dial in the
+     * remaining space, and on the right only a speed-curve
+     * baseline band (vertical middle, big empty areas above and
+     * below for the dial/background). Rects are guaranteed
+     * disjoint: dial arc extent (1.32r incl. moon ring/labels)
+     * stays between the data column and the baseline band at
+     * every landscape size. Returns PL_* indexed px values.
+     * PL_HANDLE_L/R now bound the guide gutter.
      */
     public static float[] pureLayout(float w, float h, float safeL,
                                      float safeR, float safeT, float safeB) {
@@ -815,12 +816,12 @@ public final class DashMath {
         float s = Math.min(ah / 360f, aw / 820f);
         if (!(s > 0.2f) || Float.isInfinite(s)) s = 1f;
         float handleL = sl;
-        float handleR = sl + 15f * s;
-        float dataL = handleR + 7f * s;
+        float handleR = sl + 34f * s;   // guide-line gutter
+        float dataL = handleR + 4f * s;
         float dataW = clamp(aw * 0.185f, 130f * s, 156f * s);
         float dataR = dataL + dataW;
         float curveR = sl + aw - 12f * s;
-        float curveW = clamp(aw * 0.20f, 148f * s, 196f * s);
+        float curveW = clamp(aw * 0.175f, 132f * s, 178f * s);
         float curveL = curveR - curveW;
         float regionL = dataR + 10f * s;
         float regionR = curveL - 10f * s;
@@ -838,7 +839,8 @@ public final class DashMath {
         out[PL_DATA_L] = dataL; out[PL_DATA_R] = dataR;
         out[PL_DATA_T] = st + 10f * s; out[PL_DATA_B] = st + ah - 10f * s;
         out[PL_CURVE_L] = curveL; out[PL_CURVE_R] = curveR;
-        out[PL_CURVE_T] = st + 46f * s; out[PL_CURVE_B] = st + ah - 12f * s;
+        out[PL_CURVE_T] = st + ah * 0.30f;
+        out[PL_CURVE_B] = st + ah * 0.72f;
         out[PL_BOTTOM_Y] = bottomY;
         return out;
     }
@@ -870,7 +872,7 @@ public final class DashMath {
      * logic is desktop-testable.
      */
     public static final class DrawerState {
-        public static final long AUTO_HIDE_MS = 4000L;
+        public static final long AUTO_HIDE_MS = 3500L;
         private boolean open;
         private boolean pinned;
         private long deadlineMs;
@@ -891,6 +893,11 @@ public final class DashMath {
         public void open(long nowMs) {
             open = true;
             if (!pinned) deadlineMs = nowMs + AUTO_HIDE_MS;
+        }
+        /** Open for a caller-chosen peek (double-tap menu peek). */
+        public void openFor(long nowMs, long ms) {
+            open = true;
+            if (!pinned) deadlineMs = nowMs + Math.max(500L, ms);
         }
         public void close() { if (!pinned) { open = false; deadlineMs = 0; } }
         /** Touch inside the panel: keep it up another cycle. */
@@ -967,6 +974,124 @@ public final class DashMath {
     public static float curveDeadband(float v, float band) {
         if (Float.isNaN(v) || Float.isInfinite(v)) return 0f;
         return Math.abs(v) < Math.abs(band) ? 0f : v;
+    }
+
+    // ================= v2.23 icon nav rail + guide lines =================
+    /** Edge hot-zone width (dp) that summons the icon nav rail.
+     *  Only touches STARTING inside it can open the rail, so map
+     *  pan / music swipe starting elsewhere never trigger it. */
+    public static final float NAV_EDGE_DP = 24f;
+
+    /** True if a touch-down x (px, window coords) starts in the
+     *  far-left edge hot zone (safeL = cutout inset px). */
+    public static boolean navEdgeStart(float downX, float safeL,
+                                       float density) {
+        float d = Math.max(0.5f, finiteOr(density, 1f));
+        float sl = Math.max(0f, finiteOr(safeL, 0f));
+        return finiteOr(downX, 1e9f) <= sl + NAV_EDGE_DP * d;
+    }
+
+    /** Edge swipe opens: decisive rightward, horizontally
+     *  dominant (a vertical music swipe or map drag from the
+     *  edge does not open the rail). dx/dy in px. */
+    public static boolean navEdgeSwipeOpens(float dx, float dy,
+                                            float density) {
+        float d = Math.max(0.5f, finiteOr(density, 1f));
+        return dx >= 28f * d && dx >= Math.abs(dy) * 1.2f;
+    }
+
+    /** Per-style theme accent (guide lines / baseline curve):
+     *  moon blue, extreme yellow (red under hard braking),
+     *  classic green; overspeed always red. */
+    public static int themeAccent(int style, float brake,
+                                  boolean overspeed) {
+        if (overspeed) return 0xFFFF5252;
+        switch (clampStyle(style)) {
+            case STYLE_SPEED:
+                return brake > 0.35f ? 0xFFFF5252 : 0xFFFFC400;
+            case STYLE_MOON:
+                return 0xFF9FD0FF;
+            default:
+                return 0xFF22E6A8;
+        }
+    }
+
+    /**
+     * Bent guide-line geometry for one left data row (v2.23):
+     * the line "drags" the row — a node at the row's left edge,
+     * a horizontal run left, an elbow bend up-left, then a
+     * vertical rise that gradient-fades away. Returns 8 floats:
+     * {nodeX,nodeY, elbowX,elbowY, bendX,bendY, tipX,tipY} px.
+     * dataL/rowMidY = row left edge / vertical centre, s = unit.
+     * Invariants: node at the row, elbow left of node at row
+     * height, bend above-left of elbow, tip straight above bend
+     * (the fading segment), all inside the guide gutter.
+     */
+    public static float[] guideLinePoints(float dataL, float rowMidY,
+                                          float s) {
+        float u = Math.max(0.2f, finiteOr(s, 1f));
+        float nodeX = finiteOr(dataL, 0f) - 4f * u;
+        float nodeY = finiteOr(rowMidY, 0f);
+        float elbowX = nodeX - 17f * u;
+        float bendX = elbowX - 8f * u;
+        float bendY = nodeY - 17f * u;
+        float tipY = bendY - 30f * u;
+        return new float[]{nodeX, nodeY, elbowX, nodeY,
+                bendX, bendY, bendX, tipY};
+    }
+
+    /** Guide-line fade: alpha 0..1 along the rising segment
+     *  (t=0 at the bend, 1 at the tip) — bright at the bend,
+     *  fully vanished at the tip, monotonic. */
+    public static float guideFadeAlpha(float t) {
+        float x = clamp(t, 0f, 1f);
+        return (1f - x) * (1f - x);
+    }
+
+    /** Guide-line width taper along the rising segment (px):
+     *  full width at the bend, hairline at the tip. */
+    public static float guideFadeWidth(float t, float baseW) {
+        float x = clamp(t, 0f, 1f);
+        return Math.max(0.4f, finiteOr(baseW, 1f) * (1f - 0.75f * x));
+    }
+
+    /** Light-pulse position along a guide line: phase 0..1 maps
+     *  node -> elbow -> bend -> tip by segment lengths, so the
+     *  pulse travels at even speed and fades with the line.
+     *  Returns {x, y, alpha01}. */
+    public static float[] guidePulse(float[] pts, float phase) {
+        float p = phase - (float) Math.floor(finiteOr(phase, 0f));
+        float[] seg = new float[3];
+        float total = 0f;
+        for (int i = 0; i < 3; i++) {
+            seg[i] = (float) Math.hypot(pts[i * 2 + 2] - pts[i * 2],
+                    pts[i * 2 + 3] - pts[i * 2 + 1]);
+            total += seg[i];
+        }
+        if (!(total > 0f)) return new float[]{pts[0], pts[1], 1f};
+        float dist = p * total;
+        for (int i = 0; i < 3; i++) {
+            if (dist <= seg[i] || i == 2) {
+                float f = seg[i] > 0f ? clamp(dist / seg[i], 0f, 1f) : 0f;
+                float x = pts[i * 2] + (pts[i * 2 + 2] - pts[i * 2]) * f;
+                float y = pts[i * 2 + 1]
+                        + (pts[i * 2 + 3] - pts[i * 2 + 1]) * f;
+                float alpha = i < 2 ? 1f : guideFadeAlpha(f);
+                return new float[]{x, y, alpha};
+            }
+            dist -= seg[i];
+        }
+        return new float[]{pts[6], pts[7], 0f};
+    }
+
+    /** Speed-baseline curve Y (v2.23 right side): value 0 rests
+     *  exactly ON the baseline, maxV rises amp px above it,
+     *  clamped so spikes never leave the band. */
+    public static float speedBaselineY(float v, float maxV,
+                                       float baseY, float amp) {
+        float m = Math.max(10f, finiteOr(maxV, 60f));
+        float f = clamp(finiteOr(v, 0f) / m, 0f, 1f);
+        return finiteOr(baseY, 0f) - f * Math.max(0f, finiteOr(amp, 0f));
     }
 
     /** Side-card column layout (v2.10): three cards per side with a

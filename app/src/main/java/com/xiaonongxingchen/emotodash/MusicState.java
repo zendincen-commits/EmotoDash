@@ -144,11 +144,12 @@ public final class MusicState {
     // ---------- lyric extraction (real text only) ----------
     /**
      * Pick a lyric line from candidate texts that actually exist.
-     * v2.15: the notification TITLE is never a lyric candidate —
-     * it is normally the song name (汽水音乐 puts the song there
-     * and the lyric line / artist in the text). Only the metadata
-     * lyric field and the notification text/sub-text qualify, and
-     * anything echoing title/artist/album is rejected. Returns
+     * Candidates: metadata lyric field, notification text /
+     * sub-text, and (v2.23, last) the notification title — some
+     * 汽水音乐 shapes put the current lyric line there while the
+     * song name lives in metadata; the echo filter below still
+     * rejects it whenever it merely repeats title/artist/album,
+     * so the song name can never pose as a lyric. Returns
      * null when no real lyric text is present — the UI then shows
      * 「暂无歌词」, never the song name as a stand-in.
      */
@@ -168,7 +169,7 @@ public final class MusicState {
         String fromMeta = cleanLyric(metadataLyric, songTitle,
                 artist, album);
         if (fromMeta != null) return fromMeta;
-        String[] candidates = {notiText, notiSubText};
+        String[] candidates = {notiText, notiSubText, notiTitle};
         for (String c : candidates) {
             String v = cleanLyric(c, songTitle, artist, album);
             if (v != null) return v;
@@ -203,8 +204,11 @@ public final class MusicState {
             String nn = normEcho(name);
             if (nn.isEmpty()) continue;
             if (nc.equals(nn)) return true;
+            // v2.23: only near-echo containment rejects — a real
+            // lyric line that merely mentions the song/artist
+            // inside a longer sentence must survive
             if (nn.length() >= 2 && nc.contains(nn)
-                    && nc.length() <= nn.length() * 2) return true;
+                    && nc.length() <= nn.length() + 2) return true;
             if (nc.length() >= 2 && nn.contains(nc)) return true;
         }
         return false;
@@ -246,10 +250,27 @@ public final class MusicState {
                                               String albumArtist,
                                               String displaySubtitle,
                                               String notiTitle) {
+        return resolveTitleArtist(metaTitle, displayTitle, artist,
+                albumArtist, displaySubtitle, notiTitle, null);
+    }
+
+    /** v2.23: also reads the notification TEXT — 汽水音乐 field
+     *  shapes vary by version (lyric in title field / subtitle /
+     *  notification title / notification text, combo in any of
+     *  subtitle/notification title/text). Any field that is not
+     *  the resolved title/artist and does not echo them is a
+     *  lyric candidate; echoes are still rejected downstream. */
+    public static String[] resolveTitleArtist(String metaTitle,
+                                              String displayTitle,
+                                              String artist,
+                                              String albumArtist,
+                                              String displaySubtitle,
+                                              String notiTitle,
+                                              String notiText) {
         String titleField = firstText(metaTitle, displayTitle);
         String plainArtist = firstText(artist, albumArtist);
         String[] combo = null;
-        String[] comboSrc = {displaySubtitle, notiTitle,
+        String[] comboSrc = {displaySubtitle, notiTitle, notiText,
                 plainArtist, albumArtist};
         for (String src : comboSrc) {
             combo = splitCombo(src);
@@ -293,6 +314,23 @@ public final class MusicState {
         }
         if (title == null) title = "";
         if (singer == null) singer = "";
+        // v2.23 extra lyric candidates from unused fields
+        if (lyricCand == null) {
+            String[] fields = {displaySubtitle, notiTitle, notiText};
+            for (String f : fields) {
+                if (f == null || f.trim().length() < 2) continue;
+                if (splitCombo(f) != null) continue;
+                if (isEcho(f, title, singer)) continue;
+                // a field serving as the singer fallback is the
+                // artist, not a lyric — unless a real artist
+                // field exists, freeing the subtitle to be lyric
+                if (f == displaySubtitle && plainArtist == null
+                        && normEcho(f).equals(normEcho(singer)))
+                    continue;
+                lyricCand = f.trim();
+                break;
+            }
+        }
         // de-duplicate: artist echoing the title (or a combo
         // starting with it) collapses to just the singer part
         String[] ac = splitCombo(singer);
@@ -557,58 +595,122 @@ public final class MusicState {
     }
 
     /**
-     * Point on the wave path around a rectangle: t01 walks the
-     * perimeter clockwise from the top-left corner (top edge
-     * left->right, right edge top->bottom, bottom right->left,
-     * left bottom->top). The point is displaced along the inward
-     * normal by perimeterWaveOffset * ampPx, so the ripple bulges
-     * in/out of the edge. Corners share the same t01 on both
-     * edges, so the path is continuous there.
-     * Returns {x, y} in px.
+     * Point on the wave path around a ROUNDED rectangle (v2.23:
+     * corners are smooth quarter arcs, never right-angle folds).
+     * t01 walks clockwise starting at the top edge's left end;
+     * the point is displaced along the inward normal (radial on
+     * corner arcs) by perimeterWaveOffset * ampPx. Continuous
+     * everywhere including the wrap. Returns {x, y} px.
      */
     public static float[] perimeterWavePoint(float t01, float left,
             float top, float right, float bottom, float tSec,
             float amp, float ampPx) {
-        float wdt = Math.max(1f, right - left);
-        float hgt = Math.max(1f, bottom - top);
-        float per = 2f * (wdt + hgt);
-        double t = t01 - Math.floor(t01);
-        float d = (float) (t * per);
+        float r = Math.min(right - left, bottom - top) * 0.10f;
+        return perimeterWavePoint(t01, left, top, right, bottom,
+                tSec, amp, ampPx, r);
+    }
+
+    public static float[] perimeterWavePoint(float t01, float left,
+            float top, float right, float bottom, float tSec,
+            float amp, float ampPx, float cornerR) {
+        float wdt = Math.max(2f, right - left);
+        float hgt = Math.max(2f, bottom - top);
+        float r = Math.max(0f, Math.min(cornerR,
+                Math.min(wdt, hgt) / 2f - 1f));
+        float straightX = Math.max(0f, wdt - 2f * r);
+        float straightY = Math.max(0f, hgt - 2f * r);
+        float arc = (float) (Math.PI / 2.0 * r);
+        float per = 2f * (straightX + straightY) + 4f * arc;
+        double tt = t01 - Math.floor(t01);
+        float d = (float) (tt * per);
         float x, y, nx, ny; // base point + inward normal
-        if (d < wdt) {                       // top edge
-            x = left + d; y = top; nx = 0f; ny = 1f;
-        } else if (d < wdt + hgt) {          // right edge
-            x = right; y = top + (d - wdt); nx = -1f; ny = 0f;
-        } else if (d < 2f * wdt + hgt) {     // bottom edge
-            x = right - (d - wdt - hgt); y = bottom; nx = 0f; ny = -1f;
-        } else {                             // left edge
-            x = left; y = bottom - (d - 2f * wdt - hgt); nx = 1f; ny = 0f;
+        if (d < straightX) {                 // top edge L->R
+            x = left + r + d; y = top; nx = 0f; ny = 1f;
+        } else if ((d -= straightX) < arc) { // top-right arc
+            double a = -Math.PI / 2 + (r > 0 ? d / r : 0);
+            x = right - r + r * (float) Math.cos(a);
+            y = top + r + r * (float) Math.sin(a);
+            nx = -(float) Math.cos(a); ny = -(float) Math.sin(a);
+        } else if ((d -= arc) < straightY) { // right edge T->B
+            x = right; y = top + r + d; nx = -1f; ny = 0f;
+        } else if ((d -= straightY) < arc) { // bottom-right arc
+            double a = r > 0 ? d / r : 0;
+            x = right - r + r * (float) Math.cos(a);
+            y = bottom - r + r * (float) Math.sin(a);
+            nx = -(float) Math.cos(a); ny = -(float) Math.sin(a);
+        } else if ((d -= arc) < straightX) { // bottom edge R->L
+            x = right - r - d; y = bottom; nx = 0f; ny = -1f;
+        } else if ((d -= straightX) < arc) { // bottom-left arc
+            double a = Math.PI / 2 + (r > 0 ? d / r : 0);
+            x = left + r + r * (float) Math.cos(a);
+            y = bottom - r + r * (float) Math.sin(a);
+            nx = -(float) Math.cos(a); ny = -(float) Math.sin(a);
+        } else if ((d -= arc) < straightY) { // left edge B->T
+            x = left; y = bottom - r - d; nx = 1f; ny = 0f;
+        } else {                             // top-left arc
+            d -= straightY;
+            double a = Math.PI + (r > 0 ? d / r : 0);
+            x = left + r + r * (float) Math.cos(a);
+            y = top + r + r * (float) Math.sin(a);
+            nx = -(float) Math.cos(a); ny = -(float) Math.sin(a);
         }
-        float off = perimeterWaveOffset((float) t, tSec, amp) * ampPx;
+        float off = perimeterWaveOffset((float) tt, tSec, amp) * ampPx;
         return new float[]{x + nx * off, y + ny * off};
     }
 
-    // ---------- v2.22 layered ocean waves （海浪一层一层） ----------
-    /** Number of stacked wave layers in the edge ripple. */
-    public static final int WAVE_LAYERS = 5;
+    // ---------- layered ocean waves （海浪一层一层） ----------
+    /** v2.23: three stacked wave layers (was five — user asked
+     *  for fewer, with shrinking gaps and fading colour). */
+    public static final int WAVE_LAYERS = 3;
 
     /**
      * Layer parameters for the ocean-wave stack: layer 0 is the
-     * outermost crest line; each inner layer sits further in,
-     * lags in phase (so crests appear to roll inward, layer
-     * after layer, like surf), with smaller amplitude, fainter
-     * alpha and a thinner core. Returns
+     * outermost crest line; inner layers sit further in with
+     * SHRINKING gaps (inset steps 0 / 1.00 / 1.62 — outer gap
+     * wide, inner gap narrow, 外疏内密）, lag in phase (crests
+     * roll inward like surf), and fade in amplitude, alpha,
+     * colour (see waveLayerColor) and core width. Returns
      * {insetSteps, ampScale, alphaScale, phaseLagSec, widthScale}
      * where insetSteps multiplies the view's layer spacing.
      */
+    private static final float[] WAVE_INSETS = {0f, 1.00f, 1.62f};
     public static float[] waveLayerParams(int layer) {
         int l = layer < 0 ? 0 : Math.min(layer, WAVE_LAYERS - 1);
         return new float[]{
-                l,                              // inset steps inward
-                1f - 0.14f * l,                 // amplitude decay
-                (float) Math.pow(0.62, l),      // alpha decay
-                0.16f * l,                      // phase lag (rolls inward)
-                1f - 0.13f * l};                // core width decay
+                WAVE_INSETS[l],                 // shrinking gaps
+                1f - 0.16f * l,                 // amplitude decay
+                (float) Math.pow(0.55, l),      // alpha: paler inward
+                0.18f * l,                      // phase lag (rolls in)
+                1f - 0.15f * l};                // core width decay
+    }
+
+    /** Layer colour: each inner layer blends further toward
+     *  white/pale （颜色越来越淡） on top of its alpha decay.
+     *  Returns opaque ARGB; the view applies alpha. */
+    public static int waveLayerColor(int baseArgb, int layer) {
+        int l = layer < 0 ? 0 : Math.min(layer, WAVE_LAYERS - 1);
+        float pale = 0.30f * l; // 0 / .30 / .60 toward white
+        int r = (baseArgb >> 16) & 0xFF;
+        int g = (baseArgb >> 8) & 0xFF;
+        int b = baseArgb & 0xFF;
+        r += (int) ((255 - r) * pale);
+        g += (int) ((255 - g) * pale);
+        b += (int) ((255 - b) * pale);
+        return 0xFF000000 | (r << 16) | (g << 8) | b;
+    }
+
+    /** Gradient alpha along one wave line (v2.23): brightness
+     *  flows around the perimeter / across the bottom line —
+     *  two soft swells per lap, phase-lagged per layer, scaled
+     *  by the layer's alpha decay. Range within (0, 1]. */
+    public static float waveGradientAlpha(int layer, float t01,
+                                          float tSec) {
+        float base = waveLayerParams(layer)[2];
+        double t = t01 - Math.floor(t01);
+        double swell = 0.72 + 0.28 * Math.sin(
+                2 * Math.PI * (2 * t) - tSec * 1.7
+                        - layer * 0.9);
+        return (float) (base * swell);
     }
 
     /** Perimeter point for one ocean layer: same continuous

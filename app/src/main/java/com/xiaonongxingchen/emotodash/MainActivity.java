@@ -51,18 +51,23 @@ public class MainActivity extends Activity implements Engine.Listener, MapPane.H
     private FrameLayout mapRoot;
     private FrameLayout pureRoot;
     private DashView dashView;
-    private TextView pureRecLabel;
-    // v2.1 tap-to-reveal floating dock menu (map page)
-    private LinearLayout mapDock;
-    // v2.22 pure page: left vertical drawer instead of bottom dock
-    private android.widget.ScrollView drawerPanel;
-    private View drawerHandle, pureStopItem;
+    // v2.23 unified icon nav rail (pure + map): fully hidden
+    // when retracted (no handle, no strip); summoned only from
+    // the far-left edge (swipe right / tap edge zone) or by
+    // double-tap peek on the map minimal tier. Icons only.
+    private android.widget.ScrollView navRail;
+    private LinearLayout navContent;
+    private View navRecItem, navStopItem;
+    private int navModeBuilt = -1;
     private final View[] styleChips = new View[3];
-    private final DashMath.DrawerState drawer = new DashMath.DrawerState();
-    private boolean drawerViewOpen;
-    private final Runnable drawerAutoHide = () -> {
-        if (drawer.tick(System.currentTimeMillis())) refreshDrawer(true);
-        else if (drawer.isOpen()) scheduleDrawerAutoHide();
+    private final DashMath.DrawerState navState =
+            new DashMath.DrawerState();
+    private boolean navViewOpen;
+    private boolean edgeDown, edgeConsumed;
+    private final Runnable navAutoHide = () -> {
+        if (navState.tick(System.currentTimeMillis()))
+            refreshNavRail(true);
+        else if (navState.isOpen()) scheduleNavAutoHide();
     };
     private FrameLayout cabinFrame;
     // v2.6 map-page layouts: cabin / scattered edge HUD / all-hidden
@@ -71,9 +76,6 @@ public class MainActivity extends Activity implements Engine.Listener, MapPane.H
     private float layoutT;          // 0 = cabin geometry, 1 = scattered
     private float layoutTarget;
     private long lastFrameNs;
-    // v2.7: dock shows briefly on entering the map page (minimal
-    // tier), then collapses; full tier keeps it, hidden never shows
-    private long dockTransientUntilMs;
     private int longPressModule;
     private boolean longPressFired;
     private final Runnable longPressHide = () -> {
@@ -127,24 +129,13 @@ public class MainActivity extends Activity implements Engine.Listener, MapPane.H
     };
     private int safeL, safeR, safeT, safeB;
     private TextView menuHint;
-    private boolean menuVisible = true;
     private float tapDownX, tapDownY;
     private long tapDownMs;
     private boolean tapDownOnControl, tapCancelled;
-    private final Runnable autoHideMenu = () -> {
-        if (Prefs.dashMode(MainActivity.this) == 0) {
-            dockTransientUntilMs = 0;
-            refreshDockVisibility(true);
-        } else if (Prefs.tapMenu(MainActivity.this)) {
-            drawer.close();
-            refreshDrawer(true);
-        }
-    };
     private boolean mapResumed;
     private boolean demoMode;
     private boolean demoInMap;      // v2.5: demo started on map page
     private int preDemoLayout, preDemoDashMode;
-    private boolean preDemoMenuVisible = true;
     private double demoBaseLat, demoBaseLon;
     private long demoStartMs;
     private float compassDeg = -1;  // stationary heading fallback
@@ -183,8 +174,6 @@ public class MainActivity extends Activity implements Engine.Listener, MapPane.H
     private View rainOverlay;
     private String clockStr = "--:--", dateStr = "", gpsStr = "GPS 搜星中";
     private String addressStr = "", weatherStr = "", statusStr = "";
-    private TextView recLabel;
-    private View stopItem;
     private boolean builtDayTheme;
     private String builtKeyState = "";
 
@@ -436,8 +425,8 @@ public class MainActivity extends Activity implements Engine.Listener, MapPane.H
 
     private void startDemo() {
         if (demoMode) return;
-        drawer.close();
-        refreshDrawer(true);
+        navState.close();
+        refreshNavRail(true);
         closeFullMusic();
         fullMusicT = 0f;
         if (musicView != null) musicView.bigArt = false;
@@ -447,7 +436,6 @@ public class MainActivity extends Activity implements Engine.Listener, MapPane.H
         // Exiting restores the exact pre-demo tier/layout/mode.
         preDemoLayout = layoutState.layout();
         preDemoDashMode = Prefs.dashMode(this);
-        preDemoMenuVisible = menuVisible;
         layoutState.beginDemo();
         demoMode = true;
         demoStartMs = System.currentTimeMillis();
@@ -470,14 +458,10 @@ public class MainActivity extends Activity implements Engine.Listener, MapPane.H
             demoBanner.setText("演示中 · 点任意处退出");
             demoBanner.setVisibility(View.VISIBLE);
         }
-        // dock follows the tier: full keeps it, minimal/hidden-lifted
-        // keeps it away (double-tap peek is a riding entry, not demo)
-        dockTransientUntilMs = 0;
         handler.removeCallbacks(pendingBlankCycle);
         lastBlankTapMs = 0;
-        if (demoInMap && layoutState.isFull()) menuVisible = true;
         applyMapLayout(true);
-        refreshDockVisibility(true);
+        refreshNavRail(true);
         updateRecButtons();
         Toast.makeText(this, demoInMap
                         ? "地图演示：模拟加速/轻刹/重刹，标识沿轨迹移动，轻点退出"
@@ -500,12 +484,10 @@ public class MainActivity extends Activity implements Engine.Listener, MapPane.H
         // back to the exact pre-demo tier/layout/mode — no forced
         // dock transient, no tier jump (v2.8)
         layoutState.endDemo();
-        menuVisible = preDemoMenuVisible;
-        dockTransientUntilMs = 0;
         if (Prefs.dashMode(this) != preDemoDashMode)
             applyDashMode(preDemoDashMode, false);
         applyMapLayout(true);
-        refreshDockVisibility(true);
+        refreshNavRail(true);
         updateRecButtons();
         Toast.makeText(this, "已退出演示", Toast.LENGTH_SHORT).show();
     }
@@ -513,9 +495,7 @@ public class MainActivity extends Activity implements Engine.Listener, MapPane.H
     /** Blank-tap tier cycle 全显 -> 精简 -> 全隐 with its toast. */
     private void cycleTier() {
         int tier = layoutState.tapBlank();
-        dockTransientUntilMs = 0;
-        handler.removeCallbacks(autoHideMenu);
-        if (tier == MapLayoutState.TIER_FULL) menuVisible = true;
+        navState.close(); // tier change retracts the rail
         Toast.makeText(this,
                 tier == MapLayoutState.TIER_FULL
                         ? "全显：全部模块"
@@ -600,6 +580,7 @@ public class MainActivity extends Activity implements Engine.Listener, MapPane.H
         }
         if (scatterView != null)
             scatterView.musicOpen = musicChromeHidden();
+        refreshNavRail(false);
         syncLayoutVisibility();
     }
 
@@ -713,8 +694,8 @@ public class MainActivity extends Activity implements Engine.Listener, MapPane.H
 
     private void openFullMusic() {
         if (fullMusicOpen) return;
-        drawer.close();
-        refreshDrawer(true);
+        navState.close();
+        refreshNavRail(true);
         fullMusicOpen = true;
         if (musicController != null) {
             musicController.start();
@@ -760,24 +741,20 @@ public class MainActivity extends Activity implements Engine.Listener, MapPane.H
         syncMusicVisibility();
         if (pureRoot != null) pureRoot.setVisibility(pure ? View.VISIBLE : View.GONE);
         if (mapRoot != null) mapRoot.setVisibility(pure ? View.GONE : View.VISIBLE);
-        refreshDockVisibility(false);
+        refreshNavRail(false);
         if (mapPane != null) {
             if (pure && mapResumed) { mapPane.onPause(); mapResumed = false; }
             else if (!pure && !mapResumed && frameRunning) {
                 mapPane.onResume(); mapResumed = true;
             }
         }
-        refreshDrawer(false);
+        rebuildNavRail(mode);
+        refreshNavRail(false);
         updateStyleChips();
-        if (!pure && persist && !layoutState.isFull()
-                && !layoutState.isHidden()) {
-            dockTransientUntilMs = System.currentTimeMillis() + 3200;
-            refreshDockVisibility(true);
-            scheduleAutoHide(3200);
-        }
+        updateRecButtons();
     }
 
-    /** v2.22 drawer style chips: direct pick, highlight follows. */
+    /** v2.23 nav-rail style icons: direct pick, highlight follows. */
     private void setStyle(int style) {
         int next = DashMath.clampStyle(style);
         Prefs.setDashStyle(this, next);
@@ -844,12 +821,9 @@ public class MainActivity extends Activity implements Engine.Listener, MapPane.H
         float hud = Prefs.hudMirror(this) ? -1f : 1f;
         if (mapRoot != null) mapRoot.setScaleX(hud);
         if (pureRoot != null) pureRoot.setScaleX(hud);
-        if (!Prefs.tapMenu(this)) setMenuVisible(true, false);
-        else if (menuVisible) scheduleAutoHide(4500);
-        drawer.setPinned(!Prefs.tapMenu(this), System.currentTimeMillis());
-        refreshDockVisibility(false);
-        refreshDrawer(false);
-        scheduleDrawerAutoHide();
+        navState.setPinned(!Prefs.tapMenu(this), System.currentTimeMillis());
+        refreshNavRail(false);
+        scheduleNavAutoHide();
         engine.addListener(this);
         engine.startGps();
         frameRunning = true;
@@ -861,19 +835,13 @@ public class MainActivity extends Activity implements Engine.Listener, MapPane.H
         layoutState.setMusicEnabled(Prefs.musicPage(this));
         layoutState.deserializeHidden(Prefs.hiddenModules(this));
         if (musicController != null) musicController.start();
-        // entering the map page (launch / back from Settings): dock
-        // shows briefly in the minimal tier, then collapses
-        if (Prefs.dashMode(this) == 0 && layoutState.isMinimal()) {
-            dockTransientUntilMs = System.currentTimeMillis() + 3200;
-            scheduleAutoHide(3200);
-        }
         applyMapLayout(true);
         // v2.8 one-time minimal-tier gesture hint (never nagged)
         if (Prefs.dashMode(this) == 0 && layoutState.isMinimal()
                 && !Prefs.minimalHintShown(this)) {
             Prefs.setMinimalHintShown(this);
             Toast.makeText(this,
-                    "点空白切换显隐 · 双击出菜单 · 长按速度盘/仪表舱演示",
+                    "左缘右滑/点左缘出图标栏 · 点空白切换显隐 · 双击出图标栏 · 长按速度盘/仪表舱演示",
                     Toast.LENGTH_LONG).show();
         }
         if (Prefs.dashMode(this) == 0 && !mapResumed) {
@@ -904,7 +872,6 @@ public class MainActivity extends Activity implements Engine.Listener, MapPane.H
         frameRunning = false;
         if (musicController != null) musicController.stop();
         handler.removeCallbacks(clockTick);
-        handler.removeCallbacks(autoHideMenu);
         engine.removeListener(this);
         if (mapResumed) { mapPane.onPause(); mapResumed = false; }
         unregisterSensors();
@@ -973,6 +940,7 @@ public class MainActivity extends Activity implements Engine.Listener, MapPane.H
         buildPureRoot();
         rootFrame.addView(pureRoot, new FrameLayout.LayoutParams(-1, -1));
         buildMenuChrome();
+        buildNavRail(); // above both pages, below music full page
 
         // Full-screen map + right glass instrument cabin (embedded data,
         // same language as the pure dashboard). Map centre/controls are
@@ -1049,28 +1017,6 @@ public class MainActivity extends Activity implements Engine.Listener, MapPane.H
                 : "地址/天气需高德 Key（设置里填写）";
         weatherStr = Prefs.useGaode(this) ? "天气 --" : "天气需高德 Key";
 
-        // Floating dock menu (tap-to-reveal): overlays the bottom, auto-
-        // hides, so map + cabin stay fully visible while riding.
-        mapDock = buildDock();
-        View recItem = dockItem(Icons.ROUTE, "开始记录", true, v -> onRecButton());
-        recLabel = (TextView) recItem.getTag();
-        stopItem = dockItem(Icons.TIMER, "结束", false, v -> onStopButton());
-        View[] items = {recItem, stopItem,
-                dockItem(Icons.PIN, "周边", false, v -> showPoiMenu()),
-                dockItem(Icons.HISTORY, "历史", false,
-                        v -> safeStart(new Intent(this, HistoryActivity.class))),
-                dockItem(Icons.GAUGE, "纯仪表", false, v -> applyDashMode(1, true)),
-                dockItem(Icons.GEAR, "设置", false, v -> openSettings()),
-                dockItem(Icons.LAYERS, "更多", false,
-                        v -> safeStartForResult(new Intent(this, MoreActivity.class), 43))};
-        float[] weights = {1.35f, 0.85f, 0.85f, 0.85f, 0.95f, 0.85f, 0.85f};
-        for (int i = 0; i < items.length; i++) {
-            LinearLayout.LayoutParams lp = Ui.weight(weights[i], Ui.dp(this, 56));
-            if (i > 0) lp.leftMargin = Ui.dp(this, 6);
-            mapDock.addView(items[i], lp);
-        }
-        mapRoot.addView(mapDock, dockLayoutParams(true));
-
         // v2.5 overlays: traffic-light card (real data only) + demo
         // banner, above both pages, positioned in updateLayoutMetrics
         trafficView = new TrafficLightView(this);
@@ -1132,88 +1078,19 @@ public class MainActivity extends Activity implements Engine.Listener, MapPane.H
                 ol, ot, orr, ob) -> updateLayoutMetrics());
         rootFrame.post(this::updateLayoutMetrics);
         applyDashMode(Prefs.dashMode(this), false);
-        // Menu shows briefly on launch so it is discoverable, then fades
-        // to full-screen immersion (unless tap-to-reveal is switched off).
-        menuVisible = true;
-        // v2.7: map page starts in the minimal tier; dock shows
-        // briefly for discoverability, then collapses. v2.22: the
-        // pure page drawer likewise slides in once, then retracts.
-        dockTransientUntilMs = System.currentTimeMillis() + 3200;
-        drawer.setPinned(!Prefs.tapMenu(this), System.currentTimeMillis());
-        if (Prefs.dashMode(this) == 1)
-            drawer.open(System.currentTimeMillis());
-        refreshDockVisibility(false);
-        refreshDrawer(true);
-        scheduleDrawerAutoHide();
-        if (Prefs.tapMenu(this)) {
-            scheduleAutoHide(3200);
-            if (Prefs.menuHintShown(this) < 3) {
-                Prefs.bumpMenuHintShown(this);
-                showMenuHint();
-            }
+        // v2.23: icon rail peeks once on launch so the edge
+        // gesture is discoverable, then retracts to nothing.
+        navState.setPinned(!Prefs.tapMenu(this), System.currentTimeMillis());
+        navState.openFor(System.currentTimeMillis(), 3200);
+        refreshNavRail(true);
+        scheduleNavAutoHide();
+        if (Prefs.tapMenu(this) && Prefs.menuHintShown(this) < 3) {
+            Prefs.bumpMenuHintShown(this);
+            showMenuHint();
         }
-    }
-
-    private LinearLayout buildDock() {
-        LinearLayout dock = new LinearLayout(this);
-        dock.setOrientation(LinearLayout.HORIZONTAL);
-        dock.setBackground(Ui.glass(this, 22));
-        dock.setPadding(Ui.dp(this, 8), Ui.dp(this, 8), Ui.dp(this, 8), Ui.dp(this, 8));
-        if (Build.VERSION.SDK_INT >= 21) dock.setElevation(Ui.dp(this, 10));
-        return dock;
-    }
-
-    /** Dock entry: icon over short label, always fully visible. */
-    private LinearLayout dockItem(int icon, String label, boolean accent,
-                                  View.OnClickListener click) {
-        LinearLayout item = new LinearLayout(this);
-        item.setOrientation(LinearLayout.VERTICAL);
-        item.setGravity(Gravity.CENTER);
-        item.setPadding(Ui.dp(this, 1), Ui.dp(this, 4), Ui.dp(this, 1), Ui.dp(this, 4));
-        item.setMinimumWidth(0);
-        if (accent) {
-            android.graphics.drawable.GradientDrawable d =
-                    new android.graphics.drawable.GradientDrawable(
-                            android.graphics.drawable.GradientDrawable.Orientation.TOP_BOTTOM,
-                            new int[]{Ui.lighten(Ui.ACCENT, 0.18f), Ui.ACCENT});
-            d.setCornerRadius(Ui.dp(this, 16));
-            item.setBackground(Ui.pressable(this, 16, d));
-        } else {
-            item.setBackground(Ui.pressable(this, 16, Ui.glass(this, 16)));
-        }
-        Icons.IconView iv = new Icons.IconView(this, icon,
-                accent ? 0xFF0B3D2A : Ui.chipColor(icon * 7 + label.length()));
-        item.addView(iv, new LinearLayout.LayoutParams(Ui.dp(this, 24), Ui.dp(this, 24)));
-        TextView tv = Ui.text(this, label, 13f,
-                accent ? 0xFF06231A : Ui.BTN_TEXT, true);
-        tv.setSingleLine(true);
-        tv.setGravity(Gravity.CENTER);
-        tv.setMinWidth(0);
-        if (Build.VERSION.SDK_INT >= 26)
-            tv.setAutoSizeTextTypeUniformWithConfiguration(10, 13, 1,
-                    android.util.TypedValue.COMPLEX_UNIT_SP);
-        LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(-1, -2);
-        tlp.topMargin = Ui.dp(this, 2);
-        item.addView(tv, tlp);
-        item.setTag(tv);
-        item.setClickable(true);
-        item.setOnClickListener(click);
-        return item;
     }
 
     private int cabinInsetPx;
-
-    /** Map dock stays over the map area only, so it never covers the
-     *  instrument cabin's bottom data line; pure dock is full width. */
-    private FrameLayout.LayoutParams dockLayoutParams(boolean mapMode) {
-        FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(-1, -2);
-        lp.gravity = Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL;
-        int right = mapMode && cabinInsetPx > 0
-                ? cabinInsetPx : safeR + Ui.dp(this, 16);
-        lp.setMargins(safeL + Ui.dp(this, 18), 0, right,
-                safeB + Ui.dp(this, 10));
-        return lp;
-    }
 
     /** Record cutout/system insets without padding the whole root:
      *  background/map/dashboard fill the screen, only controls offset. */
@@ -1285,20 +1162,13 @@ public class MainActivity extends Activity implements Engine.Listener, MapPane.H
             dashView.insetL = safeL; dashView.insetR = safeR;
             dashView.insetT = safeT; dashView.insetB = safeB;
         }
-        if (mapDock != null) mapDock.setLayoutParams(dockLayoutParams(true));
-        if (drawerHandle != null) {
+        if (navRail != null) {
             FrameLayout.LayoutParams lp =
-                    (FrameLayout.LayoutParams) drawerHandle.getLayoutParams();
-            lp.leftMargin = safeL;
-            drawerHandle.setLayoutParams(lp);
-        }
-        if (drawerPanel != null) {
-            FrameLayout.LayoutParams lp =
-                    (FrameLayout.LayoutParams) drawerPanel.getLayoutParams();
+                    (FrameLayout.LayoutParams) navRail.getLayoutParams();
             lp.leftMargin = safeL + Ui.dp(this, 6);
             lp.topMargin = safeT + Ui.dp(this, 8);
             lp.bottomMargin = safeB + Ui.dp(this, 8);
-            drawerPanel.setLayoutParams(lp);
+            navRail.setLayoutParams(lp);
         }
         if (menuHint != null) {
             FrameLayout.LayoutParams lp =
@@ -1388,15 +1258,14 @@ public class MainActivity extends Activity implements Engine.Listener, MapPane.H
         hintLp.topMargin = Ui.dp(this, 12);
         rootFrame.addView(menuHint, hintLp);
 
-        // v2.22: the bottom-centre short handle bar is gone (user
-        // request) — the pure page menu is the left drawer handle.
+        // v2.23: no handle/strip at all when the rail is retracted.
     }
 
     private void showMenuHint() {
         if (menuHint == null) return;
         menuHint.setText(Prefs.dashMode(this) == 1
-                ? "点左侧把手打开菜单 · 上滑打开音乐页"
-                : "点空白切换显隐（全显/精简/全隐）· 点仪表舱分散 · 长按模块隐藏");
+                ? "从最左边缘右滑或点左缘唤出图标栏 · 上滑打开音乐页"
+                : "左缘右滑出图标栏 · 点空白切换显隐（全显/精简/全隐）· 点仪表舱分散 · 长按模块隐藏");
         menuHint.setVisibility(View.VISIBLE);
         menuHint.setAlpha(0f);
         menuHint.animate().alpha(1f).setDuration(300).start();
@@ -1405,79 +1274,6 @@ public class MainActivity extends Activity implements Engine.Listener, MapPane.H
                 menuHint.animate().alpha(0f).setDuration(400)
                         .withEndAction(() -> menuHint.setVisibility(View.GONE)).start();
         }, 3600);
-    }
-
-    private LinearLayout currentDock() {
-        return mapDock; // v2.22: pure page uses the left drawer
-    }
-
-    /** v2.7 dock rules: pure page = tap-menu as before; map page
-     *  full tier = dock stays, minimal = brief transient only,
-     *  hidden tier = never. */
-    private boolean dockWanted(LinearLayout dock) {
-        if (Prefs.dashMode(this) != 0) return false; // pure: drawer
-        if (dock == null || dock != currentDock()) return false;
-        if (dock == mapDock) {
-            if (layoutState.isHidden()) return false;
-            // v2.12: music page open/dragging -> dock hides too
-            if (musicChromeHidden()) return false;
-            if (layoutState.isFull())
-                return menuVisible || !Prefs.tapMenu(this);
-            return System.currentTimeMillis() < dockTransientUntilMs;
-        }
-        return false; // pure page: no dock (left drawer instead)
-    }
-
-    private void refreshDockVisibility(boolean animate) {
-        LinearLayout cur = currentDock();
-        for (LinearLayout dock : new LinearLayout[]{mapDock}) {
-            if (dock == null) continue;
-            boolean want = dockWanted(dock);
-            if (want) {
-                if (dock.getVisibility() != View.VISIBLE) {
-                    dock.setVisibility(View.VISIBLE);
-                    if (animate) {
-                        dock.setAlpha(0f);
-                        dock.setTranslationY(Ui.dp(this, 26));
-                        dock.setScaleX(0.97f); dock.setScaleY(0.97f);
-                        dock.animate().alpha(1f).translationY(0f)
-                                .scaleX(1f).scaleY(1f).setDuration(240)
-                                .setInterpolator(new android.view.animation.DecelerateInterpolator())
-                                .start();
-                    } else {
-                        dock.setAlpha(1f); dock.setTranslationY(0f);
-                        dock.setScaleX(1f); dock.setScaleY(1f);
-                    }
-                }
-            } else if (dock.getVisibility() == View.VISIBLE) {
-                if (animate && dock == cur) {
-                    final LinearLayout d = dock;
-                    d.animate().alpha(0f).translationY(Ui.dp(this, 22))
-                            .scaleX(0.97f).scaleY(0.97f).setDuration(200)
-                            .setInterpolator(new android.view.animation.AccelerateInterpolator())
-                            .withEndAction(() -> {
-                                if (!dockWanted(d))
-                                    d.setVisibility(View.GONE);
-                            }).start();
-                } else {
-                    dock.setVisibility(View.GONE);
-                }
-            }
-        }
-    }
-
-    private void setMenuVisible(boolean show, boolean animate) {
-        if (!Prefs.tapMenu(this)) show = true;
-        menuVisible = show;
-        refreshDockVisibility(animate);
-        if (!show) handler.removeCallbacks(autoHideMenu);
-    }
-
-    private void scheduleAutoHide(long ms) {
-        handler.removeCallbacks(autoHideMenu);
-        if (Prefs.tapMenu(this) && (menuVisible
-                || System.currentTimeMillis() < dockTransientUntilMs))
-            handler.postDelayed(autoHideMenu, ms);
     }
 
     // ================= v2.6 map-page layouts =================
@@ -1507,7 +1303,7 @@ public class MainActivity extends Activity implements Engine.Listener, MapPane.H
         syncMusicVisibility();
         syncLayoutVisibility();
         updateLayoutMetrics();
-        refreshDockVisibility(animate);
+        refreshNavRail(animate);
         updateTrafficCard();
         if (!animate && mapPane != null) mapPane.refreshCenter();
     }
@@ -1554,12 +1350,13 @@ public class MainActivity extends Activity implements Engine.Listener, MapPane.H
     /** Full-screen tap gesture: map page — tap cabin scatters, tap
      *  speed disc/arc collects, tap blank cycles visibility tier
      *  全显 -> 精简 -> 全隐； long-press a secondary module (full tier)
-     *  hides just that one. v2.8 minimal tier (no dock/settings
-     *  entry): long-press an essential module starts demo in place,
-     *  double-tap blank peeks the dock ~4.5 s without leaving the
-     *  tier, single blank tap cycles after a short double-tap
-     *  window. Pure page — tap toggles the dock as before. Map
-     *  drags/pinches and button taps pass through. */
+     *  hides just that one; minimal tier long-press essential =
+     *  demo, double-tap blank peeks the icon nav rail ~4.5 s.
+     *  v2.23 both pages: only a touch STARTING in the far-left
+     *  24dp edge zone (swipe right or tap) summons the icon rail,
+     *  so map pan / music swipe elsewhere never trigger it; tap
+     *  outside an open rail retracts it (one tap, one action).
+     *  Pure blank tap no longer opens any menu. */
     @Override
     public boolean dispatchTouchEvent(MotionEvent e) {
         if (rainOverlay != null) return super.dispatchTouchEvent(e);
@@ -1579,13 +1376,23 @@ public class MainActivity extends Activity implements Engine.Listener, MapPane.H
                 fullButtonTouch = false;
                 fullDragging = false;
                 pureSwipeArmed = false;
+                edgeDown = false;
+                edgeConsumed = false;
                 tapDownOnControl = hitControl(rootFrame, e.getRawX(), e.getRawY());
-                // touching inside the open drawer extends auto-retract
-                if (Prefs.dashMode(this) == 1 && drawer.isOpen()
-                        && e.getRawX() <= drawerPanelRightPx()) {
-                    drawer.interact(System.currentTimeMillis());
-                    scheduleDrawerAutoHide();
+                // touching inside the open rail extends auto-retract
+                if (navState.isOpen()
+                        && e.getRawX() <= navRailRightPx()) {
+                    navState.interact(System.currentTimeMillis());
+                    scheduleNavAutoHide();
                 }
+                // v2.23 edge summon: only far-left 24dp start, not
+                // on a control, not in demo/music/hidden tier
+                edgeDown = !tapDownOnControl && !demoMode
+                        && !fullMusicOpen && !musicChromeHidden()
+                        && !(Prefs.dashMode(this) == 0
+                                && layoutState.isHidden())
+                        && DashMath.navEdgeStart(e.getX(), safeL,
+                                getResources().getDisplayMetrics().density);
                 tapTarget = tapDownOnControl ? TAP_BLANK
                         : classifyMapTap(e.getRawX(), e.getRawY());
                 // long-press hide: only full-tier secondary modules
@@ -1675,6 +1482,22 @@ public class MainActivity extends Activity implements Engine.Listener, MapPane.H
                 if (zoneTouch) return true;
                 break;
             case MotionEvent.ACTION_MOVE:
+                // v2.23 edge swipe summons the rail and owns the
+                // stream (map never pans under it)
+                if (edgeConsumed) return true;
+                if (edgeDown && DashMath.navEdgeSwipeOpens(
+                        e.getX() - tapDownX, e.getY() - tapDownY,
+                        getResources().getDisplayMetrics().density)) {
+                    edgeConsumed = true;
+                    tapCancelled = true;
+                    handler.removeCallbacks(longPressHide);
+                    handler.removeCallbacks(longPressDemo);
+                    handler.removeCallbacks(pendingBlankCycle);
+                    lastBlankTapMs = 0;
+                    longPressDemoArmed = false;
+                    openNavRail();
+                    return true;
+                }
                 if (Math.hypot(e.getX() - tapDownX, e.getY() - tapDownY)
                         > Ui.dp(this, DashMath.TAP_SLOP_DP)) {
                     handler.removeCallbacks(longPressHide);
@@ -1800,9 +1623,15 @@ public class MainActivity extends Activity implements Engine.Listener, MapPane.H
                 handler.removeCallbacks(longPressDemo);
                 longPressDemoArmed = false;
                 // second finger on an essential zone: no map pinch
-                if (zoneTouch || pageDragging) return true;
+                if (zoneTouch || pageDragging || edgeConsumed)
+                    return true;
                 break;
             case MotionEvent.ACTION_UP:
+                if (edgeConsumed) {
+                    edgeConsumed = false;
+                    edgeDown = false;
+                    return true;
+                }
                 handler.removeCallbacks(longPressHide);
                 handler.removeCallbacks(longPressDemo);
                 longPressDemoArmed = false;
@@ -1895,6 +1724,15 @@ public class MainActivity extends Activity implements Engine.Listener, MapPane.H
                     if (layoutState.musicOpen()
                             && inMusicRect(e.getRawX(), e.getRawY()))
                         return true;
+                    // v2.23 tap in the far-left edge zone summons
+                    // the icon rail (both pages)
+                    if (edgeDown) {
+                        edgeDown = false;
+                        handler.removeCallbacks(pendingBlankCycle);
+                        lastBlankTapMs = 0;
+                        openNavRail();
+                        return true;
+                    }
                     if (Prefs.dashMode(this) == 0) {
                         // one tap = one action (blank taps keep the
                         // pending single-tap for double-tap detection)
@@ -1902,13 +1740,24 @@ public class MainActivity extends Activity implements Engine.Listener, MapPane.H
                             handler.removeCallbacks(pendingBlankCycle);
                             lastBlankTapMs = 0;
                         }
+                        if (navState.isOpen() && tapTarget == TAP_BLANK
+                                && e.getRawX() > navRailRightPx()) {
+                            // tap outside retracts; tier unchanged
+                            navState.close();
+                            refreshNavRail(true);
+                            return true;
+                        }
                         if (tapTarget == TAP_CABIN
                                 && layoutState.tapCabin()) {
+                            navState.close();
+                            refreshNavRail(true);
                             applyMapLayout(true);
                             return true;
                         }
                         if (tapTarget == TAP_MODULE
                                 && layoutState.tapDataModule()) {
+                            navState.close();
+                            refreshNavRail(true);
                             applyMapLayout(true);
                             return true;
                         }
@@ -1918,14 +1767,13 @@ public class MainActivity extends Activity implements Engine.Listener, MapPane.H
                                     layoutState.tier(),
                                     now - lastBlankTapMs)) {
                                 // double-tap blank in minimal: peek
-                                // the dock (settings/more entry) for
-                                // ~4.5 s, stay in the tier
+                                // the icon rail ~4.5 s, stay in tier
                                 handler.removeCallbacks(pendingBlankCycle);
                                 lastBlankTapMs = 0;
-                                dockTransientUntilMs =
-                                        System.currentTimeMillis() + 4500;
-                                refreshDockVisibility(true);
-                                scheduleAutoHide(4500);
+                                navState.openFor(
+                                        System.currentTimeMillis(), 4500);
+                                refreshNavRail(true);
+                                scheduleNavAutoHide();
                                 return true;
                             }
                             long delay = MapLayoutState.singleTapDelayMs(
@@ -1943,37 +1791,28 @@ public class MainActivity extends Activity implements Engine.Listener, MapPane.H
                             return true;
                         }
                         // tap cabin with scatter switch off: toggle
-                        // the dock, the pre-v2.6 behaviour
-                        if (layoutState.isFull()) {
-                            setMenuVisible(!menuVisible, true);
-                            if (menuVisible) scheduleAutoHide(4500);
-                        } else if (!layoutState.isHidden()) {
-                            boolean showing = System.currentTimeMillis()
-                                    < dockTransientUntilMs;
-                            dockTransientUntilMs = showing ? 0
-                                    : System.currentTimeMillis() + 4500;
-                            refreshDockVisibility(true);
-                            if (!showing) scheduleAutoHide(4500);
+                        // the icon rail (pre-v2.6 menu behaviour)
+                        if (!layoutState.isHidden()) {
+                            navState.toggle(System.currentTimeMillis());
+                            refreshNavRail(true);
+                            scheduleNavAutoHide();
                         }
                         return true;
                     }
-                    // v2.22 pure page: blank tap toggles the left
-                    // drawer; tap outside an open drawer retracts it
-                    if (drawer.isOpen()
-                            && e.getRawX() > drawerPanelRightPx()) {
-                        drawer.close();
-                    } else {
-                        drawer.toggle(System.currentTimeMillis());
+                    // v2.23 pure page: blank tap only retracts an
+                    // open rail; summoning is edge-only
+                    if (navState.isOpen()
+                            && e.getRawX() > navRailRightPx()) {
+                        navState.close();
+                        refreshNavRail(true);
                     }
-                    refreshDrawer(true);
-                    scheduleDrawerAutoHide();
                     return true;
-                } else if (menuVisible && !layoutState.isHidden()) {
-                    scheduleAutoHide(4500); // any interaction keeps menu up
                 }
                 break;
             case MotionEvent.ACTION_CANCEL:
                 tapCancelled = true;
+                edgeDown = false;
+                edgeConsumed = false;
                 handler.removeCallbacks(longPressHide);
                 handler.removeCallbacks(longPressDemo);
                 longPressDemoArmed = false;
@@ -2082,224 +1921,198 @@ public class MainActivity extends Activity implements Engine.Listener, MapPane.H
         return false;
     }
 
-    /** Full-screen no-map dashboard (v2.22): left drawer handle +
-     *  slide-in vertical menu; no bottom dock, no bottom handle. */
+    /** Full-screen no-map dashboard. The menu is the unified
+     *  icon nav rail at root level (v2.23), hidden until summoned
+     *  from the left edge; no handle, no bottom dock. */
     private void buildPureRoot() {
         pureRoot = new FrameLayout(this);
         pureRoot.setBackgroundColor(0xFF050914);
         dashView = new DashView(this);
         pureRoot.addView(dashView, new FrameLayout.LayoutParams(-1, -1));
-
-        // drawer panel (semi-transparent glass, slides from left,
-        // auto-retracts; see DashMath.DrawerState)
-        drawerPanel = new android.widget.ScrollView(this);
-        drawerPanel.setBackground(Ui.glass(this, 20));
-        drawerPanel.setClickable(true); // panel taps never fall through
-        drawerPanel.setVerticalScrollBarEnabled(false);
-        if (Build.VERSION.SDK_INT >= 21)
-            drawerPanel.setElevation(Ui.dp(this, 18));
-        LinearLayout drawerContent = new LinearLayout(this);
-        drawerContent.setOrientation(LinearLayout.VERTICAL);
-        drawerContent.setPadding(Ui.dp(this, 10), Ui.dp(this, 10),
-                Ui.dp(this, 10), Ui.dp(this, 10));
-        drawerPanel.addView(drawerContent,
-                new android.widget.ScrollView.LayoutParams(-1, -2));
-        TextView head = Ui.text(this, "菜单", 13f, Ui.SUB, true);
-        head.setPadding(Ui.dp(this, 4), 0, 0, Ui.dp(this, 6));
-        drawerContent.addView(head);
-        // style chips row: 月球 / 极速 / 经典 direct pick
-        LinearLayout chipRow = new LinearLayout(this);
-        chipRow.setOrientation(LinearLayout.HORIZONTAL);
-        int[] chipIcons = {Icons.MOON, Icons.BOLT, Icons.GAUGE};
-        for (int i = 0; i < 3; i++) {
-            final int style = i;
-            View chip = drawerItem(chipIcons[i],
-                    DashMath.STYLE_NAMES[i], false, true, v -> {
-                        setStyle(style);
-                        drawer.select();
-                        refreshDrawer(true);
-                    });
-            styleChips[i] = chip;
-            LinearLayout.LayoutParams lp = Ui.weight(1f, Ui.dp(this, 48));
-            if (i > 0) lp.leftMargin = Ui.dp(this, 6);
-            chipRow.addView(chip, lp);
-        }
-        drawerContent.addView(chipRow);
-        View recItem = drawerItem(Icons.ROUTE, "开始记录", true, true, v -> {
-            drawer.select(); refreshDrawer(true);
-            if (demoMode) stopDemo(); else onRecButton();
-        });
-        pureRecLabel = (TextView) recItem.getTag();
-        pureStopItem = drawerItem(Icons.TIMER, "结束记录", false, true, v -> {
-            drawer.select(); refreshDrawer(true);
-            onStopButton();
-        });
-        View[] items = {recItem, pureStopItem,
-                drawerItem(Icons.MAP, "地图仪表", false, true, v -> {
-                    drawer.select(); refreshDrawer(true);
-                    stopDemo(); applyDashMode(0, true);
-                }),
-                drawerItem(Icons.PIN, "周边", false, true, v -> {
-                    drawer.select(); refreshDrawer(true);
-                    showPoiMenu();
-                }),
-                drawerItem(Icons.HISTORY, "历史记录", false, true, v -> {
-                    drawer.select(); refreshDrawer(true);
-                    safeStart(new Intent(this, HistoryActivity.class));
-                }),
-                drawerItem(Icons.LAYERS, "更多", false, true, v -> {
-                    drawer.select(); refreshDrawer(true);
-                    safeStartForResult(new Intent(this, MoreActivity.class), 43);
-                }),
-                drawerItem(Icons.GEAR, "设置", false, true, v -> {
-                    drawer.select(); refreshDrawer(true);
-                    openSettings();
-                })};
-        for (int i = 0; i < items.length; i += 2) {
-            LinearLayout row = new LinearLayout(this);
-            row.setOrientation(LinearLayout.HORIZONTAL);
-            for (int j = i; j < Math.min(i + 2, items.length); j++) {
-                LinearLayout.LayoutParams lp =
-                        Ui.weight(1f, Ui.dp(this, 58));
-                if (j > i) lp.leftMargin = Ui.dp(this, 6);
-                row.addView(items[j], lp);
-            }
-            if (i + 1 >= items.length) { // keep last row half-width grid
-                View spacer = new View(this);
-                LinearLayout.LayoutParams lp =
-                        Ui.weight(1f, Ui.dp(this, 58));
-                lp.leftMargin = Ui.dp(this, 6);
-                row.addView(spacer, lp);
-            }
-            LinearLayout.LayoutParams rlp =
-                    new LinearLayout.LayoutParams(-1, -2);
-            rlp.topMargin = Ui.dp(this, 6);
-            drawerContent.addView(row, rlp);
-        }
-        FrameLayout.LayoutParams panelLp =
-                new FrameLayout.LayoutParams(Ui.dp(this, 216), -1);
-        panelLp.gravity = Gravity.START | Gravity.CENTER_VERTICAL;
-        panelLp.setMargins(Ui.dp(this, 6), Ui.dp(this, 8),
-                0, Ui.dp(this, 8));
-        pureRoot.addView(drawerPanel, panelLp);
-
-        // far-left handle strip: tap to slide the menu in/out
-        TextView handle = Ui.text(this, "›", 22f, Ui.TEXT, true);
-        handle.setGravity(Gravity.CENTER);
-        handle.setBackground(Ui.glass(this, 12));
-        handle.setClickable(true);
-        if (Build.VERSION.SDK_INT >= 21)
-            handle.setElevation(Ui.dp(this, 12));
-        handle.setOnClickListener(v -> {
-            drawer.toggle(System.currentTimeMillis());
-            refreshDrawer(true);
-            scheduleDrawerAutoHide();
-        });
-        drawerHandle = handle;
-        FrameLayout.LayoutParams handleLp = new FrameLayout.LayoutParams(
-                Ui.dp(this, 22), Ui.dp(this, 132));
-        handleLp.gravity = Gravity.START | Gravity.CENTER_VERTICAL;
-        pureRoot.addView(handle, handleLp);
         pureRoot.setVisibility(View.GONE);
-        updateStyleChips();
     }
 
-    /** Drawer entry: icon + label in a row (chip = icon over label). */
-    private LinearLayout drawerItem(int icon, String label, boolean accent,
-                                    boolean chip, View.OnClickListener click) {
-        LinearLayout item = new LinearLayout(this);
-        item.setOrientation(chip ? LinearLayout.VERTICAL
-                : LinearLayout.HORIZONTAL);
-        item.setGravity(Gravity.CENTER);
-        item.setPadding(Ui.dp(this, 6), Ui.dp(this, 4),
-                Ui.dp(this, 6), Ui.dp(this, 4));
+    // ================= v2.23 icon nav rail =================
+    /** Vertical icon-only rail, semi-transparent glass, slides
+     *  from the far left and retracts to NOTHING (GONE, no
+     *  handle/strip). Summoned by left-edge swipe/tap or map
+     *  double-tap peek; ~3.5 s idle auto-retract; tap outside or
+     *  picking an icon retracts; long-press an icon shows its
+     *  name. Pure page: style icons + map/record/stop/nearby/
+     *  history/more/settings. Map page (slim): pure-dashboard/
+     *  record/stop/nearby/history/more/settings. */
+    private void buildNavRail() {
+        navRail = new android.widget.ScrollView(this);
+        navRail.setBackground(Ui.glass(this, 20));
+        navRail.setClickable(true); // rail taps never fall through
+        navRail.setVerticalScrollBarEnabled(false);
+        navRail.setVisibility(View.GONE);
+        if (Build.VERSION.SDK_INT >= 21)
+            navRail.setElevation(Ui.dp(this, 26));
+        navContent = new LinearLayout(this);
+        navContent.setOrientation(LinearLayout.VERTICAL);
+        navContent.setGravity(Gravity.CENTER_HORIZONTAL);
+        navContent.setPadding(Ui.dp(this, 6), Ui.dp(this, 8),
+                Ui.dp(this, 6), Ui.dp(this, 8));
+        navRail.addView(navContent,
+                new android.widget.ScrollView.LayoutParams(-1, -2));
+        FrameLayout.LayoutParams lp =
+                new FrameLayout.LayoutParams(Ui.dp(this, 58), -1);
+        lp.gravity = Gravity.START | Gravity.CENTER_VERTICAL;
+        lp.setMargins(Ui.dp(this, 6), Ui.dp(this, 8),
+                0, Ui.dp(this, 8));
+        rootFrame.addView(navRail, lp);
+        rebuildNavRail(Prefs.dashMode(this));
+    }
+
+    private void rebuildNavRail(int mode) {
+        if (navContent == null || navModeBuilt == mode) return;
+        navModeBuilt = mode;
+        navContent.removeAllViews();
+        for (int i = 0; i < styleChips.length; i++) styleChips[i] = null;
+        if (mode == 1) {
+            int[] chipIcons = {Icons.MOON, Icons.BOLT, Icons.GAUGE};
+            for (int i = 0; i < 3; i++) {
+                final int style = i;
+                View chip = navItem(chipIcons[i],
+                        DashMath.STYLE_NAMES[i] + "表盘", false,
+                        () -> setStyle(style));
+                styleChips[i] = chip;
+                addNavItem(chip);
+            }
+            addNavItem(navItem(Icons.MAP, "地图仪表", false,
+                    () -> { stopDemo(); applyDashMode(0, true); }));
+        } else {
+            addNavItem(navItem(Icons.GAUGE, "纯仪表", false,
+                    () -> applyDashMode(1, true)));
+        }
+        navRecItem = navItem(Icons.ROUTE, "开始/暂停记录", true,
+                () -> { if (demoMode) stopDemo(); else onRecButton(); });
+        addNavItem(navRecItem);
+        navStopItem = navItem(Icons.TIMER, "结束记录", false,
+                this::onStopButton);
+        addNavItem(navStopItem);
+        addNavItem(navItem(Icons.PIN, "周边", false, this::showPoiMenu));
+        addNavItem(navItem(Icons.HISTORY, "历史记录", false,
+                () -> safeStart(new Intent(this, HistoryActivity.class))));
+        addNavItem(navItem(Icons.LAYERS, "更多", false,
+                () -> safeStartForResult(
+                        new Intent(this, MoreActivity.class), 43)));
+        addNavItem(navItem(Icons.GEAR, "设置", false, this::openSettings));
+        updateStyleChips();
+        updateRecButtons();
+    }
+
+    private void addNavItem(View item) {
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                Ui.dp(this, 46), Ui.dp(this, 44));
+        if (navContent.getChildCount() > 0)
+            lp.topMargin = Ui.dp(this, 5);
+        navContent.addView(item, lp);
+    }
+
+    /** Icon-only rail entry: no text label; long-press toasts
+     *  the name (and extends the auto-retract deadline). */
+    private FrameLayout navItem(int icon, String name, boolean accent,
+                                Runnable action) {
+        FrameLayout item = new FrameLayout(this);
         if (accent) {
             android.graphics.drawable.GradientDrawable d =
                     new android.graphics.drawable.GradientDrawable(
-                            android.graphics.drawable.GradientDrawable.Orientation.TOP_BOTTOM,
-                            new int[]{Ui.lighten(Ui.ACCENT, 0.18f), Ui.ACCENT});
+                            android.graphics.drawable.GradientDrawable
+                                    .Orientation.TOP_BOTTOM,
+                            new int[]{Ui.lighten(Ui.ACCENT, 0.18f),
+                                    Ui.ACCENT});
             d.setCornerRadius(Ui.dp(this, 14));
             item.setBackground(Ui.pressable(this, 14, d));
         } else {
             item.setBackground(Ui.pressable(this, 14, Ui.glass(this, 14)));
         }
         Icons.IconView iv = new Icons.IconView(this, icon,
-                accent ? 0xFF0B3D2A : Ui.chipColor(icon * 7 + label.length()));
-        item.addView(iv, new LinearLayout.LayoutParams(
-                Ui.dp(this, 24), Ui.dp(this, 24)));
-        TextView tv = Ui.text(this, label, chip ? 13f : 15f,
-                accent ? 0xFF06231A : Ui.BTN_TEXT, true);
-        tv.setSingleLine(true);
-        tv.setGravity(Gravity.CENTER);
-        LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(-2, -2);
-        if (chip) tlp.topMargin = Ui.dp(this, 2);
-        else tlp.leftMargin = Ui.dp(this, 10);
-        item.addView(tv, tlp);
-        if (!chip) {
-            // chevron pinned right, like the reference list rows
-            View spacer = new View(this);
-            item.addView(spacer, Ui.weight(1f, 1));
-            TextView chev = Ui.text(this, "›", 18f, Ui.SUB, false);
-            item.addView(chev, new LinearLayout.LayoutParams(-2, -2));
-        }
-        item.setTag(tv);
+                accent ? 0xFF0B3D2A
+                        : Ui.chipColor(icon * 7 + name.length()));
+        FrameLayout.LayoutParams ivLp = new FrameLayout.LayoutParams(
+                Ui.dp(this, 30), Ui.dp(this, 30));
+        ivLp.gravity = Gravity.CENTER;
+        item.addView(iv, ivLp);
+        item.setContentDescription(name);
         item.setClickable(true);
-        item.setOnClickListener(click);
+        item.setOnClickListener(v -> {
+            navState.select();
+            refreshNavRail(true);
+            action.run();
+        });
+        item.setOnLongClickListener(v -> {
+            navState.interact(System.currentTimeMillis());
+            scheduleNavAutoHide();
+            Toast.makeText(this, name, Toast.LENGTH_SHORT).show();
+            return true;
+        });
         return item;
     }
 
-    /** Sync drawer views with DrawerState (pure page only). */
-    private void refreshDrawer(boolean animate) {
-        if (drawerPanel == null || drawerHandle == null) return;
-        boolean pure = Prefs.dashMode(this) == 1;
-        drawerHandle.setVisibility(pure ? View.VISIBLE : View.GONE);
-        boolean open = pure && drawer.isOpen();
-        float closedX = -(Ui.dp(this, 216) + Ui.dp(this, 24));
+    private void openNavRail() {
+        navState.open(System.currentTimeMillis());
+        refreshNavRail(true);
+        scheduleNavAutoHide();
+    }
+
+    /** Sync rail view with navState. Retracted = fully gone.
+     *  Suppressed while demo / music page / map hidden tier. */
+    private void refreshNavRail(boolean animate) {
+        if (navRail == null) return;
+        boolean open = navState.isOpen() && !demoMode
+                && !musicChromeHidden() && !fullMusicOpen
+                && !(Prefs.dashMode(this) == 0 && layoutState.isHidden());
+        float closedX = -(Ui.dp(this, 58) + Ui.dp(this, 20));
         if (open) {
-            drawerPanel.setVisibility(View.VISIBLE);
-            if (animate && !drawerViewOpen) {
-                drawerPanel.setTranslationX(closedX);
-                drawerPanel.setAlpha(0.4f);
-                drawerPanel.animate().translationX(0f).alpha(1f)
-                        .setDuration(260)
-                        .setInterpolator(new android.view.animation.DecelerateInterpolator())
+            navRail.setVisibility(View.VISIBLE);
+            navRail.bringToFront();
+            if (animate && !navViewOpen) {
+                navRail.setTranslationX(closedX);
+                navRail.setAlpha(0.4f);
+                navRail.animate().translationX(0f).alpha(1f)
+                        .setDuration(240)
+                        .setInterpolator(new android.view.animation
+                                .DecelerateInterpolator())
                         .start();
             } else if (!animate) {
-                drawerPanel.setTranslationX(0f);
-                drawerPanel.setAlpha(1f);
+                navRail.setTranslationX(0f);
+                navRail.setAlpha(1f);
             }
-        } else if (drawerPanel.getVisibility() == View.VISIBLE) {
-            if (animate && pure) {
-                drawerPanel.animate().translationX(closedX).alpha(0.4f)
-                        .setDuration(220)
-                        .setInterpolator(new android.view.animation.AccelerateInterpolator())
+        } else if (navRail.getVisibility() == View.VISIBLE) {
+            if (animate) {
+                navRail.animate().translationX(closedX).alpha(0.4f)
+                        .setDuration(200)
+                        .setInterpolator(new android.view.animation
+                                .AccelerateInterpolator())
                         .withEndAction(() -> {
-                            if (!drawer.isOpen()
-                                    || Prefs.dashMode(this) != 1)
-                                drawerPanel.setVisibility(View.GONE);
+                            if (!navState.isOpen() || demoMode
+                                    || musicChromeHidden()
+                                    || fullMusicOpen)
+                                navRail.setVisibility(View.GONE);
                         }).start();
             } else {
-                drawerPanel.setVisibility(View.GONE);
-                drawerPanel.setTranslationX(closedX);
+                navRail.setVisibility(View.GONE);
+                navRail.setTranslationX(closedX);
             }
         }
-        drawerViewOpen = open;
-        if (drawerHandle instanceof TextView)
-            ((TextView) drawerHandle).setText(open ? "‹" : "›");
+        navViewOpen = open;
     }
 
-    private void scheduleDrawerAutoHide() {
-        handler.removeCallbacks(drawerAutoHide);
-        if (!drawer.isOpen() || drawer.isPinned()) return;
-        long wait = drawer.deadlineMs() - System.currentTimeMillis();
-        handler.postDelayed(drawerAutoHide, Math.max(50L, wait));
+    private void scheduleNavAutoHide() {
+        handler.removeCallbacks(navAutoHide);
+        if (!navState.isOpen() || navState.isPinned()) return;
+        long wait = navState.deadlineMs() - System.currentTimeMillis();
+        handler.postDelayed(navAutoHide, Math.max(50L, wait));
     }
 
-    private float drawerPanelRightPx() {
-        if (drawerPanel == null) return 0f;
+    private float navRailRightPx() {
+        if (navRail == null
+                || navRail.getVisibility() != View.VISIBLE) return 0f;
         int[] loc = new int[2];
-        drawerPanel.getLocationOnScreen(loc);
-        return loc[0] + drawerPanel.getWidth();
+        navRail.getLocationOnScreen(loc);
+        return loc[0] + navRail.getWidth();
     }
 
     // ================= telemetry updates =================
@@ -2353,19 +2166,15 @@ public class MainActivity extends Activity implements Engine.Listener, MapPane.H
     }
 
     private void updateRecButtons() {
-        String txt = demoMode ? "退出演示"
-                : engine.recState == 0 ? "开始记录" : engine.recState == 1 ? "暂停" : "继续";
-        if (recLabel != null && !txt.contentEquals(recLabel.getText()))
-            recLabel.setText(txt);
-        if (pureRecLabel != null && !txt.contentEquals(pureRecLabel.getText()))
-            pureRecLabel.setText(txt);
-        if (stopItem != null) {
-            stopItem.setEnabled(engine.recState != 0);
-            stopItem.setAlpha(engine.recState != 0 ? 1f : 0.45f);
-        }
-        if (pureStopItem != null) {
-            pureStopItem.setEnabled(engine.recState != 0);
-            pureStopItem.setAlpha(engine.recState != 0 ? 1f : 0.45f);
+        // icon-only rail: stop dims when idle; record name (for
+        // long-press toast / accessibility) follows the state
+        if (navRecItem != null)
+            navRecItem.setContentDescription(demoMode ? "退出演示"
+                    : engine.recState == 0 ? "开始记录"
+                    : engine.recState == 1 ? "暂停记录" : "继续记录");
+        if (navStopItem != null) {
+            navStopItem.setEnabled(engine.recState != 0);
+            navStopItem.setAlpha(engine.recState != 0 ? 1f : 0.4f);
         }
     }
 

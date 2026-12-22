@@ -112,33 +112,41 @@ public class MusicView extends View {
         stroke.setStrokeCap(Paint.Cap.ROUND);
         stroke.setStrokeJoin(Paint.Join.ROUND);
         int n = 110;
-        int layers = 3; // panel is small; 3 layers read clearly
-        for (int layer = layers - 1; layer >= 0; layer--) {
+        for (int layer = MusicState.WAVE_LAYERS - 1; layer >= 0; layer--) {
             float[] lp = MusicState.waveLayerParams(layer);
-            float midY = baseY - maxH * 0.30f - lp[0] * 6f * s;
+            float midY = baseY - maxH * 0.30f - lp[0] * 8f * s;
             float ampPx = maxH * 0.34f * lp[1];
             Path line = new Path();
+            float[][] pts = new float[n + 1][];
             for (int i = 0; i <= n; i++) {
                 float x01 = i / (float) n;
                 float x = left + (right - left) * x01;
                 float y = midY + MusicState.waveLineOffsetLayer(x01,
                         waveTime, waveAmp, layer) * ampPx;
+                pts[i] = new float[]{x, y};
                 if (i == 0) line.moveTo(x, y); else line.lineTo(x, y);
             }
+            int col = MusicState.waveLayerColor(waveColor, layer);
             float la = alpha * lp[2];
             stroke.setShadowLayer(9f * s, 0f, 0f,
-                    a(waveColor, la * 0.85f * glow));
+                    a(col, la * 0.85f * glow));
             stroke.setStrokeWidth(5.4f * s * lp[4]);
-            stroke.setColor(a(waveColor, la * 0.15f * glow));
+            stroke.setColor(a(col, la * 0.15f * glow));
             cv.drawPath(line, stroke);
             stroke.setStrokeWidth(2.9f * s * lp[4]);
-            stroke.setColor(a(waveColor, la * 0.42f * glow));
+            stroke.setColor(a(col, la * 0.40f * glow));
             cv.drawPath(line, stroke);
-            stroke.setStrokeWidth(1.6f * s * lp[4]);
-            stroke.setColor(a(MusicState.lightenColor(waveColor,
-                            0.30f + 0.13f * layer),
-                    la * (0.55f + 0.45f * glow)));
-            cv.drawPath(line, stroke);
+            // v2.23 gradient core, paler per layer
+            stroke.setStrokeWidth(1.7f * s * lp[4]);
+            int seg = 36;
+            for (int k = 0; k < seg; k++) {
+                int i0 = k * n / seg, i1 = (k + 1) * n / seg;
+                float ga = alpha * MusicState.waveGradientAlpha(
+                        layer, (k + 0.5f) / seg, waveTime);
+                stroke.setColor(a(col, ga * (0.55f + 0.45f * glow)));
+                cv.drawLine(pts[i0][0], pts[i0][1],
+                        pts[i1][0], pts[i1][1], stroke);
+            }
         }
         stroke.setShadowLayer(0f, 0f, 0f, 0);
     }
