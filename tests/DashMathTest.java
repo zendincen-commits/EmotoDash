@@ -759,6 +759,83 @@ public class DashMathTest {
                         && Math.abs(cl2[2] - 160f) < 0.01f,
                 "compass below cutout inset");
 
+
+        // ---- v2.22 pure layout: handle|data|dial|curves disjoint ----
+        float[][] v222Sizes = {{2048,930},{2400,1080},{1920,1080},
+                {1600,720},{1280,720},{2048,700}};
+        for (float[] sz : v222Sizes) {
+            float[] pl = DashMath.pureLayout(sz[0], sz[1], 0, 0, 0, 0);
+            String tag = (int) sz[0] + "x" + (int) sz[1];
+            ok(pl[DashMath.PL_HANDLE_R] <= pl[DashMath.PL_DATA_L],
+                    tag + " handle left of data column");
+            float arcL = pl[DashMath.PL_CX] - pl[DashMath.PL_R] * 1.32f;
+            float arcR = pl[DashMath.PL_CX] + pl[DashMath.PL_R] * 1.32f;
+            ok(arcL >= pl[DashMath.PL_DATA_R], tag + " dial clears data");
+            ok(arcR <= pl[DashMath.PL_CURVE_L], tag + " dial clears curves");
+            ok(pl[DashMath.PL_CURVE_R] <= sz[0], tag + " curves on screen");
+            ok(pl[DashMath.PL_CY] - pl[DashMath.PL_R] * 1.16f >= 0,
+                    tag + " moon ring below top edge");
+            ok(pl[DashMath.PL_DATA_B] <= sz[1]
+                    && pl[DashMath.PL_CURVE_B] <= sz[1],
+                    tag + " columns inside height");
+            float[] col = DashMath.dataColumnLayout(
+                    pl[DashMath.PL_DATA_B] - pl[DashMath.PL_DATA_T],
+                    pl[DashMath.PL_S], 6);
+            float rowsEnd = col[1] + col[2] * 5 + col[3];
+            ok(rowsEnd <= pl[DashMath.PL_DATA_B] - pl[DashMath.PL_DATA_T] + 1,
+                    tag + " 6 data rows fit column");
+            ok(col[2] >= col[3] + col[4] - 0.01f, tag + " row gap kept");
+        }
+        // cutout inset shifts handle/data right, still disjoint
+        float[] plc = DashMath.pureLayout(2048, 930, 90, 0, 0, 0);
+        ok(plc[DashMath.PL_HANDLE_L] == 90
+                && plc[DashMath.PL_CX] - plc[DashMath.PL_R] * 1.32f
+                        >= plc[DashMath.PL_DATA_R],
+                "cutout inset respected");
+
+        // ---- v2.22 drawer state machine ----
+        DashMath.DrawerState dr = new DashMath.DrawerState();
+        ok(!dr.isOpen(), "drawer starts closed");
+        ok(dr.toggle(1000) && dr.isOpen(), "handle tap opens");
+        ok(!dr.tick(1000 + 3999), "no auto-hide before 4s");
+        dr.interact(4500);
+        ok(!dr.tick(4500 + 3999), "interaction extends deadline");
+        ok(dr.tick(4500 + 4000) && !dr.isOpen(), "auto-retracts at 4s idle");
+        dr.open(10000);
+        dr.select();
+        ok(!dr.isOpen(), "selecting an item retracts");
+        dr.open(20000);
+        dr.close();
+        ok(!dr.isOpen(), "tap outside closes");
+        dr.setPinned(true, 30000);
+        ok(dr.isOpen() && !dr.tick(30000 + 60000), "pinned stays open");
+        dr.close(); dr.select();
+        ok(dr.isOpen(), "pinned ignores close/select");
+        dr.setPinned(false, 40000);
+        ok(dr.tick(40000 + 4000) && !dr.isOpen(),
+                "unpin resumes auto-hide");
+
+        // ---- v2.22 curve buffer ----
+        DashMath.CurveBuffer cb = new DashMath.CurveBuffer(600);
+        for (int i = 0; i < 700; i++) cb.push(i);
+        ok(cb.count() == 600, "curve buffer caps at capacity");
+        ok(cb.get(0) == 100 && cb.latest() == 699,
+                "curve buffer keeps newest 60s in order");
+        ok(cb.peak() == 699 && cb.peakAbs() == 699, "curve peaks");
+        cb.push(Float.NaN);
+        ok(cb.latest() == 699, "NaN sample holds previous, no tear");
+        DashMath.CurveBuffer lean = new DashMath.CurveBuffer(10);
+        lean.push(-30); lean.push(12); lean.push(0);
+        ok(lean.peakAbs() == 30, "lean peak is absolute");
+        ok(DashMath.curveNorm(0, -45, 45) == 0.5f, "zero centred");
+        ok(DashMath.curveNorm(99, 0, 60) == 1f
+                && DashMath.curveNorm(-5, 0, 60) == 0f,
+                "curve norm clamps");
+        ok(DashMath.curveDeadband(0.3f, 0.6f) == 0f
+                && DashMath.curveDeadband(2f, 0.6f) == 2f
+                && DashMath.curveDeadband(Float.NaN, 0.6f) == 0f,
+                "parked deadband rests flat");
+
         System.out.println("DashMathTest OK (" + checks + " checks)");
     }
 }

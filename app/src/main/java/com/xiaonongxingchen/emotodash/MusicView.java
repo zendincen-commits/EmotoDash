@@ -100,51 +100,46 @@ public class MusicView extends View {
                     : Math.max(bt, bigT - dt / 0.32f);
     }
 
-    /** v2.15 bottom wave: ONE smooth glowing line undulating
-     *  with the playback-state beat (no vertical bars), colour
-     *  sampled from the album art, multi-layer halo + soft
-     *  reflection below. Animation only — no audio sampling.
-     *  Paused, the envelope decays and the line settles straight. */
+    /** Bottom wave (v2.15, layered ocean v2.22): stacked thin
+     *  glowing wave lines, each higher layer phase-lagged and
+     *  fainter so crests roll upward like surf; colour sampled
+     *  from the album art. Animation only — no audio sampling.
+     *  Paused, the envelope decays and the stack settles flat. */
     void drawWave(Canvas cv, float left, float right, float baseY,
                   float maxH, float s, float alpha) {
-        float midY = baseY - maxH * 0.52f;
-        float ampPx = maxH * 0.46f;
-        int n = 110;
-        Path line = new Path();
-        for (int i = 0; i <= n; i++) {
-            float x01 = i / (float) n;
-            float x = left + (right - left) * x01;
-            float y = midY + MusicState.waveLineOffset(x01, waveTime,
-                    waveAmp) * ampPx;
-            if (i == 0) line.moveTo(x, y); else line.lineTo(x, y);
-        }
+        float glow = 0.25f + 0.75f * waveAmp;
         stroke.setStyle(Paint.Style.STROKE);
         stroke.setStrokeCap(Paint.Cap.ROUND);
         stroke.setStrokeJoin(Paint.Join.ROUND);
-        float glow = 0.25f + 0.75f * waveAmp;
-        // soft reflection under the line
-        // reflection: y' = axis + 0.4 * (axis - y)
-        float axisY = baseY + 1.5f * s;
-        cv.save();
-        cv.translate(0, axisY * 1.4f);
-        cv.scale(1f, -0.4f);
-        stroke.setStrokeWidth(5f * s);
-        stroke.setColor(a(waveColor, alpha * 0.13f * glow));
-        cv.drawPath(line, stroke);
-        cv.restore();
-        // halo layers, wide+faint to bright core
-        stroke.setShadowLayer(9f * s, 0f, 0f,
-                a(waveColor, alpha * 0.9f * glow));
-        stroke.setStrokeWidth(7f * s);
-        stroke.setColor(a(waveColor, alpha * 0.16f * glow));
-        cv.drawPath(line, stroke);
-        stroke.setStrokeWidth(3.6f * s);
-        stroke.setColor(a(waveColor, alpha * 0.45f * glow));
-        cv.drawPath(line, stroke);
-        stroke.setStrokeWidth(1.8f * s);
-        stroke.setColor(a(MusicState.lightenColor(waveColor, 0.45f),
-                alpha * (0.55f + 0.45f * glow)));
-        cv.drawPath(line, stroke);
+        int n = 110;
+        int layers = 3; // panel is small; 3 layers read clearly
+        for (int layer = layers - 1; layer >= 0; layer--) {
+            float[] lp = MusicState.waveLayerParams(layer);
+            float midY = baseY - maxH * 0.30f - lp[0] * 6f * s;
+            float ampPx = maxH * 0.34f * lp[1];
+            Path line = new Path();
+            for (int i = 0; i <= n; i++) {
+                float x01 = i / (float) n;
+                float x = left + (right - left) * x01;
+                float y = midY + MusicState.waveLineOffsetLayer(x01,
+                        waveTime, waveAmp, layer) * ampPx;
+                if (i == 0) line.moveTo(x, y); else line.lineTo(x, y);
+            }
+            float la = alpha * lp[2];
+            stroke.setShadowLayer(9f * s, 0f, 0f,
+                    a(waveColor, la * 0.85f * glow));
+            stroke.setStrokeWidth(5.4f * s * lp[4]);
+            stroke.setColor(a(waveColor, la * 0.15f * glow));
+            cv.drawPath(line, stroke);
+            stroke.setStrokeWidth(2.9f * s * lp[4]);
+            stroke.setColor(a(waveColor, la * 0.42f * glow));
+            cv.drawPath(line, stroke);
+            stroke.setStrokeWidth(1.6f * s * lp[4]);
+            stroke.setColor(a(MusicState.lightenColor(waveColor,
+                            0.30f + 0.13f * layer),
+                    la * (0.55f + 0.45f * glow)));
+            cv.drawPath(line, stroke);
+        }
         stroke.setShadowLayer(0f, 0f, 0f, 0);
     }
 

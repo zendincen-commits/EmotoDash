@@ -536,6 +536,100 @@ public final class MusicState {
         return (float) (o < -1 ? -1 : o > 1 ? 1 : o);
     }
 
+    // ---------- v2.22 perimeter wave (music page edges) ----------
+    /** Wave offset -1..1 at perimeter parameter t01 (0..1 around
+     *  the whole rectangle). Integer cycle counts make the wave
+     *  continuous across the wrap and around every corner — the
+     *  four edges read as ONE travelling ripple, not four lines.
+     *  Beat-modulated like the bottom line; amp 0 (paused) rests
+     *  flat. Playback-state animation only, no audio sampling. */
+    public static float perimeterWaveOffset(float t01, float tSec,
+                                            float amp) {
+        if (amp <= 0f) return 0f;
+        double t = t01 - Math.floor(t01);
+        double beat = 0.38 + 0.62 * waveBeat(tSec);
+        double v = 0.52 * Math.sin(2 * Math.PI * (9 * t) - tSec * 4.6)
+                + 0.28 * Math.sin(2 * Math.PI * (17 * t) + tSec * 7.1)
+                + 0.16 * Math.sin(2 * Math.PI * (29 * t) - tSec * 11.3)
+                + 0.20 * Math.sin(2 * Math.PI * (4 * t) - tSec * 2.3);
+        double o = v * beat * amp;
+        return (float) (o < -1 ? -1 : o > 1 ? 1 : o);
+    }
+
+    /**
+     * Point on the wave path around a rectangle: t01 walks the
+     * perimeter clockwise from the top-left corner (top edge
+     * left->right, right edge top->bottom, bottom right->left,
+     * left bottom->top). The point is displaced along the inward
+     * normal by perimeterWaveOffset * ampPx, so the ripple bulges
+     * in/out of the edge. Corners share the same t01 on both
+     * edges, so the path is continuous there.
+     * Returns {x, y} in px.
+     */
+    public static float[] perimeterWavePoint(float t01, float left,
+            float top, float right, float bottom, float tSec,
+            float amp, float ampPx) {
+        float wdt = Math.max(1f, right - left);
+        float hgt = Math.max(1f, bottom - top);
+        float per = 2f * (wdt + hgt);
+        double t = t01 - Math.floor(t01);
+        float d = (float) (t * per);
+        float x, y, nx, ny; // base point + inward normal
+        if (d < wdt) {                       // top edge
+            x = left + d; y = top; nx = 0f; ny = 1f;
+        } else if (d < wdt + hgt) {          // right edge
+            x = right; y = top + (d - wdt); nx = -1f; ny = 0f;
+        } else if (d < 2f * wdt + hgt) {     // bottom edge
+            x = right - (d - wdt - hgt); y = bottom; nx = 0f; ny = -1f;
+        } else {                             // left edge
+            x = left; y = bottom - (d - 2f * wdt - hgt); nx = 1f; ny = 0f;
+        }
+        float off = perimeterWaveOffset((float) t, tSec, amp) * ampPx;
+        return new float[]{x + nx * off, y + ny * off};
+    }
+
+    // ---------- v2.22 layered ocean waves （海浪一层一层） ----------
+    /** Number of stacked wave layers in the edge ripple. */
+    public static final int WAVE_LAYERS = 5;
+
+    /**
+     * Layer parameters for the ocean-wave stack: layer 0 is the
+     * outermost crest line; each inner layer sits further in,
+     * lags in phase (so crests appear to roll inward, layer
+     * after layer, like surf), with smaller amplitude, fainter
+     * alpha and a thinner core. Returns
+     * {insetSteps, ampScale, alphaScale, phaseLagSec, widthScale}
+     * where insetSteps multiplies the view's layer spacing.
+     */
+    public static float[] waveLayerParams(int layer) {
+        int l = layer < 0 ? 0 : Math.min(layer, WAVE_LAYERS - 1);
+        return new float[]{
+                l,                              // inset steps inward
+                1f - 0.14f * l,                 // amplitude decay
+                (float) Math.pow(0.62, l),      // alpha decay
+                0.16f * l,                      // phase lag (rolls inward)
+                1f - 0.13f * l};                // core width decay
+    }
+
+    /** Perimeter point for one ocean layer: same continuous
+     *  perimeter walk, time shifted by the layer's phase lag so
+     *  the stack reads as waves surging inward in sequence. */
+    public static float[] perimeterWavePointLayer(float t01, float left,
+            float top, float right, float bottom, float tSec,
+            float amp, float ampPx, int layer) {
+        float lag = waveLayerParams(layer)[3];
+        return perimeterWavePoint(t01, left, top, right, bottom,
+                tSec - lag, amp, ampPx);
+    }
+
+    /** Bottom-edge ocean layer offset: wave line with the layer's
+     *  phase lag, so bottom layers also roll in sequence. */
+    public static float waveLineOffsetLayer(float x01, float tSec,
+                                            float amp, int layer) {
+        float lag = waveLayerParams(layer)[3];
+        return waveLineOffset(x01, tSec - lag, amp);
+    }
+
     // ---------- v2.15 album-art dominant colour ----------
     public static final int WAVE_FALLBACK = 0xFF22E6A8;
 

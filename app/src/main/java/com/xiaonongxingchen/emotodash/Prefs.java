@@ -168,6 +168,16 @@ public final class Prefs {
         get(c).edit().putBoolean("music_page", on).apply();
     }
 
+    /** v2.22: pure-dashboard music page ripple — true = thin
+     *  glowing wave around all four edges, false = bottom edge
+     *  only. Default four edges (user request). */
+    public static boolean musicWavePerimeter(Context c) {
+        return get(c).getBoolean("music_wave_perimeter", true);
+    }
+    public static void setMusicWavePerimeter(Context c, boolean on) {
+        get(c).edit().putBoolean("music_wave_perimeter", on).apply();
+    }
+
     /** v2.8: one-time minimal-tier gesture hint (tap blank cycles
      *  tiers, double-tap peeks the dock, long-press essential module
      *  starts demo). Shown once, never nagged again. */

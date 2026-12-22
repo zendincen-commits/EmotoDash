@@ -20,9 +20,11 @@ import android.view.View;
  * lyrics; with a single current line — the 汽水音乐 case — it
  * shows that line big and does not scroll or invent lines),
  * transport controls under the lyrics, seekable progress when
- * the session supports it, and a playback-state-driven waveform
- * strip with glow/reflection along the very bottom (animation
- * only, no audio sampling). Swipe down or tap ✕ to return.
+ * the session supports it, and a playback-state-driven thin
+ * glowing ripple around all four edges (v2.22, or bottom edge
+ * only per Settings; animation only, no audio sampling). The
+ * page is fully opaque — the dashboard never shows through.
+ * Swipe down or tap ✕ to return.
  */
 public class MusicFullView extends View {
     public interface Actions {
@@ -53,6 +55,8 @@ public class MusicFullView extends View {
     public boolean mph;
     // v2.15: wave glow colour sampled from the album art
     public int waveColorTarget = MusicState.WAVE_FALLBACK;
+    /** v2.22: true = ripple around all four edges, false = bottom only. */
+    public boolean wavePerimeter = true;
     private int waveColor = MusicState.WAVE_FALLBACK;
 
     private final Paint fill = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -145,7 +149,7 @@ public class MusicFullView extends View {
         int w = getWidth(), h = getHeight();
         if (w == 0 || h == 0) return;
         float s = unit = Math.max(1.6f, h / 360f);
-        float alpha = getAlpha();
+        float alpha = 1f; // v2.22 opaque page, never see-through
 
         // backdrop: blurred/darkened art over deep gradient
         fill.setStyle(Paint.Style.FILL);
@@ -166,16 +170,16 @@ public class MusicFullView extends View {
             cv.drawRect(0, 0, w, h, fill);
         }
 
-        float pad = 26f * s;
+        float pad = 50f * s; // v2.22 clear of layered edge waves
         // header: 音乐 + source + close
-        fitText(cv, "音乐", pad, 34f * s, 16f * s, w * 0.3f,
+        fitText(cv, "音乐", pad, 62f * s, 16f * s, w * 0.3f,
                 a(Ui.TEXT, alpha), true, Paint.Align.LEFT);
         if (hasSession && appLabel != null && !appLabel.isEmpty())
-            fitText(cv, appLabel, w - pad - 52f * s, 34f * s, 12f * s,
+            fitText(cv, appLabel, w - pad - 52f * s, 62f * s, 12f * s,
                     w * 0.3f, a(Ui.SUB, alpha), false, Paint.Align.RIGHT);
         float closeR = 19f * s;
-        btns[B_CLOSE].set(w - pad - closeR * 2, 12f * s,
-                w - pad, 12f * s + closeR * 2);
+        btns[B_CLOSE].set(w - pad - closeR * 2, 40f * s,
+                w - pad, 40f * s + closeR * 2);
         drawRoundBtn(cv, B_CLOSE, s, alpha, false);
         stroke.setStrokeCap(Paint.Cap.ROUND);
         stroke.setStrokeWidth(2.6f * s);
@@ -192,14 +196,14 @@ public class MusicFullView extends View {
         text.setTypeface(Typeface.DEFAULT_BOLD);
         text.setTextSize(17f * s);
         float spdW = text.measureText(spd) + 34f * s;
-        rect.set(w / 2f - spdW / 2f, 12f * s,
-                w / 2f + spdW / 2f, 12f * s + 34f * s);
+        rect.set(w / 2f - spdW / 2f, 40f * s,
+                w / 2f + spdW / 2f, 40f * s + 34f * s);
         fill.setColor(a(0xCC0A1424, alpha));
         cv.drawRoundRect(rect, 17f * s, 17f * s, fill);
         stroke.setStrokeWidth(1.2f * s);
         stroke.setColor(a(accent, 0.45f * alpha));
         cv.drawRoundRect(rect, 17f * s, 17f * s, stroke);
-        fitText(cv, spd, w / 2f, 12f * s + 23f * s, 17f * s, spdW,
+        fitText(cv, spd, w / 2f, 40f * s + 23f * s, 17f * s, spdW,
                 a(Ui.TEXT, alpha), true, Paint.Align.CENTER);
 
         if (!accessGranted || !hasSession) {
@@ -234,16 +238,16 @@ public class MusicFullView extends View {
                         bw - 20f * s, a(0xFF06231A, alpha), true,
                         Paint.Align.CENTER);
             }
-            drawWave(cv, pad, w - pad, h - 10f * s, 44f * s, s, alpha);
+            drawEdgeWave(cv, w, h, s, alpha);
             return;
         }
 
         // ---- left: big art + title/artist ----
         float waveTop = h - 64f * s;
         float leftW = w * 0.42f;
-        float side = Math.min(leftW - pad, h * 0.50f);
+        float side = Math.min(leftW - pad, h * 0.42f);
         float artCx = pad + leftW / 2f - 6f * s;
-        float artTop = 58f * s;
+        float artTop = 88f * s;
         float artCy = artTop + side / 2f;
         fill.setColor(a(accent, (playing ? 0.34f : 0.18f) * alpha));
         rect.set(artCx - side / 2f - 7f * s, artTop - 7f * s,
@@ -276,18 +280,18 @@ public class MusicFullView extends View {
                     a(0xFFFFFFFF, 0.92f * alpha));
         }
         cv.restore();
-        float ty = artTop + side + 34f * s;
+        float ty = artTop + side + 30f * s;
         fitText(cv, title == null || title.isEmpty() ? "未知歌曲" : title,
                 artCx, ty, 21f * s, leftW + 10f * s,
                 a(Ui.TEXT, alpha), true, Paint.Align.CENTER);
         fitText(cv, artist == null || artist.isEmpty() ? "未知歌手" : artist,
-                artCx, ty + 26f * s, 14.5f * s, leftW + 10f * s,
+                artCx, ty + 24f * s, 14.5f * s, leftW + 10f * s,
                 a(Ui.SUB, alpha), false, Paint.Align.CENTER);
 
         // ---- right: lyrics ----
         float rx = w * 0.46f, rRight = w - pad;
         float rcx = (rx + rRight) / 2f;
-        float lyrTop = 66f * s;
+        float lyrTop = 96f * s;
         float lyrBottom = waveTop - 118f * s;
         int idx = currentLyricIndex();
         if (idx >= 0 && lyricLines.length >= 2) {
@@ -376,52 +380,106 @@ public class MusicFullView extends View {
                 18f * s, 36f * s, a(Ui.TEXT, alpha), true,
                 Paint.Align.CENTER);
 
-        drawWave(cv, pad, w - pad, h - 10f * s, 46f * s, s, alpha);
+        drawEdgeWave(cv, w, h, s, alpha);
     }
 
-    /** v2.15 bottom wave: ONE smooth glowing line undulating
+    /** v2.22 ocean edge waves: FIVE thin glowing wave layers
+     *  stacked around all four edges (continuous at corners),
+     *  each inner layer phase-lagged so crests roll inward
+     *  layer after layer like surf; halo glow + foam-lightened
+     *  crest cores give the water-light feel. Bottom-edge-only
+     *  when the setting says so. Colour sampled from the album
+     *  art; paused, the stack settles flat. Playback-state
+     *  animation only — no audio sampling. */
+    private void drawEdgeWave(Canvas cv, int w, int h, float s,
+                              float alpha) {
+        if (!wavePerimeter) {
+            drawWave(cv, 16f * s, w - 16f * s, h - 10f * s,
+                    40f * s, s, alpha);
+            return;
+        }
+        float glow = 0.25f + 0.75f * waveAmp;
+        stroke.setStyle(Paint.Style.STROKE);
+        stroke.setStrokeCap(Paint.Cap.ROUND);
+        stroke.setStrokeJoin(Paint.Join.ROUND);
+        int n = 380;
+        // outermost glow wash first, then layers outside-in so
+        // the bright crest line stays on top
+        for (int layer = MusicState.WAVE_LAYERS - 1; layer >= 0; layer--) {
+            float[] lp = MusicState.waveLayerParams(layer);
+            float inset = (11f + lp[0] * 7.5f) * s;
+            float ampPx = 6.5f * s * lp[1];
+            Path line = new Path();
+            for (int i = 0; i <= n; i++) {
+                float[] pt = MusicState.perimeterWavePointLayer(
+                        i / (float) n, inset, inset, w - inset, h - inset,
+                        waveTime, waveAmp, ampPx, layer);
+                if (i == 0) line.moveTo(pt[0], pt[1]);
+                else line.lineTo(pt[0], pt[1]);
+            }
+            line.close();
+            float la = alpha * lp[2];
+            // water-light halo (widest on the outer crest)
+            stroke.setShadowLayer(11f * s, 0f, 0f,
+                    a(waveColor, la * 0.85f * glow));
+            stroke.setStrokeWidth(7f * s * lp[4]);
+            stroke.setColor(a(waveColor, la * 0.14f * glow));
+            cv.drawPath(line, stroke);
+            stroke.setStrokeWidth(3.6f * s * lp[4]);
+            stroke.setColor(a(waveColor, la * 0.40f * glow));
+            cv.drawPath(line, stroke);
+            // foam crest core: thinner + lighter toward the inside
+            stroke.setStrokeWidth(1.7f * s * lp[4]);
+            stroke.setColor(a(MusicState.lightenColor(waveColor,
+                            0.30f + 0.13f * layer),
+                    la * (0.55f + 0.45f * glow)));
+            cv.drawPath(line, stroke);
+        }
+        stroke.setShadowLayer(0f, 0f, 0f, 0);
+    }
+
+    /** Bottom wave (v2.15, thinned v2.22): ONE smooth glowing line undulating
      *  with the playback-state beat (no vertical bars), colour
      *  sampled from the album art, multi-layer halo + soft
      *  reflection below. Animation only — no audio sampling.
      *  Paused, the envelope decays and the line settles straight. */
     private void drawWave(Canvas cv, float left, float right,
                           float baseY, float maxH, float s, float alpha) {
-        float midY = baseY - maxH * 0.52f;
-        float ampPx = maxH * 0.46f;
-        int n = 140;
-        Path line = new Path();
-        for (int i = 0; i <= n; i++) {
-            float x01 = i / (float) n;
-            float x = left + (right - left) * x01;
-            float y = midY + MusicState.waveLineOffset(x01, waveTime,
-                    waveAmp) * ampPx;
-            if (i == 0) line.moveTo(x, y); else line.lineTo(x, y);
-        }
+        // v2.22 layered ocean: stacked thin wave lines, each
+        // higher layer phase-lagged + fainter, crests rolling
+        // upward like surf; halo + foam cores for water light.
+        float glow = 0.25f + 0.75f * waveAmp;
         stroke.setStyle(Paint.Style.STROKE);
         stroke.setStrokeCap(Paint.Cap.ROUND);
         stroke.setStrokeJoin(Paint.Join.ROUND);
-        float glow = 0.25f + 0.75f * waveAmp;
-        // reflection: y' = axis + 0.4 * (axis - y)
-        float axisY = baseY + 2f * s;
-        cv.save();
-        cv.translate(0, axisY * 1.4f);
-        cv.scale(1f, -0.4f);
-        stroke.setStrokeWidth(6f * s);
-        stroke.setColor(a(waveColor, alpha * 0.13f * glow));
-        cv.drawPath(line, stroke);
-        cv.restore();
-        stroke.setShadowLayer(11f * s, 0f, 0f,
-                a(waveColor, alpha * 0.9f * glow));
-        stroke.setStrokeWidth(8.5f * s);
-        stroke.setColor(a(waveColor, alpha * 0.16f * glow));
-        cv.drawPath(line, stroke);
-        stroke.setStrokeWidth(4.4f * s);
-        stroke.setColor(a(waveColor, alpha * 0.45f * glow));
-        cv.drawPath(line, stroke);
-        stroke.setStrokeWidth(2.1f * s);
-        stroke.setColor(a(MusicState.lightenColor(waveColor, 0.45f),
-                alpha * (0.55f + 0.45f * glow)));
-        cv.drawPath(line, stroke);
+        int n = 140;
+        for (int layer = MusicState.WAVE_LAYERS - 1; layer >= 0; layer--) {
+            float[] lp = MusicState.waveLayerParams(layer);
+            float midY = baseY - maxH * 0.30f - lp[0] * 7.5f * s;
+            float ampPx = maxH * 0.34f * lp[1];
+            Path line = new Path();
+            for (int i = 0; i <= n; i++) {
+                float x01 = i / (float) n;
+                float x = left + (right - left) * x01;
+                float y = midY + MusicState.waveLineOffsetLayer(x01,
+                        waveTime, waveAmp, layer) * ampPx;
+                if (i == 0) line.moveTo(x, y); else line.lineTo(x, y);
+            }
+            float la = alpha * lp[2];
+            stroke.setShadowLayer(10f * s, 0f, 0f,
+                    a(waveColor, la * 0.85f * glow));
+            stroke.setStrokeWidth(6f * s * lp[4]);
+            stroke.setColor(a(waveColor, la * 0.15f * glow));
+            cv.drawPath(line, stroke);
+            stroke.setStrokeWidth(3.2f * s * lp[4]);
+            stroke.setColor(a(waveColor, la * 0.42f * glow));
+            cv.drawPath(line, stroke);
+            stroke.setStrokeWidth(1.7f * s * lp[4]);
+            stroke.setColor(a(MusicState.lightenColor(waveColor,
+                            0.30f + 0.13f * layer),
+                    la * (0.55f + 0.45f * glow)));
+            cv.drawPath(line, stroke);
+        }
         stroke.setShadowLayer(0f, 0f, 0f, 0);
     }
 

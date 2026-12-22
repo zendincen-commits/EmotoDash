@@ -782,6 +782,193 @@ public final class DashMath {
         return (float) ((tripM % 10000.0) / 10000.0);
     }
 
+    // ================= v2.22 pure-dashboard relayout =================
+    /** Pure-layout rect indices for {@link #pureLayout}. */
+    public static final int PL_CX = 0, PL_CY = 1, PL_R = 2, PL_S = 3,
+            PL_HANDLE_L = 4, PL_HANDLE_R = 5, PL_DATA_L = 6, PL_DATA_R = 7,
+            PL_DATA_T = 8, PL_DATA_B = 9, PL_CURVE_L = 10, PL_CURVE_R = 11,
+            PL_CURVE_T = 12, PL_CURVE_B = 13, PL_BOTTOM_Y = 14,
+            PL_COUNT = 15;
+
+    /**
+     * v2.22 pure-dashboard geometry (user: interaction overhaul):
+     * far-left drawer handle strip, ALL data unified into one left
+     * column right of the handle, central dial shifted right into
+     * the remaining space, live-curve panel on the right. The old
+     * bottom trip bar is integrated into the left column's 本次里程
+     * row (its mini bar already is the 10 km cycle), so nothing
+     * rides under the dial. Rects are guaranteed disjoint: dial
+     * arc extent (1.32r incl. moon ring/labels) stays between the
+     * data column and the curve panel at every landscape size.
+     * Returns PL_* indexed px values.
+     */
+    public static float[] pureLayout(float w, float h, float safeL,
+                                     float safeR, float safeT, float safeB) {
+        float W = Math.max(320f, finiteOr(w, 2048f));
+        float H = Math.max(240f, finiteOr(h, 930f));
+        float sl = clamp(finiteOr(safeL, 0f), 0f, W * 0.30f);
+        float sr = clamp(finiteOr(safeR, 0f), 0f, W * 0.30f);
+        float st = clamp(finiteOr(safeT, 0f), 0f, H * 0.30f);
+        float sb = clamp(finiteOr(safeB, 0f), 0f, H * 0.30f);
+        float aw = Math.max(320f, W - sl - sr);
+        float ah = Math.max(240f, H - st - sb);
+        float s = Math.min(ah / 360f, aw / 820f);
+        if (!(s > 0.2f) || Float.isInfinite(s)) s = 1f;
+        float handleL = sl;
+        float handleR = sl + 15f * s;
+        float dataL = handleR + 7f * s;
+        float dataW = clamp(aw * 0.185f, 130f * s, 156f * s);
+        float dataR = dataL + dataW;
+        float curveR = sl + aw - 12f * s;
+        float curveW = clamp(aw * 0.20f, 148f * s, 196f * s);
+        float curveL = curveR - curveW;
+        float regionL = dataR + 10f * s;
+        float regionR = curveL - 10f * s;
+        float cx = (regionL + regionR) / 2f;
+        float cy = st + ah * 0.515f;
+        float r = Math.min(ah * 0.355f, (regionR - regionL) / 2f / 1.32f);
+        r = Math.min(r, (cy - st - 54f * s) / 1.06f);
+        float bottomY = st + ah - 16f * s;
+        r = Math.min(r, (bottomY - 10f * s - cy) / 0.92f);
+        if (!(r > 20f) || Float.isInfinite(r)) r = Math.min(aw, ah) * 0.26f;
+        float[] out = new float[PL_COUNT];
+        out[PL_CX] = cx; out[PL_CY] = cy; out[PL_R] = Math.max(50f, r);
+        out[PL_S] = s;
+        out[PL_HANDLE_L] = handleL; out[PL_HANDLE_R] = handleR;
+        out[PL_DATA_L] = dataL; out[PL_DATA_R] = dataR;
+        out[PL_DATA_T] = st + 10f * s; out[PL_DATA_B] = st + ah - 10f * s;
+        out[PL_CURVE_L] = curveL; out[PL_CURVE_R] = curveR;
+        out[PL_CURVE_T] = st + 46f * s; out[PL_CURVE_B] = st + ah - 12f * s;
+        out[PL_BOTTOM_Y] = bottomY;
+        return out;
+    }
+
+    /** Left data-column rows (v2.22): header block + N data rows
+     *  fitted into the column height with guaranteed gaps.
+     *  Returns {headerH, firstRowTop, pitch, rowH, gap} in px
+     *  relative to the column top. */
+    public static float[] dataColumnLayout(float colH, float s, int rows) {
+        float unit = Math.max(0.2f, finiteOr(s, 1f));
+        float h = Math.max(160f * unit, finiteOr(colH, 340f * unit));
+        int n = Math.max(1, rows);
+        float headerH = 52f * unit;
+        float gap = Math.max(5f * unit, h * 0.014f);
+        float avail = h - headerH - gap * n;
+        float rowH = Math.min(46f * unit, avail / n);
+        rowH = Math.max(30f * unit, rowH);
+        float firstTop = headerH + gap;
+        return new float[]{headerH, firstTop, rowH + gap, rowH, gap};
+    }
+
+    /**
+     * v2.22 left drawer state machine (pure page): tap the left
+     * handle (or blank) to slide the vertical menu in; it auto-
+     * retracts after ~4 s idle, on tap-outside, or after picking
+     * an item. Interaction inside extends the deadline. When the
+     * tap-menu setting is off the drawer is pinned open (the old
+     * "menu always visible" semantics). Time is injected so the
+     * logic is desktop-testable.
+     */
+    public static final class DrawerState {
+        public static final long AUTO_HIDE_MS = 4000L;
+        private boolean open;
+        private boolean pinned;
+        private long deadlineMs;
+        public boolean isOpen() { return open || pinned; }
+        public boolean isPinned() { return pinned; }
+        public void setPinned(boolean pin, long nowMs) {
+            pinned = pin;
+            if (pin) { open = true; deadlineMs = 0; }
+            else if (open) deadlineMs = nowMs + AUTO_HIDE_MS;
+        }
+        /** Handle / blank tap toggles. Returns new open state. */
+        public boolean toggle(long nowMs) {
+            if (pinned) { open = true; return true; }
+            open = !open;
+            deadlineMs = open ? nowMs + AUTO_HIDE_MS : 0;
+            return open;
+        }
+        public void open(long nowMs) {
+            open = true;
+            if (!pinned) deadlineMs = nowMs + AUTO_HIDE_MS;
+        }
+        public void close() { if (!pinned) { open = false; deadlineMs = 0; } }
+        /** Touch inside the panel: keep it up another cycle. */
+        public void interact(long nowMs) {
+            if (open && !pinned) deadlineMs = nowMs + AUTO_HIDE_MS;
+        }
+        /** Picking an item retracts (unless pinned). */
+        public void select() { close(); }
+        /** Advance time; returns true if it just auto-retracted. */
+        public boolean tick(long nowMs) {
+            if (open && !pinned && deadlineMs > 0 && nowMs >= deadlineMs) {
+                open = false; deadlineMs = 0;
+                return true;
+            }
+            return false;
+        }
+        public long deadlineMs() { return deadlineMs; }
+    }
+
+    /**
+     * v2.22 live-curve ring buffer: fixed-capacity samples at a
+     * steady cadence (view pushes ~10 Hz => 600 points = 60 s).
+     * NaN/Inf samples are stored as the previous value (or 0) so a
+     * bad sensor frame never tears the polyline; parked values are
+     * pushed as-is (the caller deadbands lean/accel near zero, so
+     * the line rests flat instead of jittering).
+     */
+    public static final class CurveBuffer {
+        private final float[] buf;
+        private int head;   // next write index
+        private int count;
+        private float last;
+        public CurveBuffer(int capacity) {
+            buf = new float[Math.max(8, capacity)];
+        }
+        public int capacity() { return buf.length; }
+        public int count() { return count; }
+        public void push(float v) {
+            if (Float.isNaN(v) || Float.isInfinite(v)) v = last;
+            last = v;
+            buf[head] = v;
+            head = (head + 1) % buf.length;
+            if (count < buf.length) count++;
+        }
+        public void clear() { head = 0; count = 0; last = 0f; }
+        /** i-th oldest sample, 0..count-1. */
+        public float get(int i) {
+            int idx = (head - count + i) % buf.length;
+            if (idx < 0) idx += buf.length;
+            return buf[idx];
+        }
+        public float latest() { return count == 0 ? 0f : get(count - 1); }
+        public float peakAbs() {
+            float p = 0f;
+            for (int i = 0; i < count; i++)
+                p = Math.max(p, Math.abs(get(i)));
+            return p;
+        }
+        public float peak() {
+            float p = count == 0 ? 0f : get(0);
+            for (int i = 1; i < count; i++) p = Math.max(p, get(i));
+            return p;
+        }
+    }
+
+    /** Curve Y mapping: value in [lo,hi] -> 0..1 (0 = bottom). */
+    public static float curveNorm(float v, float lo, float hi) {
+        if (!(hi > lo)) return 0f;
+        return clamp((finiteOr(v, lo) - lo) / (hi - lo), 0f, 1f);
+    }
+
+    /** Deadband for curve sampling: near-zero lean/accel rests at
+     *  exactly 0 so parked curves are flat, not noise. */
+    public static float curveDeadband(float v, float band) {
+        if (Float.isNaN(v) || Float.isInfinite(v)) return 0f;
+        return Math.abs(v) < Math.abs(band) ? 0f : v;
+    }
+
     /** Side-card column layout (v2.10): three cards per side with a
      *  guaranteed gap, fitted between the top pills and the bottom
      *  odometer bar. Previously card height was fixed at 62s while

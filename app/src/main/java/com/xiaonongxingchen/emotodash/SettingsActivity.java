@@ -245,6 +245,13 @@ public class SettingsActivity extends Activity {
                 Prefs.musicPage(this),
                 on -> Prefs.setMusicPage(this, on)));
         card.addView(Ui.divider(this));
+        // v2.22 pure-dashboard music page ripple scope
+        card.addView(segmentedRow("音乐波纹",
+                "纯仪表上滑音乐页的细波浪光晕：绕四周一圈，或只要最下方一条",
+                new String[]{"四周", "仅下方"},
+                Prefs.musicWavePerimeter(this) ? 0 : 1,
+                idx -> Prefs.setMusicWavePerimeter(this, idx == 0)));
+        card.addView(Ui.divider(this));
         TextView hiddenVal = Ui.valueText(this, hiddenModulesLabel());
         card.addView(Ui.iconRow(this, Icons.EYE, "恢复被隐藏的模块",
                 "长按地图页次要模块可单独隐藏它，这里一键全部恢复",
@@ -612,7 +619,7 @@ public class SettingsActivity extends Activity {
     private void buildDisplaySection() {
         LinearLayout card = Ui.card(this);
         card.addView(switchRow(Icons.EYE, "点按显示菜单",
-                "全屏沉浸：轻点空白处浮出菜单，再点或数秒后自动隐藏；关 = 菜单常驻",
+                "全屏沉浸：地图页轻点空白浮出菜单、纯仪表点左侧把手滑出抽屉，数秒后自动收起；关 = 菜单/抽屉常驻",
                 Prefs.tapMenu(this), on -> Prefs.setTapMenu(this, on)));
         card.addView(Ui.divider(this));
         TextView themeVal = Ui.valueText(this,

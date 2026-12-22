@@ -377,6 +377,54 @@ public class MusicStateTest {
         ok(MusicState.lerpColor(0xFF102030, 0xFF405060, 0f)
                 == 0xFF102030, "colour lerp t=0 keeps source");
 
+
+        // ---- v2.22 perimeter ocean waves ----
+        // wrap continuity: t=0 and t=1 are the same point
+        float[] p0 = MusicState.perimeterWavePoint(0f, 30, 30, 1970, 870, 2.3f, 1f, 16f);
+        float[] p1 = MusicState.perimeterWavePoint(1f, 30, 30, 1970, 870, 2.3f, 1f, 16f);
+        ok(Math.abs(p0[0] - p1[0]) < 0.01f && Math.abs(p0[1] - p1[1]) < 0.01f,
+                "perimeter wave wraps continuously");
+        // offset itself is periodic (integer cycles)
+        ok(Math.abs(MusicState.perimeterWaveOffset(0.13f, 1.7f, 1f)
+                - MusicState.perimeterWaveOffset(1.13f, 1.7f, 1f)) < 0.001f,
+                "perimeter offset periodic");
+        // paused: flat rectangle, points on the edges
+        float[] pf = MusicState.perimeterWavePoint(0.25f, 30, 30, 1970, 870, 5f, 0f, 16f);
+        ok(pf[1] == 30f || pf[0] == 1970f || pf[1] == 870f || pf[0] == 30f,
+                "paused perimeter rests on the edge");
+        // displacement bounded by ampPx on every edge
+        for (int i = 0; i <= 200; i++) {
+            float[] pt = MusicState.perimeterWavePoint(i / 200f,
+                    30, 30, 1970, 870, 3.1f, 1f, 16f);
+            ok(pt[0] >= 30 - 16.01f && pt[0] <= 1970 + 16.01f
+                    && pt[1] >= 30 - 16.01f && pt[1] <= 870 + 16.01f,
+                    "perimeter displacement bounded");
+        }
+        // ocean layers: inward, decaying, phase-lagged in order
+        float prevAmp = 2f, prevAlpha = 2f, prevLag = -1f, prevW = 2f;
+        for (int l = 0; l < MusicState.WAVE_LAYERS; l++) {
+            float[] lp = MusicState.waveLayerParams(l);
+            ok(lp[0] == l, "layer inset steps inward");
+            ok(lp[1] < prevAmp && lp[2] < prevAlpha && lp[4] < prevW,
+                    "layer amp/alpha/width decay");
+            ok(lp[3] > prevLag, "layer phase lag increases (rolls in)");
+            prevAmp = lp[1]; prevAlpha = lp[2]; prevLag = lp[3]; prevW = lp[4];
+        }
+        // lagged layer differs from crest at same t (not a copy)
+        boolean differs = false;
+        for (int i = 0; i < 50 && !differs; i++) {
+            float tt = i / 50f;
+            float[] a = MusicState.perimeterWavePointLayer(tt,
+                    30, 30, 1970, 870, 2.0f, 1f, 16f, 0);
+            float[] b = MusicState.perimeterWavePointLayer(tt,
+                    60, 60, 1940, 840, 2.0f, 1f, 13f, 3);
+            if (Math.abs(a[0] - b[0]) + Math.abs(a[1] - b[1]) > 20f)
+                differs = true;
+        }
+        ok(differs, "inner ocean layer is phase-shifted, not duplicated");
+        ok(MusicState.waveLineOffsetLayer(0.5f, 1.0f, 0f, 2) == 0f,
+                "bottom ocean layer flat when paused");
+
         System.out.println("MusicStateTest OK (" + checks + " checks)");
     }
 }

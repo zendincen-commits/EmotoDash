@@ -18,7 +18,11 @@ import java.util.Random;
 /**
  * Pure (no-map) dashboard. One canvas, parameters embedded into the
  * instrument itself: central speed + arc (avg/max markers on the arc,
- * battery as outer arc), compass strip at the top edge, lean-bound confined moon / forward particle tunnel / speed-bound glow per style, trip-progress bottom bar, G dot.
+ * battery as outer arc), compass strip at the top edge, lean-bound confined moon / forward particle tunnel / speed-bound glow per style.
+ * v2.22 layout: far-left drawer handle (MainActivity) | all data in
+ * one left column | dial shifted right | live speed/lean/accel
+ * curves on the right. No bottom dock, no bottom trip bar (the
+ * 本次里程 row's mini bar is the 10 km progress), no bottom handle.
  *
  * v2.2 极速：2400-particle preallocated pool in three layers — background
  * dust, dense mid streaks and foreground beams — all streaming radially
@@ -50,14 +54,24 @@ public class DashView extends View {
     // v2.4 effect switches (Settings, default on)
     public boolean spaceBg = true, asteroidBelt = true;
     public boolean meteors = true, tunnelRings = true;
-    public float menuFracTarget;            // 1 = dock visible (reserve space)
     public float insetL, insetR, insetT, insetB; // px, cutout safe area
+
+    // v2.22 right-side live curves: 10 Hz sampling, 60 s window.
+    // Fed from the same display values the dial shows, so demo
+    // mode curves follow the demo profile and parked curves rest
+    // flat (lean/accel deadbanded near zero).
+    private final DashMath.CurveBuffer speedCurve =
+            new DashMath.CurveBuffer(600);
+    private final DashMath.CurveBuffer leanCurve =
+            new DashMath.CurveBuffer(600);
+    private final DashMath.CurveBuffer accelCurve =
+            new DashMath.CurveBuffer(600);
+    private float curveSampleAcc;
 
     // ---- animation state ----
     private final float[] speedSpring = {0f, 0f};
     private final float[] leanSpring = {0f, 0f};
     private final float[] moonX = {0f, 0f}, moonY = {0f, 0f}, moonRoll = {0f, 0f};
-    private final float[] menuSpring = {0f, 0f};
     private float accel, prevSpeedForAccel, intensity, brake;
     private long lastFrameNs;
     private float phase;      // breathing/twinkle, rate bound to speed
@@ -218,8 +232,6 @@ public class DashView extends View {
         float leanTarget = leanValid ? DashMath.clamp(leanDeg, -60f, 60f) : 0f;
         float leanScale = Sensitivity.leanSpringScale(fxSens);
         DashMath.spring(leanSpring, leanTarget, 30f * leanScale, 0.72f, dt);
-        DashMath.spring(menuSpring, menuFracTarget, 40f, 0.9f, dt);
-        menuSpring[0] = DashMath.clamp(menuSpring[0], 0f, 1f);
 
         if (!Float.isNaN(accelOverride)) {
             accel += DashMath.smoothAlpha(dt, 0.10f) * (accelOverride - accel);
@@ -280,6 +292,17 @@ public class DashView extends View {
             if (!ringOn[i]) continue;
             ringAge[i] += dt / 0.9f;
             if (ringAge[i] >= 1f) ringOn[i] = false;
+        }
+
+        // v2.22 curve sampling at 10 Hz (real or demo values —
+        // both arrive through the same fields)
+        curveSampleAcc += dt;
+        while (curveSampleAcc >= 0.1f) {
+            curveSampleAcc -= 0.1f;
+            speedCurve.push(Math.max(0f, speedSpring[0]));
+            leanCurve.push(leanValid
+                    ? DashMath.curveDeadband(leanSpring[0], 0.6f) : 0f);
+            accelCurve.push(DashMath.curveDeadband(accel, 0.35f));
         }
 
         updateParticles(dt);
@@ -351,15 +374,17 @@ public class DashView extends View {
         int w = getWidth(), h = getHeight();
         if (w <= 0 || h <= 0) return;
         style = DashMath.clampStyle(style);
-        float[] lay = DashMath.dashLayout(w, h, insetL, insetR, insetT, insetB,
-                menuSpring[0]);
-        float cx = lay[0], cy = lay[1], r = lay[2], s = lay[3];
-        float leftX = lay[4], rightX = lay[5], bottomY = lay[6];
+        // v2.22: handle strip | left data column | dial | curves
+        float[] lay = DashMath.pureLayout(w, h, insetL, insetR, insetT, insetB);
+        float cx = lay[DashMath.PL_CX], cy = lay[DashMath.PL_CY];
+        float r = lay[DashMath.PL_R], s = lay[DashMath.PL_S];
+        float bottomY = lay[DashMath.PL_BOTTOM_Y];
         // Defensive fallback: a bad layout must never blank the dial.
         if (!(cx > 0 && cx < w && cy > 0 && cy < h && r > 20f && s > 0.2f)) {
             cx = w / 2f; cy = h / 2f;
             r = Math.min(w, h) * 0.32f; s = Math.max(0.6f, h / 360f);
-            leftX = 18f * s; rightX = w - 18f * s; bottomY = h - 54f * s;
+            bottomY = h - 20f * s;
+            lay = DashMath.pureLayout(w, h, 0, 0, 0, 0);
         }
         int acc = accent();
         try {
@@ -369,7 +394,7 @@ public class DashView extends View {
             try { canvas.drawColor(0xFF0B0F14); } catch (Throwable ignored) {}
         }
         try {
-            drawInstrument(canvas, w, h, s, cx, cy, r, leftX, rightX, bottomY, acc);
+            drawInstrument(canvas, w, h, s, cx, cy, r, lay, bottomY, acc);
         } catch (Throwable t) {
             // Last-resort dial: arc + big number always visible.
             try {
@@ -450,7 +475,7 @@ public class DashView extends View {
      *  dashboard showed only particles/moon and no dial at all). */
     private void drawInstrument(Canvas canvas, int w, int h, float s,
                                 float cx, float cy, float r,
-                                float leftX, float rightX, float bottomY, int acc) {
+                                float[] lay, float bottomY, int acc) {
         drawScrim(canvas, cx, cy, r);
         if (style == DashMath.STYLE_MOON) {
             drawMoonHeading(canvas, s, cx, cy, r, acc);
@@ -458,12 +483,17 @@ public class DashView extends View {
         drawArc(canvas, cx, cy, r, s, acc);
         drawCentre(canvas, cx, cy, r, s, bottomY, acc);
         // compass strip on top of the arc ticks, never pressed under
-        // the dial (v2.10)
+        // the dial (v2.10); v2.22 centred on the shifted dial
         if (style != DashMath.STYLE_MOON)
             drawCompassStrip(canvas, w, h, s, cx, bottomY);
-        drawSideParams(canvas, w, h, s, cx, r, leftX, rightX, bottomY, acc);
-        drawTopBar(canvas, w, s, acc);
-        drawBottomBar(canvas, w, h, s, cx, r, leftX, bottomY, acc);
+        // v2.22: all data unified in the left column, live curves
+        // on the right; no bottom dock, no bottom trip bar (the
+        // 本次里程 row carries the 10 km progress), no handle bar
+        // at the bottom (the drawer handle is the left strip,
+        // drawn by MainActivity).
+        drawLeftData(canvas, s, lay, acc);
+        drawCurvePanel(canvas, s, lay, acc);
+        drawRecPill(canvas, h, s, cx);
         // v2.20: demo hint is drawn ONCE by MainActivity's banner;
         // DashView used to draw a second pill here (two hints).
     }
@@ -1466,58 +1496,51 @@ public class DashView extends View {
         }
     }
 
-    /** Side parameter block with glass backing, text shrinks to fit the
-     *  width between screen edge and arc — never overlaps the dial. */
-    private void paramBlock(Canvas canvas, float edgeX, float top,
-                            float cardH, float s,
-                            String label, String value, int acc, boolean right,
-                            float maxW, float frac) {
-        float pad = 14f * s;
-        float blockW = Math.min(maxW, 152f * s);
-        float avail = Math.max(56f * s, blockW - pad * 2 - 8f * s);
-        // v2.20: label/value boxes from the pure layout — they can
-        // never overlap, even when the Dock compresses the cards
-        float[] ctl = DashMath.cardTextLayout(cardH, s);
-        text.setTypeface(Typeface.create(Typeface.MONOSPACE, Typeface.BOLD));
-        float vSize = ctl[2];
-        text.setTextSize(vSize);
-        float vw = text.measureText(value);
-        if (vw > avail) {
-            vSize = Math.max(13f * s, vSize * avail / vw);
-            text.setTextSize(vSize);
-        }
-        float blockH = cardH;
-        float bx = right ? edgeX - blockW : edgeX;
-        float by = top;
-        // 极速 linkage: card border/accent brighten with intensity
+
+    // ================= v2.22 left data column =================
+    /** One compact data row: label left, value right, the
+     *  parameter's own mini progress bar along the bottom.
+     *  Value shrinks to fit so label/value never collide. */
+    private void dataRow(Canvas canvas, float x, float top, float wdt,
+                         float rowH, float s, String label, String value,
+                         int acc, float frac) {
         float link = style == DashMath.STYLE_SPEED ? intensity
                 : DashMath.glowStrength(speedSpring[0], maxKmh) * 0.6f;
-        oval.set(bx, by, bx + blockW, by + blockH);
+        oval.set(x, top, x + wdt, top + rowH);
         fill.setStyle(Paint.Style.FILL);
         fill.setShader(null);
         fill.setColor(0xC20A1220);
-        canvas.drawRoundRect(oval, 14f * s, 14f * s, fill);
+        canvas.drawRoundRect(oval, 12f * s, 12f * s, fill);
         stroke.setColor(Ui.withAlpha(acc, (int) (46 + 120 * link)));
         stroke.setStrokeWidth(Math.max(1f, (1f + 1.2f * link) * s));
-        canvas.drawRoundRect(oval, 14f * s, 14f * s, stroke);
+        canvas.drawRoundRect(oval, 12f * s, 12f * s, stroke);
         fill.setColor(acc);
-        float tx = right ? bx + blockW - 6f * s : bx + 2f * s;
-        oval.set(tx, by + 9f * s, tx + 3.5f * s, by + blockH - 9f * s);
+        oval.set(x + 2f * s, top + 8f * s, x + 5.5f * s, top + rowH - 8f * s);
         canvas.drawRoundRect(oval, 1.75f * s, 1.75f * s, fill);
 
-        float textX = right ? bx + blockW - pad : bx + pad + 4f * s;
-        text.setTextAlign(right ? Paint.Align.RIGHT : Paint.Align.LEFT);
+        float pad = 13f * s;
+        float baseY = top + rowH * 0.52f;
+        text.setTextAlign(Paint.Align.LEFT);
         text.setTypeface(Typeface.DEFAULT_BOLD);
-        text.setTextSize(ctl[0]);
+        text.setTextSize(12.5f * s);
         text.setColor(0xFFB9CCDB);
-        canvas.drawText(label, textX, by + ctl[1], text);
+        canvas.drawText(label, x + pad, baseY, text);
+        float labelW = text.measureText(label);
+        float avail = Math.max(40f * s, wdt - pad * 2 - labelW - 8f * s);
         text.setTypeface(Typeface.create(Typeface.MONOSPACE, Typeface.BOLD));
+        float vSize = 19f * s;
         text.setTextSize(vSize);
+        float vw = text.measureText(value);
+        if (vw > avail) {
+            vSize = Math.max(12.5f * s, vSize * avail / vw);
+            text.setTextSize(vSize);
+        }
+        text.setTextAlign(Paint.Align.RIGHT);
         text.setColor(0xFFF2F7FA);
-        canvas.drawText(value, textX, by + ctl[3], text);
-        // mini progress bar: the parameter's own scale, embedded
-        float barY = by + ctl[4];
-        float barX0 = bx + pad, barX1 = bx + blockW - pad;
+        canvas.drawText(value, x + wdt - pad, baseY + 2f * s, text);
+        // mini progress bar: the parameter's own scale
+        float barY = top + rowH - 8f * s;
+        float barX0 = x + pad, barX1 = x + wdt - pad;
         stroke.setStrokeCap(Paint.Cap.ROUND);
         stroke.setColor(0x2EFFFFFF);
         stroke.setStrokeWidth(3f * s);
@@ -1525,176 +1548,242 @@ public class DashView extends View {
         float f = DashMath.clamp(frac, 0f, 1f);
         if (f > 0.01f) {
             stroke.setColor(Ui.withAlpha(acc, (int) (150 + 105 * link)));
-            if (right) canvas.drawLine(barX1 - (barX1 - barX0) * f, barY, barX1, barY, stroke);
-            else canvas.drawLine(barX0, barY, barX0 + (barX1 - barX0) * f, barY, stroke);
+            canvas.drawLine(barX0, barY, barX0 + (barX1 - barX0) * f, barY, stroke);
         }
     }
 
-    private void drawSideParams(Canvas canvas, int w, int h, float s,
-                                float cx, float r, float leftX, float rightX,
-                                float bottomY, int acc) {
-        float ah = h - insetT - insetB;
-        // v2.10: card column fitted between top pills and bottom bar
-        // with a guaranteed gap — cards can never overlap (the old
-        // fixed 62s height exceeded the 0.165*ah row pitch on the
-        // user's phone and the right stack pressed into itself).
-        float[] col = DashMath.sideCardLayout(ah, s, menuSpring[0],
-                bottomY - insetT);
-        float top0 = insetT + col[0], pitch = col[1], cardH = col[2];
-        float leftW = DashMath.sideBlockWidth(cx, r, leftX, true);
-        float rightW = DashMath.sideBlockWidth(cx, r, rightX, false);
-        String unit = Util.speedUnit(mph);
-        paramBlock(canvas, leftX, top0, cardH, s, "本次里程",
-                Util.fmtKm(tripM), acc, false,
-                leftW, (float) ((tripM % 10000.0) / 10000.0));
-        paramBlock(canvas, leftX, top0 + pitch, cardH, s, "平均速度",
-                String.format(Locale.US, "%.0f %s",
-                        Util.kmhToDisplay(avgKmh, mph), unit),
-                acc, false, leftW, (float) (avgKmh / Math.max(1f, maxKmh)));
-        paramBlock(canvas, leftX, top0 + pitch * 2, cardH, s, "最高速度",
-                String.format(Locale.US, "%.0f %s",
-                        Util.kmhToDisplay(maxSpeedKmh, mph), unit),
-                acc, false, leftW,
-                (float) (maxSpeedKmh / Math.max(1f, maxKmh)));
+    /** v2.22: every datum in ONE left column — clock/style/GPS/
+     *  battery header, then 本次里程（bar = 10 km cycle, replaces
+     *  the old bottom bar) / 平均 / 最高 / 航向 / 海拔 / G 值. */
+    private void drawLeftData(Canvas canvas, float s, float[] lay, int acc) {
+        float x = lay[DashMath.PL_DATA_L];
+        float wdt = lay[DashMath.PL_DATA_R] - x;
+        float top = lay[DashMath.PL_DATA_T];
+        float colH = lay[DashMath.PL_DATA_B] - top;
+        float[] col = DashMath.dataColumnLayout(colH, s, 6);
+        float headerH = col[0], firstTop = col[1], pitch = col[2], rowH = col[3];
 
-        paramBlock(canvas, rightX, top0, cardH, s, "航向",
-                headingDeg < 0 ? "--" : String.format(Locale.CHINA,
-                        "%s %.0f°", Util.compassZh(headingDeg), headingDeg),
-                acc, true, rightW,
-                headingDeg < 0 ? 0f : headingDeg / 360f);
-        paramBlock(canvas, rightX, top0 + pitch, cardH, s, "海拔",
-                String.format(Locale.US, "%.0f m", altitudeM), acc, true,
-                rightW, DashMath.clamp(altitudeM / 1000f, 0f, 1f));
-        // G-force card: same column slot/height as the other cards
-        float gTop = top0 + pitch * 2;
-        float gCardW = Math.min(rightW, 152f * s);
-        float gCardL = rightX - gCardW;
-        float gr = Math.min(17f * s, cardH * 0.30f);
-        float gx = rightX - gr - 16f * s;
-        float gy = gTop + cardH * 0.52f;
-        oval.set(gCardL, gTop, rightX, gTop + cardH);
+        // header glass
+        oval.set(x, top, x + wdt, top + headerH);
         fill.setStyle(Paint.Style.FILL);
         fill.setShader(null);
         fill.setColor(0xB80A1220);
-        canvas.drawRoundRect(oval, 14f * s, 14f * s, fill);
+        canvas.drawRoundRect(oval, 12f * s, 12f * s, fill);
         stroke.setColor(0x2EFFFFFF);
         stroke.setStrokeWidth(Math.max(1f, s));
-        canvas.drawRoundRect(oval, 14f * s, 14f * s, stroke);
+        canvas.drawRoundRect(oval, 12f * s, 12f * s, stroke);
+        float pad = 13f * s;
+        text.setTextAlign(Paint.Align.LEFT);
+        text.setTypeface(Typeface.DEFAULT_BOLD);
+        text.setTextSize(19f * s);
+        text.setColor(0xFFF2F7FA);
+        canvas.drawText(clockText, x + pad, top + 24f * s, text);
+        if (batteryPct >= 0) {
+            String bat = "电量 " + batteryPct + "%" + (charging ? " · 充电中" : "");
+            text.setTextSize(12.5f * s);
+            text.setTextAlign(Paint.Align.RIGHT);
+            text.setColor(batteryPct <= 20 ? 0xFFFF5252 : 0xFFD6E9FF);
+            canvas.drawText(bat, x + wdt - pad, top + 23f * s, text);
+        }
+        text.setTextAlign(Paint.Align.LEFT);
+        text.setTextSize(12.5f * s);
+        text.setColor(acc);
+        String styleTxt = DashMath.STYLE_NAMES[DashMath.clampStyle(style)];
+        canvas.drawText(styleTxt, x + pad, top + 44f * s, text);
+        float styleW = text.measureText(styleTxt);
+        // GPS status right of the style name, abbreviated +
+        // shrunk to fit (dot colour carries 已定位/定位弱）
+        String shortGps = gpsText.replace("已定位 ", "")
+                .replace("定位弱 ", "弱 ");
+        text.setTextSize(11.5f * s);
+        float gpsAvail = wdt - pad * 2 - styleW - 22f * s;
+        float gw = text.measureText(shortGps);
+        if (gw > gpsAvail && gw > 0)
+            text.setTextSize(Math.max(9.5f * s, 11.5f * s * gpsAvail / gw));
+        text.setTextAlign(Paint.Align.RIGHT);
+        text.setColor(0xD9FFFFFF);
+        canvas.drawText(shortGps, x + wdt - pad, top + 44f * s, text);
+        fill.setColor(gpsReady ? 0xFF22E6A8 : 0xFFFFB020);
+        canvas.drawCircle(x + wdt - pad - text.measureText(shortGps) - 9f * s,
+                top + 40f * s, 4f * s, fill);
+
+        String unit = Util.speedUnit(mph);
+        float y = top + firstTop;
+        dataRow(canvas, x, y, wdt, rowH, s, "本次里程",
+                Util.fmtKm(tripM), acc, DashMath.tripBarFrac(tripM));
+        dataRow(canvas, x, y + pitch, wdt, rowH, s, "平均速度",
+                String.format(Locale.US, "%.0f %s",
+                        Util.kmhToDisplay(avgKmh, mph), unit),
+                acc, (float) (avgKmh / Math.max(1f, maxKmh)));
+        dataRow(canvas, x, y + pitch * 2, wdt, rowH, s, "最高速度",
+                String.format(Locale.US, "%.0f %s",
+                        Util.kmhToDisplay(maxSpeedKmh, mph), unit),
+                acc, (float) (maxSpeedKmh / Math.max(1f, maxKmh)));
+        dataRow(canvas, x, y + pitch * 3, wdt, rowH, s, "航向",
+                headingDeg < 0 ? "--" : String.format(Locale.CHINA,
+                        "%s %.0f°", Util.compassZh(headingDeg), headingDeg),
+                acc, headingDeg < 0 ? 0f : headingDeg / 360f);
+        dataRow(canvas, x, y + pitch * 4, wdt, rowH, s, "海拔",
+                String.format(Locale.US, "%.0f m", altitudeM), acc,
+                DashMath.clamp(altitudeM / 1000f, 0f, 1f));
+        // G row with the lean/accel dot gauge at the right
+        float gTop = y + pitch * 5;
+        dataRow(canvas, x, gTop, wdt, rowH, s, "G 值",
+                String.format(Locale.US, "%.2f", gForce), acc,
+                DashMath.clamp(gForce / 1.2f, 0f, 1f));
+        float gr = Math.min(13f * s, rowH * 0.30f);
+        float gx = x + wdt - gr - 70f * s;
+        float gy = gTop + rowH * 0.44f;
         stroke.setColor(0x44FFFFFF);
-        stroke.setStrokeWidth(1.5f * s);
+        stroke.setStrokeWidth(1.4f * s);
         canvas.drawCircle(gx, gy, gr, stroke);
         canvas.drawLine(gx - gr, gy, gx + gr, gy, stroke);
         canvas.drawLine(gx, gy - gr, gx, gy + gr, stroke);
-        float dotX = gx + DashMath.clamp(leanSpring[0] / 60f, -1f, 1f)
-                * gr * 0.8f;
-        float dotY = gy + DashMath.clamp(accel / 20f, -1f, 1f)
-                * gr * 0.8f;
+        float dotX = gx + DashMath.clamp(leanSpring[0] / 60f, -1f, 1f) * gr * 0.8f;
+        float dotY = gy + DashMath.clamp(accel / 20f, -1f, 1f) * gr * 0.8f;
         fill.setColor(acc);
-        canvas.drawCircle(dotX, dotY, 5f * s, fill);
-        float[] gctl = DashMath.cardTextLayout(cardH, s);
-        text.setTextAlign(Paint.Align.LEFT);
+        canvas.drawCircle(dotX, dotY, 4.2f * s, fill);
+    }
+
+    // ================= v2.22 right curve panel =================
+    /** Three stacked live curves （速度 / 倾角 / 加速度）, last
+     *  60 s, current + peak labelled, style-accent colours.
+     *  Real sampled values (demo profile in demo mode); parked
+     *  they rest flat. */
+    private void drawCurvePanel(Canvas canvas, float s, float[] lay, int acc) {
+        float x = lay[DashMath.PL_CURVE_L];
+        float wdt = lay[DashMath.PL_CURVE_R] - x;
+        float top = lay[DashMath.PL_CURVE_T];
+        float colH = lay[DashMath.PL_CURVE_B] - top;
+        float gap = 8f * s;
+        float chartH = (colH - gap * 2) / 3f;
+        String unit = Util.speedUnit(mph);
+        drawCurve(canvas, x, top, wdt, chartH, s, "速度曲线",
+                String.format(Locale.US, "%.0f %s",
+                        Util.kmhToDisplay(speedSpring[0], mph), unit),
+                String.format(Locale.US, "峰 %.0f",
+                        Util.kmhToDisplay(speedCurve.peak(), mph)),
+                speedCurve, 0f, Math.max(60f, maxKmh), acc, true);
+        float leanNow = leanValid ? leanSpring[0] : 0f;
+        drawCurve(canvas, x, top + chartH + gap, wdt, chartH, s, "倾角曲线",
+                !leanValid ? "--" : String.format(Locale.US, "%s%.0f°",
+                        leanNow > 0.5f ? "右" : leanNow < -0.5f ? "左" : "",
+                        Math.abs(leanNow)),
+                String.format(Locale.US, "峰 %.0f°", leanCurve.peakAbs()),
+                leanCurve, -45f, 45f, 0xFF35B6FF, false);
+        drawCurve(canvas, x, top + (chartH + gap) * 2, wdt, chartH, s,
+                "加速度",
+                DashMath.fmtAccelKmhS(accel).replace(" km/h/s", ""),
+                String.format(Locale.US, "峰 %.0f", accelCurve.peakAbs()),
+                accelCurve, -15f, 15f,
+                accel < -0.8f ? 0xFFFF5252 : 0xFFFFB020, false);
+    }
+
+    private void drawCurve(Canvas canvas, float x, float top, float wdt,
+                           float chartH, float s, String title,
+                           String current, String peak,
+                           DashMath.CurveBuffer buf, float lo, float hi,
+                           int color, boolean fillUnder) {
+        oval.set(x, top, x + wdt, top + chartH);
+        fill.setStyle(Paint.Style.FILL);
+        fill.setShader(null);
+        fill.setColor(0xA60A1220);
+        canvas.drawRoundRect(oval, 12f * s, 12f * s, fill);
+        stroke.setColor(0x2EFFFFFF);
+        stroke.setStrokeWidth(Math.max(1f, s));
+        canvas.drawRoundRect(oval, 12f * s, 12f * s, stroke);
+
+        float pad = 11f * s;
         text.setTypeface(Typeface.DEFAULT_BOLD);
-        text.setTextSize(gctl[0]);
+        text.setTextSize(12f * s);
+        text.setTextAlign(Paint.Align.LEFT);
         text.setColor(0xFFB9CCDB);
-        canvas.drawText("G 值", gCardL + 14f * s, gTop + gctl[1], text);
-        text.setTypeface(Typeface.create(Typeface.MONOSPACE,
-                Typeface.BOLD));
-        text.setTextSize(Math.min(gctl[2], 20f * s));
-        text.setColor(0xFFF2F7FA);
-        canvas.drawText(String.format(Locale.US, "%.2f", gForce),
-                gCardL + 14f * s, gTop + gctl[3], text);
-    }
-
-    private void drawBottomBar(Canvas canvas, int w, int h, float s,
-                               float cx, float r, float leftX, float y, int acc) {
-        float x0 = cx - r * 1.28f, x1 = cx + r * 1.28f;
-        // glass backing strip for readability over moon/particles
-        oval.set(x0 - 14f * s, y - 15f * s, x1 + 14f * s, y + 15f * s);
-        fill.setStyle(Paint.Style.FILL);
-        fill.setShader(null);
-        fill.setColor(0x730A1220);
-        canvas.drawRoundRect(oval, 15f * s, 15f * s, fill);
-        float link = style == DashMath.STYLE_SPEED ? intensity
-                : DashMath.glowStrength(speedSpring[0], maxKmh) * 0.6f;
-        stroke.setStrokeCap(Paint.Cap.ROUND);
-        stroke.setColor(0x40FFFFFF);
-        stroke.setStrokeWidth((5f + 3f * link) * s);
-        canvas.drawLine(x0, y, x1, y, stroke);
-        // v2.21: this bar is 本次里程 progress within its current
-        // 10 km cycle (3.39 km -> ~34% filled, wraps every 10 km).
-        // The 总里程 pill that rode on it is gone (user: it blocked
-        // the bar) — odometer data stays in records/settings and on
-        // the map page; the bar now shows end labels + 2 km ticks so
-        // it explains itself without covering the fill.
-        float frac = DashMath.tripBarFrac(tripM);
-        stroke.setColor(acc);
-        if (frac > 0.003f) canvas.drawLine(x0, y, x0 + (x1 - x0) * frac, y, stroke);
-        stroke.setColor(0x66FFFFFF);
-        stroke.setStrokeWidth(Math.max(1f, 1.4f * s));
-        for (int i = 1; i < 5; i++) {
-            float tx = x0 + (x1 - x0) * i / 5f;
-            canvas.drawLine(tx, y - 5f * s, tx, y + 5f * s, stroke);
-        }
-        text.setTypeface(Typeface.DEFAULT_BOLD);
-        text.setTextSize(11.5f * s);
-        text.setColor(0xB3FFFFFF);
+        canvas.drawText(title, x + pad, top + 18f * s, text);
         text.setTextAlign(Paint.Align.RIGHT);
-        canvas.drawText("本次", x0 - 10f * s, y + 4f * s, text);
-        text.setTextAlign(Paint.Align.LEFT);
-        canvas.drawText("10km", x1 + 10f * s, y + 4f * s, text);
-        if (recState != 0) {
-            text.setTextAlign(Paint.Align.LEFT);
-            text.setTypeface(Typeface.DEFAULT_BOLD);
-            text.setTextSize(13f * s);
-            float rw = text.measureText(recText);
-            float px = leftX, py = y + 5f * s;
-            oval.set(px - 6f * s, py - 19f * s, px + rw + 26f * s, py + 7f * s);
-            fill.setColor(0xB30A1220);
-            canvas.drawRoundRect(oval, 13f * s, 13f * s, fill);
-            fill.setColor(recState == 1 ? 0xFFFF5252 : 0xFFFFB020);
-            canvas.drawCircle(px + 8f * s, py - 6f * s, 5.5f * s, fill);
-            text.setColor(0xEEFFFFFF);
-            canvas.drawText(recText, px + 20f * s, py, text);
+        text.setColor(color);
+        text.setTextSize(13.5f * s);
+        canvas.drawText(current, x + wdt - pad, top + 18f * s, text);
+        float curW = text.measureText(current);
+        text.setTextSize(10.5f * s);
+        text.setColor(0x99FFFFFF);
+        canvas.drawText(peak, x + wdt - pad - curW - 8f * s,
+                top + 18f * s, text);
+
+        float plotL = x + pad, plotR = x + wdt - pad;
+        float plotT = top + 26f * s, plotB = top + chartH - 10f * s;
+        // grid: quarter lines + emphasised zero/baseline
+        stroke.setStrokeCap(Paint.Cap.ROUND);
+        for (int i = 0; i <= 4; i++) {
+            float gy = plotT + (plotB - plotT) * i / 4f;
+            float v = hi - (hi - lo) * i / 4f;
+            boolean zero = Math.abs(v) < (hi - lo) * 0.01f;
+            stroke.setColor(zero ? 0x55FFFFFF : 0x1CFFFFFF);
+            stroke.setStrokeWidth((zero ? 1.4f : 1f) * s);
+            canvas.drawLine(plotL, gy, plotR, gy, stroke);
         }
+        int n = buf.count();
+        if (n < 2) {
+            // no samples yet: flat baseline, never a torn line
+            float gy = plotB - DashMath.curveNorm(0f, lo, hi) * (plotB - plotT);
+            stroke.setColor(Ui.withAlpha(color, 160));
+            stroke.setStrokeWidth(1.8f * s);
+            canvas.drawLine(plotL, gy, plotR, gy, stroke);
+            return;
+        }
+        // x maps the full 60 s window; early on the line grows
+        // from the right edge (newest sample pinned right)
+        path.reset();
+        float lastX = plotR, lastY = plotB;
+        for (int i = 0; i < n; i++) {
+            float fx = 1f - (n - 1 - i) / (float) (buf.capacity() - 1);
+            float px = plotL + fx * (plotR - plotL);
+            float py = plotB - DashMath.curveNorm(buf.get(i), lo, hi)
+                    * (plotB - plotT);
+            if (i == 0) path.moveTo(px, py); else path.lineTo(px, py);
+            lastX = px; lastY = py;
+        }
+        if (fillUnder) {
+            Path area = new Path(path);
+            area.lineTo(lastX, plotB);
+            area.lineTo(plotL + (1f - (n - 1) / (float) (buf.capacity() - 1))
+                    * (plotR - plotL), plotB);
+            area.close();
+            fill.setColor(Ui.withAlpha(color, 42));
+            canvas.drawPath(area, fill);
+        }
+        stroke.setStyle(Paint.Style.STROKE);
+        stroke.setStrokeJoin(Paint.Join.ROUND);
+        stroke.setShadowLayer(6f * s, 0f, 0f, Ui.withAlpha(color, 170));
+        stroke.setColor(color);
+        stroke.setStrokeWidth(2f * s);
+        canvas.drawPath(path, stroke);
+        stroke.setShadowLayer(0f, 0f, 0f, 0);
+        fill.setColor(0xFFFFFFFF);
+        canvas.drawCircle(lastX, lastY, 3.2f * s, fill);
+        fill.setColor(color);
+        canvas.drawCircle(lastX, lastY, 2f * s, fill);
     }
 
-    private void drawTopBar(Canvas canvas, int w, float s, int acc) {
-        float y = insetT + 30f * s;
-        // clock pill (left)
-        text.setTypeface(Typeface.DEFAULT_BOLD);
-        text.setTextSize(16f * s);
-        float cw = text.measureText(clockText);
-        float lx = insetL + 20f * s;
-        oval.set(lx - 10f * s, y - 20f * s, lx + cw + 10f * s, y + 8f * s);
-        fill.setStyle(Paint.Style.FILL);
-        fill.setShader(null);
-        fill.setColor(0xB80A1220);
-        canvas.drawRoundRect(oval, 14f * s, 14f * s, fill);
-        text.setTextAlign(Paint.Align.LEFT);
-        text.setColor(0xFFF2F7FA);
-        canvas.drawText(clockText, lx, y, text);
-        // style pill under clock
-        pillText(canvas, DashMath.STYLE_NAMES[DashMath.clampStyle(style)] + "风格",
-                lx + cw / 2f, y + 30f * s, s, acc, true);
-        // GPS pill (right)
+    /** Recording pill centred under the dial (the bottom bar is
+     *  gone; this spot is free and clear of the legend). */
+    private void drawRecPill(Canvas canvas, int h, float s, float cx) {
+        if (recState == 0) return;
         text.setTypeface(Typeface.DEFAULT_BOLD);
         text.setTextSize(13f * s);
-        float gw = text.measureText(gpsText);
-        float rx = w - insetR - 20f * s;
-        oval.set(rx - gw - 34f * s, y - 20f * s, rx + 10f * s, y + 8f * s);
-        fill.setColor(0xB80A1220);
-        canvas.drawRoundRect(oval, 14f * s, 14f * s, fill);
-        fill.setColor(gpsReady ? 0xFF22E6A8 : 0xFFFFB020);
-        canvas.drawCircle(rx - gw - 18f * s, y - 6f * s, 5f * s, fill);
-        text.setTextAlign(Paint.Align.RIGHT);
+        float rw = text.measureText(recText);
+        float py = h - insetB - 16f * s;
+        oval.set(cx - rw / 2f - 22f * s, py - 17f * s,
+                cx + rw / 2f + 14f * s, py + 9f * s);
+        fill.setStyle(Paint.Style.FILL);
+        fill.setShader(null);
+        fill.setColor(0xB30A1220);
+        canvas.drawRoundRect(oval, 13f * s, 13f * s, fill);
+        fill.setColor(recState == 1 ? 0xFFFF5252 : 0xFFFFB020);
+        canvas.drawCircle(cx - rw / 2f - 8f * s, py - 4f * s, 5f * s, fill);
+        text.setTextAlign(Paint.Align.LEFT);
         text.setColor(0xEEFFFFFF);
-        canvas.drawText(gpsText, rx, y, text);
-        // battery pill under the GPS pill
-        if (batteryPct >= 0) {
-            String bat = "电量 " + batteryPct + "%" + (charging ? " · 充电中" : "");
-            pillText(canvas, bat, rx - 52f * s, y + 30f * s, s,
-                    batteryPct <= 20 ? 0xFFFF5252 : 0xFFD6E9FF, true);
-        }
+        canvas.drawText(recText, cx - rw / 2f + 2f * s, py, text);
     }
+
 
 }
