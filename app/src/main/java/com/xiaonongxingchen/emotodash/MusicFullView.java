@@ -219,9 +219,9 @@ public class MusicFullView extends View {
         if (rectTunnel)
             MusicFx.drawRectTunnel(cv, stroke, w, h, tunnelPhase,
                     s, waveColor, alpha, waveAmp);
-        // v2.30 edge wave behind content:贴边但不挡 — buttons
-        // and text draw over it, thickness capped by screen
-        drawEdgeWave(cv, w, h, s, alpha);
+        // v2.35 edge wave drawn LAST (over content, translucent):
+        // behind content it was压住/显示不全; band is thinner
+        // than the content inset so text/buttons stay clear
 
         // v2.29 shared layout: pad/leftW/artCx/rx/titleMaxW
         // (titleMaxW keeps long titles off the volume- button)
@@ -447,6 +447,7 @@ public class MusicFullView extends View {
                 18f * s, 36f * s, a(Ui.TEXT, alpha), true,
                 Paint.Align.CENTER);
 
+        drawEdgeWave(cv, w, h, s, alpha); // v2.35 over content
     }
 
     /** Border effects, unmistakable: OCEAN = filled translucent

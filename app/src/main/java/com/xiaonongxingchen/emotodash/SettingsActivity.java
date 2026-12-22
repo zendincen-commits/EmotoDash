@@ -661,7 +661,7 @@ public class SettingsActivity extends Activity {
                 on -> Prefs.setMusicRectTunnel(this, on)));
         card.addView(Ui.divider(this));
         card.addView(segmentedRow("音乐边框特效",
-                "海浪（默认）：半透明波浪一层层叠在边缘，层距渐小、颜色渐淡；山丘：单条细线，基线在屏幕外、只有波峰探进来；或关",
+                "海浪（默认）：半透明波浪一层层叠在边缘，层距渐小、颜色渐淡；山丘：多层山峰层叠起伏，基线贴边、四周完整可见；或关",
                 new String[]{"海浪", "山丘", "关"},
                 Prefs.musicBorderEffect(this) == 4 ? 2
                         : Prefs.musicBorderEffect(this),

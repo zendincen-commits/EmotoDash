@@ -1,28 +1,52 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!-- v2.35 adaptive foreground: moon + speed ring + needle,
+     all inside the 66dp safe zone. Matches icon_gen.py PNGs. -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="108dp" android:height="108dp"
     android:viewportWidth="108" android:viewportHeight="108">
-    <!-- speedometer arc -->
-    <path
-        android:pathData="M22,78 A36,36 0 1,1 86,78"
-        android:strokeWidth="7"
-        android:strokeColor="#22E6A8"
-        android:strokeLineCap="round"
-        android:fillColor="#00000000" />
-    <!-- red zone -->
-    <path
-        android:pathData="M74,34 A36,36 0 0,1 86,78"
-        android:strokeWidth="7"
-        android:strokeColor="#FF5252"
-        android:strokeLineCap="round"
-        android:fillColor="#00000000" />
-    <!-- needle -->
-    <path
-        android:pathData="M54,66 L76,40"
-        android:strokeWidth="5"
-        android:strokeColor="#FFFFFF"
-        android:strokeLineCap="round" />
-    <path
-        android:pathData="M54,60 m-6,0 a6,6 0 1,0 12,0 a6,6 0 1,0 -12,0"
-        android:fillColor="#22E6A8" />
+    <path android:pathData="M24,26 m-0.9,0 a0.9,0.9 0 1,0 1.8,0 a0.9,0.9 0 1,0 -1.8,0" android:fillColor="#C8E6F5"/>
+    <path android:pathData="M84,22 m-0.8,0 a0.8,0.8 0 1,0 1.6,0 a0.8,0.8 0 1,0 -1.6,0" android:fillColor="#C8E6F5"/>
+    <path android:pathData="M90,74 m-0.9,0 a0.9,0.9 0 1,0 1.8,0 a0.9,0.9 0 1,0 -1.8,0" android:fillColor="#C8E6F5"/>
+    <path android:pathData="M20,84 m-0.8,0 a0.8,0.8 0 1,0 1.6,0 a0.8,0.8 0 1,0 -1.6,0" android:fillColor="#C8E6F5"/>
+    <path android:pathData="M70,14 m-0.7,0 a0.7,0.7 0 1,0 1.4,0 a0.7,0.7 0 1,0 -1.4,0" android:fillColor="#C8E6F5"/>
+    <path android:pathData="M14,48 m-0.7,0 a0.7,0.7 0 1,0 1.4,0 a0.7,0.7 0 1,0 -1.4,0" android:fillColor="#C8E6F5"/>
+    <!-- moon -->
+    <path android:pathData="M54,37 m-17,0 a17,17 0 1,0 34,0 a17,17 0 1,0 -34,0"
+        android:fillColor="#E2ECF2"/>
+    <path android:pathData="M58,37.5 A17,17 0 0,1 58,70.5 A21,21 0 0,0 58,37.5 Z"
+        android:fillColor="#94A8BA"/>
+    <path android:pathData="M47,49 m-3.4,0 a3.4,3.4 0 1,0 6.8,0 a3.4,3.4 0 1,0 -6.8,0"
+        android:fillColor="#B2C4D2"/>
+    <path android:pathData="M57,60.5 m-2.6,0 a2.6,2.6 0 1,0 5.2,0 a2.6,2.6 0 1,0 -5.2,0"
+        android:fillColor="#A8BCCB"/>
+    <!-- speed ring track + value arc + amber zone -->
+    <path android:pathData="M33.5,74.5 A29,29 0 1,1 74.5,74.5"
+        android:strokeWidth="5.6" android:strokeColor="#33FFFFFF"
+        android:fillColor="#00000000"/>
+    <path android:pathData="M33.5,74.5 A29,29 0 1,1 82.4,48"
+        android:strokeWidth="5.6" android:strokeColor="#22E6A8"
+        android:fillColor="#00000000"/>
+    <path android:pathData="M82.4,48 A29,29 0 0,1 74.5,74.5"
+        android:strokeWidth="5.6" android:strokeColor="#FFB042"
+        android:fillColor="#00000000"/>
+    <path android:pathData="M30.7,77.3 L28.2,79.8" android:strokeWidth="1.6" android:strokeColor="#DFF0F8" android:strokeLineCap="round"/>
+    <path android:pathData="M23.5,66.6 L21.7,67.4" android:strokeWidth="1.1" android:strokeColor="#8FB4C8" android:strokeLineCap="round"/>
+    <path android:pathData="M21.0,54.0 L19.0,54.0" android:strokeWidth="1.1" android:strokeColor="#8FB4C8" android:strokeLineCap="round"/>
+    <path android:pathData="M23.5,41.4 L20.3,40.0" android:strokeWidth="1.6" android:strokeColor="#DFF0F8" android:strokeLineCap="round"/>
+    <path android:pathData="M30.7,30.7 L29.3,29.3" android:strokeWidth="1.1" android:strokeColor="#8FB4C8" android:strokeLineCap="round"/>
+    <path android:pathData="M41.4,23.5 L40.6,21.7" android:strokeWidth="1.1" android:strokeColor="#8FB4C8" android:strokeLineCap="round"/>
+    <path android:pathData="M54.0,21.0 L54.0,17.5" android:strokeWidth="1.6" android:strokeColor="#DFF0F8" android:strokeLineCap="round"/>
+    <path android:pathData="M66.6,23.5 L67.4,21.7" android:strokeWidth="1.1" android:strokeColor="#8FB4C8" android:strokeLineCap="round"/>
+    <path android:pathData="M77.3,30.7 L78.7,29.3" android:strokeWidth="1.1" android:strokeColor="#8FB4C8" android:strokeLineCap="round"/>
+    <path android:pathData="M84.5,41.4 L87.7,40.0" android:strokeWidth="1.6" android:strokeColor="#DFF0F8" android:strokeLineCap="round"/>
+    <path android:pathData="M87.0,54.0 L89.0,54.0" android:strokeWidth="1.1" android:strokeColor="#8FB4C8" android:strokeLineCap="round"/>
+    <path android:pathData="M84.5,66.6 L86.3,67.4" android:strokeWidth="1.1" android:strokeColor="#8FB4C8" android:strokeLineCap="round"/>
+    <path android:pathData="M77.3,77.3 L79.8,79.8" android:strokeWidth="1.6" android:strokeColor="#DFF0F8" android:strokeLineCap="round"/>
+    <!-- needle + hub -->
+    <path android:pathData="M54,54 L80.4,48.4"
+        android:strokeWidth="3.2" android:strokeColor="#FFFFFF"
+        android:strokeLineCap="round"/>
+    <path android:pathData="M54,54 m-4.2,0 a4.2,4.2 0 1,0 8.4,0 a4.2,4.2 0 1,0 -8.4,0"
+        android:fillColor="#22E6A8" android:strokeWidth="1.4"
+        android:strokeColor="#FFFFFF"/>
 </vector>

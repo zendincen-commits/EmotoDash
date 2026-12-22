@@ -618,12 +618,31 @@ public class MusicStateTest {
         }
         ok(Math.abs(meanL - meanR) / 50.0 < 0.12,
                 "hill undulates evenly across the bar");
-        // v2.28 hill baseline OFF-screen, ocean crest inside
-        ok(MusicState.HILL_EDGE_INSET_S < 0
-                && MusicState.HILL_EDGE_INSET_S >= -20f
+        // v2.35 hill baseline ON the edge (off-screen baseline
+        // hid the median crest: 显示不全), ocean crest inside
+        ok(MusicState.HILL_EDGE_INSET_S >= 0f
+                && MusicState.HILL_EDGE_INSET_S <= 4f
                 && MusicState.OCEAN_EDGE_INSET_S > 0
                 && MusicState.OCEAN_EDGE_INSET_S <= 14f,
-                "hill baseline off-screen, ocean stacked inside");
+                "hill baseline on edge, ocean stacked inside");
+        // v2.35 mound ring always visibly inside the edge:
+        // height floor at every perimeter point, any amp/time
+        float minH = 9f;
+        for (int i = 0; i <= 400; i++)
+            for (float ampV : new float[]{0f, 0.5f, 1f})
+                minH = Math.min(minH,
+                        MusicState.perimeterHillHeight(
+                                i / 400f, 1.3f, ampV));
+        ok(minH >= 0.35f, "hill ring floor visible: " + minH);
+        ok(MusicState.hillBorderHeight01(0f) >= 0.35f
+                && MusicState.hillBorderHeight01(1f) == 1f
+                && MusicState.hillBorderHeight01(-2f)
+                        == MusicState.hillBorderHeight01(0f),
+                "hill border height floor mapping");
+        // typical crest well inside screen: band 8.5% of 930
+        float band = MusicState.hillBandMaxPx(930, 2.58f, 1.59f);
+        ok(band * minH > 930 * 0.025f && band <= 930 * 0.085f,
+                "hill band full but inset-safe: " + band);
         // dense fine hills: many crests around the perimeter
         int crests = 0;
         float prevH = MusicState.perimeterHillHeight(0f, 2f, 1f);
@@ -962,23 +981,24 @@ public class MusicStateTest {
             if (d < bestD) bestD = d;
         }
         ok(bestD < 16f * hs, "ocean wave reaches corner: " + bestD);
-        ok(MusicState.HILL_BOTTOM_BOOST > 1.1f
-                && MusicState.hillBorderFillAlpha(3) <= 0.32f
-                && MusicState.hillBorderFillAlpha(0) <= 0.18f
-                && MusicState.oceanFillAlpha(0) >= 0.3f,
-                "v2.32 hill fill fainter, less occlusion");
+        ok(MusicState.HILL_BOTTOM_BOOST > 1.05f
+                && MusicState.hillBorderFillAlpha(3) >= 0.36f
+                && MusicState.hillBorderFillAlpha(0) >= 0.22f
+                && MusicState.hillBorderFillAlpha(3) <= 0.45f
+                && MusicState.oceanFillAlpha(0) >= 0.34f,
+                "v2.35 hill/ocean fill visible, still translucent");
 
-        ok(MusicState.hillBandMaxPx(930, 2.58f, 2f) <= 930 * 0.060f + 0.01f
-                && MusicState.hillBandMaxPx(600, 1.67f, 2f) <= 600 * 0.060f + 0.01f
+        ok(MusicState.hillBandMaxPx(930, 2.58f, 2f) <= 930 * 0.085f + 0.01f
+                && MusicState.hillBandMaxPx(600, 1.67f, 2f) <= 600 * 0.085f + 0.01f
                 && MusicState.hillBandMaxPx(930, 2.58f, 0.35f)
                         < MusicState.hillBandMaxPx(930, 2.58f, 1.59f),
                 "hill band capped by screen height");
-        ok(MusicState.cornerTaper(0, 0, 2048, 930) < 0.35f
+        ok(MusicState.cornerTaper(0, 0, 2048, 930) >= 0.60f
                 && MusicState.cornerTaper(1024, 0, 2048, 930) > 0.95f
-                && MusicState.cornerTaper(2048, 930, 2048, 930) < 0.35f
+                && MusicState.cornerTaper(2048, 930, 2048, 930) >= 0.60f
                 && MusicState.cornerTaper(120, 60, 2048, 930)
                         < MusicState.cornerTaper(600, 60, 2048, 930),
-                "corners taper thin, edge centres full");
+                "v2.35 corners stay visible, edge centres full");
 
         // ---- v2.31 music rect tunnel rate ----
         float paused = MusicState.musicTunnelRate(false, 0f, 1.59f);

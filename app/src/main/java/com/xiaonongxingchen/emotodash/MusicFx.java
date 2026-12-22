@@ -236,7 +236,7 @@ public final class MusicFx {
             float s, int waveColor, float alpha, boolean perimeter,
             float sensScale) {
         float hillMax = MusicState.hillBandMaxPx(h, s, sensScale); // v2.30 cap by screen height
-        float glow = 0.35f + 0.65f * amp;
+        float glow = 0.60f + 0.40f * amp; // v2.35 visible paused too
         fill.setStyle(Paint.Style.FILL);
         fill.setShader(null);
         if (!perimeter) {
@@ -251,8 +251,9 @@ public final class MusicFx {
                 for (int i = 0; i <= n; i++) {
                     float x01 = i / (float) n;
                     float x = w * x01;
-                    float y = baseY - MusicState.hillHeight(x01, 1f,
-                            tSec - lay[3], amp, sensScale)
+                    float y = baseY - MusicState.hillBorderHeight01(
+                            MusicState.hillHeight(x01, 1f,
+                            tSec - lay[3], amp, sensScale))
                             * hillMax * lay[0];
                     pts[i] = new float[]{x, y};
                     mound.lineTo(x, y);
@@ -272,7 +273,7 @@ public final class MusicFx {
         float inset = MusicState.HILL_EDGE_INSET_S * s;
         float cornerR = MusicState.HILL_CORNER_R_S * s; // v2.30 corners hug edge
         int n = 460;
-        float[][] crest = null;
+        float[][][] crests = new float[MusicState.HILL_LAYERS][][];
         for (int li = 0; li < MusicState.HILL_LAYERS; li++) {
             float[] lay = MusicState.hillLayerParams(li);
             float[][] pts = new float[n + 1][];
@@ -302,10 +303,14 @@ public final class MusicFx {
             fill.setColor(a(waveColor, alpha
                     * MusicState.hillBorderFillAlpha(li) * glow));
             cv.drawPath(mound, fill);
-            if (li == 0) crest = pts;
+            crests[li] = pts;
         }
-        drawHillCrest(cv, stroke, crest, s, waveColor,
-                alpha * glow, true);
+        // v2.35 crest on EVERY layer (fainter in front) so the
+        // layered mounds read complete all the way round
+        for (int li = MusicState.HILL_LAYERS - 1; li >= 0; li--)
+            drawHillCrest(cv, stroke, crests[li], s, waveColor,
+                    alpha * glow * (li == 0 ? 1f
+                            : 0.55f - 0.1f * li), true);
         // v2.30 bottom strip reinforcement: the bottom mounds
         // read faint against the dark page, so redraw the
         // bottom edge once more at boosted alpha
@@ -317,8 +322,9 @@ public final class MusicFx {
             mound.moveTo(0, baseY);
             for (int i = 0; i <= bn; i++) {
                 float x01 = i / (float) bn;
-                float y = baseY - MusicState.hillHeight(x01, 1f,
-                        tSec - lay[3], amp, sensScale)
+                float y = baseY - MusicState.hillBorderHeight01(
+                        MusicState.hillHeight(x01, 1f,
+                        tSec - lay[3], amp, sensScale))
                         * hillMax * lay[0];
                 mound.lineTo(w * x01, y);
             }
@@ -368,7 +374,7 @@ public final class MusicFx {
             Paint stroke, int w, int h, float tSec, float amp,
             float s, int waveColor, float alpha, boolean perimeter,
             float sensScale) {
-        float glow = 0.3f + 0.7f * amp;
+        float glow = 0.58f + 0.42f * amp; // v2.35
         if (!perimeter) {
             drawOceanBottom(cv, fill, stroke, 0f, w, h, tSec, amp,
                     s, waveColor, alpha, sensScale);
@@ -382,8 +388,8 @@ public final class MusicFx {
                     + lp[0] * 13f) * s;
             float cornerR = Math.max(18f * s,
                     MusicState.OCEAN_CORNER_R_S * s - inset * 0.3f); // v2.30
-            float ampPx = Math.min((7f + 8f * sensScale) * s * lp[1],
-                    h * 0.045f); // v2.30 cap by screen height
+            float ampPx = Math.min((9f + 9f * sensScale) * s * lp[1],
+                    h * 0.060f); // v2.35 fuller bands, still inset-safe
             int col = MusicState.waveLayerColor(waveColor, layer);
             float[][] crest = new float[n + 1][];
             Path band = new Path();
@@ -449,7 +455,7 @@ public final class MusicFx {
             Paint stroke, float left, float right, float bottomY,
             float tSec, float amp, float s, int waveColor,
             float alpha, float sensScale) {
-        float glow = 0.3f + 0.7f * amp;
+        float glow = 0.58f + 0.42f * amp; // v2.35
         int n = 200;
         for (int layer = 0; layer < MusicState.WAVE_LAYERS; layer++) {
             float[] lp = MusicState.waveLayerParams(layer);

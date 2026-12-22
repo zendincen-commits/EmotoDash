@@ -1427,7 +1427,7 @@ public final class MusicState {
      *  layer fainter — the video's layered-mound look. */
     public static float oceanFillAlpha(int layer) {
         int l = layer < 0 ? 0 : Math.min(layer, WAVE_LAYERS - 1);
-        return new float[]{0.33f, 0.26f, 0.20f, 0.14f}[l]; // v2.30 bottom/edge stronger
+        return new float[]{0.38f, 0.30f, 0.23f, 0.16f}[l]; // v2.35 fuller, still translucent
     }
 
     /** Gradient alpha along one wave line (v2.23): brightness
@@ -1484,11 +1484,14 @@ public final class MusicState {
      *  outermost crest starts just inside, layers stack inward.
      *  v2.29: the hill border is no longer a single line — it
      *  uses the SAME layered filled mounds as the hill progress
-     *  bar (hillLayerParams), all sharing the off-screen
-     *  baseline: tallest/faintest behind, shorter/stronger in
-     *  front. Ocean stays distinct: filled bands inset from
+     *  bar (hillLayerParams): tallest/faintest behind,
+     *  shorter/stronger in front. v2.35: baseline ON the
+     *  screen edge (was 14s off-screen: median crest never
+     *  entered the screen, 显示不全） + height floor + fuller
+     *  alpha; drawn over content, translucent, band thinner
+     *  than the content inset so nothing is covered. Ocean stays distinct: filled bands inset from
      *  the edge, crests rolling inward, paler inward. */
-    public static final float HILL_EDGE_INSET_S = -14f;
+    public static final float HILL_EDGE_INSET_S = 0f; // v2.35 baseline ON the edge
     // v2.30: ocean crest starts almost ON the edge and both
     // borders use a tight corner radius so the wave reaches
     // into the four screen corners with no empty gap
@@ -1498,7 +1501,7 @@ public final class MusicState {
     public static final float OCEAN_CORNER_R_S = 30f;
     /** Extra alpha multiplier for the bottom hill strip so
      *  the bottom edge reads as strong as the other three. */
-    public static final float HILL_BOTTOM_BOOST = 1.25f; // v2.32 gentler
+    public static final float HILL_BOTTOM_BOOST = 1.15f; // v2.35 base already visible
 
     /** v2.30 hill band thickness cap: scaled by sensitivity
      *  but never more than 8.5% of screen height, so the
@@ -1506,7 +1509,7 @@ public final class MusicState {
      *  on any screen size （贴边但不挡）. */
     public static float hillBandMaxPx(float h, float s,
                                       float sensScale) {
-        return Math.min((14f + 9f * sensScale) * s, h * 0.060f); // v2.32 thinner
+        return Math.min((20f + 11f * sensScale) * s, h * 0.085f); // v2.35 full band
     }
 
     /** v2.30 corner taper 0.30..1: wave height thins toward
@@ -1522,7 +1525,7 @@ public final class MusicState {
         float t = d / Math.max(1f, 0.22f * Math.min(w, h));
         t = t < 0f ? 0f : t > 1f ? 1f : t;
         t = t * t * (3f - 2f * t);
-        return 0.30f + 0.70f * t;
+        return 0.62f + 0.38f * t; // v2.35 corners stay visible
     }
 
     /** v2.29 layered hill mounds, shared by progress + border. */
@@ -1548,7 +1551,7 @@ public final class MusicState {
      *  (unlike ocean, whose bands fade inward). */
     public static float hillBorderFillAlpha(int layer) {
         int l = layer < 0 ? 0 : Math.min(layer, HILL_LAYERS - 1);
-        return new float[]{0.15f, 0.19f, 0.23f, 0.29f}[l]; // v2.32 fainter, was occluding
+        return new float[]{0.26f, 0.30f, 0.34f, 0.40f}[l]; // v2.35 visible again
     }
 
     /**
@@ -1597,6 +1600,14 @@ public final class MusicState {
     }
 
 
+    /** v2.35 border-mound height floor: raw 0..1 undulation
+     *  mapped to 0.36..1 so every point of the ring stands
+     *  visibly inside the edge, crests still rise above. */
+    public static float hillBorderHeight01(float raw) {
+        float r = raw < 0f ? 0f : raw > 1f ? 1f : raw;
+        return 0.36f + 0.64f * r;
+    }
+
     /** Perimeter hill offset 0..1 (border effect, four edges or
      *  bottom): same hill language wrapped around the rounded
      *  rect — integer cycles keep corners continuous, hills
@@ -1614,6 +1625,11 @@ public final class MusicState {
         // v2.29 分频跳 around the border (cyclic bands)
         double v = h * a * beat
                 * bandGainCyclic((float) t, tSec, amp01);
+        // v2.35 floor: the mound ring is ALWAYS on screen —
+        // v2.34's off-screen baseline + no floor left the
+        // median crest ~17px off-screen, only rare peaks
+        // showed （显示不全）. Paused rests at the floor.
+        v = hillBorderHeight01((float) v);
         return (float) (v < 0 ? 0 : v > 1 ? 1 : v);
     }
 
