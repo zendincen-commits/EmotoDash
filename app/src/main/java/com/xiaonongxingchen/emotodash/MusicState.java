@@ -842,6 +842,55 @@ public final class MusicState {
     // Each beat spawns ONE independent ring in the queue; rings
     // advance inward and fade on their own clock.
     public static final float SONIC_RING_LIFE = 1.7f; // sec
+    /** v2.42 sonic sub-styles, shown only when border effect
+     *  = 音波 （选择音波按钮后下面出来新选项）: MIRROR =
+     *  镜面反射 (atom-island video look: strong bottom diffuse
+     *  wash mirrored to the top, drum frame + reflected echo);
+     *  GLOW = 光晕律动 (the v2.41 effect, kept as-is and the
+     *  default so the current look is retained). */
+    public static final int SONIC_STYLE_MIRROR = 0,
+            SONIC_STYLE_GLOW = 1;
+    public static int sonicStyleValid(int v) {
+        return v == SONIC_STYLE_MIRROR ? v : SONIC_STYLE_GLOW;
+    }
+    /** Mirror wash strength 0..~0.85: saturated diffuse glow
+     *  rising from the bottom edge (atom-island capsule),
+     *  breathing with amp on the glow clock. */
+    public static float mirrorWashAlpha(float tSec, float amp,
+            float sensScale) {
+        float t = Float.isNaN(tSec) || Float.isInfinite(tSec)
+                ? 0f : tSec;
+        float a = amp < 0f ? 0f : amp > 1f ? 1f : amp;
+        float sens = sensScale > 0.1f && sensScale < 4f
+                ? sensScale : 1f;
+        double pulse = 0.5 + 0.5 * Math.sin(t * 2.1)
+                * Math.sin(t * 0.83 + 1.1);
+        float v = (0.30f + 0.55f * a)
+                * (0.72f + 0.28f * (float) pulse)
+                * (0.6f + 0.4f * Math.min(1.6f, sens));
+        return v < 0f ? 0f : Math.min(v, 0.85f);
+    }
+    /** Mirror echo inset: the drum frame reflected across
+     *  the glow boundary — as the frame waves in toward the
+     *  boundary its reflection meets it there and both
+     *  vanish （镜面反射）. Always >= the frame inset. */
+    public static float mirrorEchoInset01(float progress,
+            float strength) {
+        float inset = sonicFrameInset01(progress, strength);
+        float echo = 2f * SONIC_GLOW_MAX01 - inset;
+        return echo < inset ? inset : echo;
+    }
+    /** v2.42 signed tunnel phase step: normally frames expand
+     *  outward (positive); when sonic is selected AND the
+     *  隧道向里收缩 option is on, the music tunnel contracts
+     *  inward, same direction as the drum wave. */
+    public static float tunnelPhaseStep(float dtSec, float rate,
+            boolean sonicSelected, boolean inwardOption) {
+        float dt = dtSec < 0f || Float.isNaN(dtSec) ? 0f
+                : Math.min(dtSec, 0.1f);
+        float r = rate < 0f || Float.isNaN(rate) ? 0f : rate;
+        return dt * r * (sonicSelected && inwardOption ? -1f : 1f);
+    }
     /** v2.39 glow zone max reach (inset fraction of
      *  min(w,h)/2): the diffuse halo band inside the border
      *  floats with the music up to this depth, and a drum
@@ -1126,6 +1175,52 @@ public final class MusicState {
         return e < 0f ? 0f : Math.min(e, 1.5f);
     }
 
+    /** v2.42 per-band energies {low 40-180Hz, mid 180-2kHz,
+     *  high 2kHz+} from one FFT capture, same scaling as
+     *  lowBandEnergy. Pure/testable. */
+    public static float[] bandEnergies(byte[] fft,
+            int samplingRateHz) {
+        float[] out = new float[3];
+        if (fft == null || fft.length < 8 || samplingRateHz <= 0)
+            return out;
+        int bins = fft.length / 2;
+        float binHz = samplingRateHz / (float) fft.length;
+        double[][] acc = new double[3][2]; // sum, peak
+        int[] cnt = new int[3];
+        for (int b = 1; b < bins; b++) {
+            float hz = b * binHz;
+            int band = hz < 180f ? 0 : hz < 2000f ? 1 : 2;
+            if (band == 0 && hz < 40f) continue;
+            double re = fft[2 * b], im = fft[2 * b + 1];
+            double mag = Math.sqrt(re * re + im * im) / 128.0;
+            acc[band][0] += mag; cnt[band]++;
+            if (mag > acc[band][1]) acc[band][1] = mag;
+        }
+        for (int i = 0; i < 3; i++) {
+            if (cnt[i] == 0) continue;
+            float e = (float) (0.55 * (acc[i][0] / cnt[i])
+                    + 0.45 * acc[i][1]);
+            out[i] = e < 0f ? 0f : Math.min(e, 1.5f);
+        }
+        return out;
+    }
+
+    /** v2.42 drum likeness 0..1 from spectral shape: a kick
+     *  is low-band dominant; vocals/guitars/snare/other
+     *  instruments carry most energy in mid/high, so their
+     *  low-band bump alone must not fire a wave （其他乐器
+     *  也踩）. share = low / (low+mid+high). */
+    public static float drumLikeness(float low, float mid,
+            float high) {
+        float lo = Math.max(0f, low), md = Math.max(0f, mid),
+                hi = Math.max(0f, high);
+        float tot = lo + md + hi;
+        if (tot < 0.004f) return 0f;
+        float share = lo / tot;
+        float v = (share - 0.30f) / 0.40f;
+        return v < 0f ? 0f : Math.min(v, 1f);
+    }
+
     /** Adaptive low-band peak detector: a beat is a rising
      *  low-band energy well above its recent average, with a
      *  refractory gap so one drum hit = one wave. Returns
@@ -1141,7 +1236,40 @@ public final class MusicState {
         private long lastBeatMs = -1000;
         // v2.40 hit-rate stats for the diagnostic log
         public int feeds, hits;
+        /** v2.42 frames rejected as other-instrument shaped. */
+        public int rejectedOther;
         public float peakEnergy;
+        private float meanShare = -1f;
+        /** v2.42 spectral-shape gated feed: only low-dominant
+         *  transients (kick-like) can fire; a mid/high surge
+         *  with a modest low bump (vocal/guitar/snare) is
+         *  rejected so the wave steps on the drum, not on
+         *  every instrument （太混乱）. Effective energy is
+         *  scaled by likeness, keeping per-song adaptive
+         *  thresholding on top. */
+        public float feedFrame(float low, float mid, float high,
+                long nowMs) {
+            float lo = Math.max(0f, Math.min(low, 1.5f));
+            float tot = lo + Math.max(0f, mid)
+                    + Math.max(0f, high);
+            float share = tot > 0.004f ? lo / tot : 0f;
+            float like = drumLikeness(low, mid, high);
+            if (meanShare < 0f) meanShare = share;
+            // gate: clearly not low-dominant AND share well
+            // under this song's own typical low share
+            boolean otherShaped = like < 0.30f
+                    && share < meanShare * 0.85f
+                    && tot > 0.02f;
+            meanShare += (share - meanShare) * 0.02f;
+            if (otherShaped) {
+                rejectedOther++;
+                // still learn the baseline with the scaled
+                // energy so thresholds stay calibrated
+                feed(lo * 0.25f, nowMs);
+                return 0f;
+            }
+            return feed(lo * (0.35f + 0.65f * like), nowMs);
+        }
         public float feed(float energy, long nowMs) {
             float e = energy < 0f ? 0f : Math.min(energy, 1.5f);
             feeds++;
@@ -1171,8 +1299,9 @@ public final class MusicState {
             return strength;
         }
         public void reset() {
-            mean = -1f; prev = 0f; var = 0f;
-            feeds = 0; hits = 0; peakEnergy = 0f;
+            mean = -1f; prev = 0f; var = 0f; meanShare = -1f;
+            feeds = 0; hits = 0; rejectedOther = 0;
+            peakEnergy = 0f;
         }
         /** Track changed: relearn this song's drum baseline
          *  from scratch （切歌重置基线）. */

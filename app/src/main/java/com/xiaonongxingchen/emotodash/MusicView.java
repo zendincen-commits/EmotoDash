@@ -69,6 +69,9 @@ public class MusicView extends View {
     /** v2.40 音波移动速度 scale (Prefs.musicSonicSpeed). */
     public float sonicSpeed = MusicState.sonicSpeedScale(
             MusicState.SONIC_SPEED_DEFAULT);
+    /** v2.42 sonic sub-style + tunnel-inward option. */
+    public int sonicStyle = MusicState.SONIC_STYLE_GLOW;
+    public boolean sonicTunnelInward;
     private final MusicState.SonicFx sonic = new MusicState.SonicFx();
     public void queueSonicBeats(int n, float strength) {
         // v2.40 collapse: at most ONE waiting beat, never a
@@ -130,9 +133,13 @@ public class MusicView extends View {
         waveAmp = MusicState.waveAmpStep(waveAmp, playing, dt,
                 Sensitivity.waveRateScale(fxSens));
         waveTime += dt;
-        tunnelPhase += dt * MusicState.musicTunnelRate(
-                playing, waveAmp, waveSens);
         sonicFx = borderEffect == MusicFx.FX_SONIC;
+        // v2.42 optional: sonic selected -> tunnel contracts
+        // inward, same direction as the drum wave
+        tunnelPhase += MusicState.tunnelPhaseStep(dt,
+                MusicState.musicTunnelRate(playing, waveAmp,
+                        waveSens),
+                sonicFx, sonicTunnelInward);
         if (sonicFx) {
             sonic.update(dt, playing, waveAmp, waveSens,
                     !sonicRealActive, sonicSpeed);
@@ -142,6 +149,7 @@ public class MusicView extends View {
             }
         } else resetSonic();
         if (tunnelPhase > 1000f) tunnelPhase -= 1000f;
+        if (tunnelPhase < -1000f) tunnelPhase += 1000f;
         waveColor = MusicState.lerpColor(waveColor, waveColorTarget,
                 1f - (float) Math.exp(-dt * 3f));
         float bt = bigArt ? 1f : 0f;
@@ -167,7 +175,7 @@ public class MusicView extends View {
             // v2.39 third border effect, not stacked
             MusicFx.drawSonicWaves(cv, stroke, w, h, sonic,
                     waveTime, waveAmp, s, waveColor, alpha,
-                    waveSens);
+                    waveSens, sonicStyle);
         } else if (borderEffect == MusicFx.FX_HILL) {
             MusicFx.drawHillBorder(cv, fill, stroke, w, h, waveTime,
                     waveAmp, s, waveColor, alpha, wavePerimeter,

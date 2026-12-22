@@ -290,6 +290,32 @@ public final class Prefs {
                 MusicState.SONIC_SPEED_DEFAULT);
         return v < 0 ? 0 : Math.min(v, 100);
     }
+    /** v2.42 sonic sub-style (only shown when border effect
+     *  = 音波）: 0 = 镜面反射 (atom-island mirror wash),
+     *  1 = 光晕律动 (v2.41 effect, default = retained). */
+    public static int musicSonicStyle(Context c) {
+        return MusicState.sonicStyleValid(
+                get(c).getInt("music_sonic_style",
+                        MusicState.SONIC_STYLE_GLOW));
+    }
+    public static void setMusicSonicStyle(Context c, int v) {
+        get(c).edit().putInt("music_sonic_style",
+                MusicState.sonicStyleValid(v)).apply();
+    }
+
+    /** v2.42: when sonic is selected, music tunnel contracts
+     *  inward with the drum wave instead of expanding.
+     *  Default off (current outward tunnel retained). */
+    public static boolean musicSonicTunnelInward(Context c) {
+        return get(c).getBoolean("music_sonic_tunnel_inward",
+                false);
+    }
+    public static void setMusicSonicTunnelInward(Context c,
+            boolean on) {
+        get(c).edit().putBoolean("music_sonic_tunnel_inward",
+                on).apply();
+    }
+
     public static void setMusicSonicSpeed(Context c, int v) {
         get(c).edit().putInt("music_sonic_speed",
                 v < 0 ? 0 : Math.min(v, 100)).apply();

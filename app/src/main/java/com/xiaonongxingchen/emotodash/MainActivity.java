@@ -665,6 +665,9 @@ public class MainActivity extends Activity implements Engine.Listener, MapPane.H
         musicView.sonicSpeed = MusicState.sonicSpeedScale(
                 Prefs.musicSonicSpeed(this)); // v2.40
         musicView.rectTunnel = Prefs.musicRectTunnel(this); // v2.31
+        musicView.sonicStyle = Prefs.musicSonicStyle(this);
+        musicView.sonicTunnelInward =
+                Prefs.musicSonicTunnelInward(this);
         musicView.sonicRealActive = ensureSonicAudio();
         if (musicView.sonicRealActive)
             musicView.queueSonicBeats(sonicAudio.drainBeats(),
@@ -762,6 +765,9 @@ public class MainActivity extends Activity implements Engine.Listener, MapPane.H
         musicFullView.sonicSpeed = MusicState.sonicSpeedScale(
                 Prefs.musicSonicSpeed(this)); // v2.40
         musicFullView.rectTunnel = Prefs.musicRectTunnel(this);
+        musicFullView.sonicStyle = Prefs.musicSonicStyle(this);
+        musicFullView.sonicTunnelInward =
+                Prefs.musicSonicTunnelInward(this);
         musicFullView.sonicRealActive = ensureSonicAudio();
         if (musicFullView.sonicRealActive)
             musicFullView.queueSonicBeats(sonicAudio.drainBeats(),

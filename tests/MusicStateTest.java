@@ -1414,6 +1414,78 @@ public class MusicStateTest {
         ok(!Float.isNaN(gBad[0]) && !Float.isNaN(gBad[3]),
                 "sonic glow finite bad inputs");
 
+        // ---- v2.42 sonic sub-styles / tunnel inward / drum gate ----
+        ok(MusicState.sonicStyleValid(0)
+                        == MusicState.SONIC_STYLE_MIRROR
+                && MusicState.sonicStyleValid(1)
+                        == MusicState.SONIC_STYLE_GLOW
+                && MusicState.sonicStyleValid(9)
+                        == MusicState.SONIC_STYLE_GLOW,
+                "sonic style ids, glow default retained");
+        float mwPlay = 0f;
+        for (float ts = 0; ts < 6f; ts += 0.1f)
+            mwPlay = Math.max(mwPlay,
+                    MusicState.mirrorWashAlpha(ts, 1f, 1.59f));
+        ok(mwPlay > 0.5f && mwPlay <= 0.85f
+                && MusicState.mirrorWashAlpha(1f, 0f, 1.59f)
+                        < mwPlay
+                && !Float.isNaN(MusicState.mirrorWashAlpha(
+                        Float.NaN, 9f, 99f)),
+                "mirror wash strong, breathing, finite");
+        ok(MusicState.mirrorEchoInset01(0f, 1f)
+                        > MusicState.SONIC_GLOW_MAX01
+                && Math.abs(MusicState.mirrorEchoInset01(1f, 1f)
+                        - MusicState.SONIC_GLOW_MAX01) < 0.001f,
+                "mirror echo meets frame at glow boundary");
+        ok(MusicState.tunnelPhaseStep(0.016f, 0.1f, true, true) < 0f
+                && MusicState.tunnelPhaseStep(0.016f, 0.1f,
+                        true, false) > 0f
+                && MusicState.tunnelPhaseStep(0.016f, 0.1f,
+                        false, true) > 0f
+                && MusicState.tunnelPhaseStep(-1f, 0.1f,
+                        true, true) == 0f,
+                "tunnel inward only when sonic + option on");
+        // drum likeness: kick low-dominant, vocal mid-dominant
+        ok(MusicState.drumLikeness(0.30f, 0.05f, 0.03f) > 0.8f
+                && MusicState.drumLikeness(0.08f, 0.35f, 0.10f)
+                        == 0f
+                && MusicState.drumLikeness(0f, 0f, 0f) == 0f,
+                "drum likeness spectral shape");
+        // band energies split low/mid/high
+        byte[] fftB = new byte[1024];
+        fftB[2 * 3] = 100; fftB[2 * 3 + 1] = 60;   // low
+        fftB[2 * 40] = 90;                          // ~1.7kHz mid
+        fftB[2 * 300] = 80;                         // high
+        float[] bands = MusicState.bandEnergies(fftB, 44100);
+        ok(bands[0] > 0.05f && bands[1] > 0.03f
+                && bands[2] > 0.02f
+                && MusicState.bandEnergies(null, 44100)[0] == 0f,
+                "band energies low/mid/high split");
+        // gated detector: kick fires, other-instrument surge
+        // with same low bump does not, weak kick still fires
+        MusicState.BeatDetector bdG = new MusicState.BeatDetector();
+        for (int i = 0; i < 60; i++)
+            bdG.feedFrame(0.05f, 0.04f, 0.02f, i * 23L);
+        ok(bdG.feedFrame(0.30f, 0.06f, 0.03f, 2000L) >= 0.6f,
+                "gated detector: kick fires");
+        for (int i = 0; i < 60; i++)
+            bdG.feedFrame(0.05f, 0.04f, 0.02f, 2100 + i * 23L);
+        ok(bdG.feedFrame(0.16f, 0.45f, 0.20f, 4000L) == 0f
+                && bdG.rejectedOther >= 1,
+                "gated detector: vocal/guitar surge rejected");
+        for (int i = 0; i < 60; i++)
+            bdG.feedFrame(0.05f, 0.04f, 0.02f, 4100 + i * 23L);
+        ok(bdG.feedFrame(0.14f, 0.05f, 0.02f, 6000L) >= 0.6f,
+                "gated detector: weak kick still fires");
+        // sustained bassline: no repeated firing
+        MusicState.BeatDetector bdB = new MusicState.BeatDetector();
+        int bassHits = 0;
+        for (int i = 0; i < 120; i++)
+            if (bdB.feedFrame(0.28f, 0.05f, 0.02f, i * 23L) > 0)
+                bassHits++;
+        ok(bassHits <= 1,
+                "gated detector: sustained bass no machine gun");
+
         System.out.println("MusicStateTest OK (" + checks + " checks)");
     }
 }

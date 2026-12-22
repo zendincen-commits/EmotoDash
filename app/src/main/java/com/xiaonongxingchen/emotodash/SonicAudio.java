@@ -58,10 +58,15 @@ public final class SonicAudio {
                         public void onFftDataCapture(
                                 Visualizer v, byte[] fft,
                                 int samplingRate) {
-                            float e = MusicState.lowBandEnergy(
-                                    fft, rateHz);
+                            // v2.42 spectral-shape gate: kick
+                            // is low-dominant; other
+                            // instruments must not fire waves
+                            float[] bands = MusicState
+                                    .bandEnergies(fft, rateHz);
                             long now = SystemClock.uptimeMillis();
-                            float st = detector.feed(e, now);
+                            float st = detector.feedFrame(
+                                    bands[0], bands[1], bands[2],
+                                    now);
                             if (st > 0f) {
                                 if (pendingBeat) statCoalesced++;
                                 pendingStrength = st;
@@ -79,7 +84,9 @@ public final class SonicAudio {
                                                 "%.3f",
                                                 detector.peakEnergy)
                                         + " discarded=" + statDiscarded
-                                        + " coalesced=" + statCoalesced);
+                                        + " coalesced=" + statCoalesced
+                                        + " rejectedOther="
+                                        + detector.rejectedOther);
                             }
                         }
                     },

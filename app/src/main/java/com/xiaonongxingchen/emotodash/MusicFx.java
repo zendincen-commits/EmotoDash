@@ -123,6 +123,23 @@ public final class MusicFx {
             int w, int h, MusicState.SonicFx fx, float tSec,
             float amp, float s, int waveColor, float alpha,
             float sensScale) {
+        drawSonicWaves(cv, stroke, w, h, fx, tSec, amp, s,
+                waveColor, alpha, sensScale,
+                MusicState.SONIC_STYLE_GLOW);
+    }
+
+    /** v2.42 style: GLOW = v2.41 光晕律动 retained; MIRROR =
+     *  镜面反射 atom-island look — saturated diffuse wash
+     *  rising from the bottom edge, mirrored (fainter) from
+     *  the top like a reflection, bright bottom edge line,
+     *  and each drum frame carries a reflected echo frame
+     *  meeting it at the glow boundary. */
+    public static void drawSonicWaves(Canvas cv, Paint stroke,
+            int w, int h, MusicState.SonicFx fx, float tSec,
+            float amp, float s, int waveColor, float alpha,
+            float sensScale, int style) {
+        boolean mirror = style
+                == MusicState.SONIC_STYLE_MIRROR;
         if (fx == null || w <= 0 || h <= 0) return;
         float half = Math.min(w, h) / 2f;
         float baseCorner = Math.min(w, h) * 0.085f;
@@ -163,6 +180,42 @@ public final class MusicFx {
             cv.drawRect(rect, stroke);
             stroke.setShader(null);
             stroke.setStyle(Paint.Style.STROKE);
+        }
+        if (mirror) {
+            // atom-island mirror wash: strong saturated
+            // diffuse from the bottom, reflected fainter
+            // from the top, breathing with the music
+            float mw = alpha * MusicState.mirrorWashAlpha(
+                    gt, amp, sensScale);
+            float reach = depth * 3.4f;
+            stroke.setStyle(Paint.Style.FILL);
+            stroke.setShadowLayer(0f, 0f, 0f, 0);
+            stroke.setShader(new android.graphics
+                    .LinearGradient(0f, h, 0f, h - reach,
+                    a(MusicState.lightenColor(waveColor, 0.12f),
+                            mw),
+                    a(waveColor, 0f),
+                    android.graphics.Shader.TileMode.CLAMP));
+            rect.set(0f, Math.max(0f, h - reach), w, h);
+            cv.drawRect(rect, stroke);
+            // mirrored reflection from the top (fainter)
+            stroke.setShader(new android.graphics
+                    .LinearGradient(0f, 0f, 0f, reach * 0.8f,
+                    a(waveColor, mw * 0.45f), a(waveColor, 0f),
+                    android.graphics.Shader.TileMode.CLAMP));
+            rect.set(0f, 0f, w, Math.min(h, reach * 0.8f));
+            cv.drawRect(rect, stroke);
+            stroke.setShader(null);
+            stroke.setStyle(Paint.Style.STROKE);
+            // bright bottom edge line (capsule rim)
+            stroke.setShadowLayer(16f * s, 0f, 0f,
+                    a(waveColor, mw * 0.9f));
+            stroke.setStrokeWidth(3f * s);
+            stroke.setColor(a(MusicState.lightenColor(
+                    waveColor, 0.35f), Math.min(0.95f, mw)));
+            cv.drawLine(baseCorner, h - 3f * s,
+                    w - baseCorner, h - 3f * s, stroke);
+            stroke.setShadowLayer(0f, 0f, 0f, 0);
         }
         int layers = 14;
         for (int i = layers - 1; i >= 0; i--) {
@@ -229,6 +282,25 @@ public final class MusicFx {
                             waveColor, 0.3f), alpha * ra * 0.66f));
                     cv.drawRoundRect(rect, cornerR, cornerR,
                             stroke);
+                    if (mirror) {
+                        // reflected echo across the glow
+                        // boundary, meeting the frame there
+                        float ein = MusicState
+                                .mirrorEchoInset01(prog,
+                                        strength) * half;
+                        rect.set(ein, ein, w - ein, h - ein);
+                        if (rect.width() > 4f
+                                && rect.height() > 4f) {
+                            stroke.setStrokeWidth(
+                                    (1.4f + 0.9f * prog) * s);
+                            stroke.setColor(a(waveColor,
+                                    alpha * ra * 0.30f));
+                            float ecr = Math.max(10f * s,
+                                    baseCorner - ein * 0.55f);
+                            cv.drawRoundRect(rect, ecr, ecr,
+                                    stroke);
+                        }
+                    }
                 }
             }
         }

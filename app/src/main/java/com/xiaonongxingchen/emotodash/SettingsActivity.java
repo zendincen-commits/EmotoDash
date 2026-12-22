@@ -677,13 +677,35 @@ public class SettingsActivity extends Activity {
                     }
                 }));
         card.addView(Ui.divider(this));
+        // v2.42 sonic sub-options, only visible when 音波 is
+        // the selected border effect （选择音波按钮后下面出来）
+        LinearLayout sonicSub = new LinearLayout(this);
+        sonicSub.setOrientation(LinearLayout.VERTICAL);
+        sonicSub.addView(segmentedRow("音波样式",
+                "镜面反射：像原子岛那样底部漫射光晕律动、顶部镜像反射，打鼓的音波框带一道反射回声、在光晕边界相遇消失；光晕律动：现在的效果，边框内侧光晕跟着音乐浮动、音波框向内波动到光晕最远处消失",
+                new String[]{"镜面反射", "光晕律动"},
+                Prefs.musicSonicStyle(this),
+                idx -> Prefs.setMusicSonicStyle(this, idx)));
+        sonicSub.addView(Ui.divider(this));
+        sonicSub.addView(switchRow(Icons.EYE, "音波时隧道向里收缩",
+                "选音波时，所有音乐界面（大页+小卡片）的长方形隧道改成向里收缩，跟鼓的音波同一个方向；关 = 隧道照常向外扩散",
+                Prefs.musicSonicTunnelInward(this),
+                on -> Prefs.setMusicSonicTunnelInward(this, on)));
+        sonicSub.setVisibility(
+                Prefs.musicBorderEffect(this) == 2
+                        ? View.VISIBLE : View.GONE);
         card.addView(segmentedRow("音乐边框特效",
-                "四选一、不叠加。海浪（默认）：半透明波浪一层层叠在边缘，层距渐小、颜色渐淡；山丘：多层山峰层叠起伏，基线贴边、四周完整可见；音波：边框内侧一圈光晕单独跟着音乐浮动，打鼓时边框形状的音波向内波动（每道放完、最多四道同时）、进到光晕最远处就消失不深入中心，光晕像原子岛那样贴边漫射明显可见；或关",
+                "四选一、不叠加。海浪（默认）：半透明波浪一层层叠在边缘，层距渐小、颜色渐淡；山丘：多层山峰层叠起伏，基线贴边、四周完整可见；音波：边框内侧一圈光晕单独跟着音乐浮动，打鼓时边框形状的音波向内波动（每道放完、最多四道同时）、进到光晕最远处就消失不深入中心，光晕像原子岛那样贴边漫射明显可见；或关。选音波后下面会出现音波样式（镜面反射/光晕律动）和隧道方向选项",
                 new String[]{"海浪", "山丘", "音波", "关"},
                 Prefs.musicBorderEffect(this) == 4 ? 3
                         : Prefs.musicBorderEffect(this),
-                idx -> Prefs.setMusicBorderEffect(this,
-                        idx == 3 ? 4 : idx)));
+                idx -> {
+                    Prefs.setMusicBorderEffect(this,
+                            idx == 3 ? 4 : idx);
+                    sonicSub.setVisibility(idx == 2
+                            ? View.VISIBLE : View.GONE);
+                }));
+        card.addView(sonicSub);
         card.addView(Ui.divider(this));
         card.addView(segmentedRow("音乐波纹范围",
                 "海浪/山丘的范围：绕四周一圈，或只要最下方一条（音波固定绕四周）",
