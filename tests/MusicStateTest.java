@@ -1600,10 +1600,10 @@ public class MusicStateTest {
             if(d>0.03f||a<0f||a>=1f) blobSlots=false;
         }
         ok(blobMove&&blobSlots
-            &&MusicState.glowBlobRadius01(1.65f)>MusicState.glowBlobRadius01(0.05f)*1.7f
+            &&MusicState.glowBlobRadius01(1.65f)>MusicState.glowBlobRadius01(0.05f)*1.4f
             &&MusicState.glowBlobRadius01(0.05f)>0.28f
             &&MusicState.glowBlobReach01(1.65f)<0.32f
-            &&MusicState.GLOW_BAND01<=0.30f
+            &&MusicState.GLOW_BAND01<=0.34f
             &&MusicState.glowBlobAlpha01(1.65f,0.6f)>MusicState.glowBlobAlpha01(0.05f,0.6f)*2f
             &&MusicState.glowBlobAlpha01(0.05f,0.6f)>0.25f
             &&!Float.isNaN(MusicState.glowBlobT(3,Float.NaN)),
@@ -1612,7 +1612,7 @@ public class MusicStateTest {
         // 光晕亮度 slider scale
         ok(MusicState.GLOW_BLOB_OUTWARD>0.5f
             &&MusicState.GLOW_BLOB_OUTWARD<1f
-            &&MusicState.glowBlobReach01(1.65f)<=0.22f
+            &&MusicState.glowBlobReach01(1.65f)<=0.32f
             &&MusicState.glowBlobReach01(1.65f)
                 <MusicState.glowBlobRadius01(1.65f)*0.5f
             &&MusicState.glowBrightScale(0)
@@ -1634,6 +1634,25 @@ public class MusicStateTest {
             &&!Float.isNaN(MusicState.glowBlobAlpha01(
                 Float.NaN,Float.NaN,Float.NaN)),
             "v2.49 blob centre off-screen cap only, brightness slider brighter");
+        // v2.50 arc chain along all four edges (red lines):
+        // rows top/bottom + columns left/right, neighbours
+        // overlap even at rest, centres off-screen
+        float[][] arcs=MusicState.glowArcLayout(2048f,930f);
+        int top=0,bottom=0,left=0,right=0; boolean arcOk=true;
+        for(float[] a:arcs){
+            if(a[1]==0f)top++; if(a[1]==1f)bottom++;
+            if(a[0]==0f)left++; if(a[0]==1f)right++;
+            float cx=a[0]*2048f-a[2]*300f*MusicState.GLOW_BLOB_OUTWARD;
+            float cy=a[1]*930f-a[3]*300f*MusicState.GLOW_BLOB_OUTWARD;
+            if(!(cx<0f||cx>2048f||cy<0f||cy>930f))arcOk=false;
+            if(a[4]<0f||a[4]>=1f)arcOk=false;
+        }
+        ok(arcOk&&top>=4&&bottom==top&&left>=2&&right==left
+            &&arcs.length==2*top+2*left
+            &&MusicState.glowArcSpacing01(2048f,930f)
+                <2f*MusicState.glowBlobRadius01(0.05f)
+            &&MusicState.glowArcLayout(Float.NaN,0f).length>=8,
+            "v2.50 glow arcs chain all four edges, overlap, centre off-screen");
         boolean mono=true; float prevS=2f,prevA=2f;
         for(int i=0;i<MusicState.MIRROR_LAYERS;i++){
             float sc=MusicState.mirrorLayerScale(i,0.32f);

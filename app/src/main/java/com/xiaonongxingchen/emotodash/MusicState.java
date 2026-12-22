@@ -2554,25 +2554,82 @@ public final class MusicState {
     public static float glowBlobRadius01(float gain) {
         float g = Float.isNaN(gain) ? 0f
                 : Math.max(0f, Math.min(1.65f, gain));
-        // v2.49: radius larger again, but the centre is
-        // hidden off-screen (below) so only the top cap
-        // shows as an edge arc — reach stays in the band
-        return 0.40f + 0.30f * (g / 1.65f);
+        // v2.50 (user red-arc screenshot: 光晕要这么排列，
+        // 只露出一部分，跟原子岛那个视频一样): big arcs in
+        // a chain along every edge — even a resting arc is
+        // wide enough to overlap its neighbours, a risen
+        // one overlaps them a lot; centre off-screen so
+        // only the cap shows
+        return 0.58f + 0.30f * (g / 1.65f);
     }
     /** Blob centre pushed outward by this fraction of its
      *  radius (v2.49 user: 每个光晕只露出上面一部分，中心
      *  不漏出来): > 0.5 puts the centre itself off-screen,
      *  only the top cap (< half the disc) shows inside as
      *  an edge arc; inward reach stays in the edge band. */
-    public static final float GLOW_BLOB_OUTWARD = 0.70f;
+    public static final float GLOW_BLOB_OUTWARD = 0.64f;
     /** Inward reach (fraction of min(w,h)/2) of a blob. */
     public static float glowBlobReach01(float gain) {
         return glowBlobRadius01(gain)
                 * (1f - GLOW_BLOB_OUTWARD);
     }
+    /** v2.50 arc-chain layout (user red lines): rows of
+     *  big overlapping arcs along all four edges, like the
+     *  atom-island video — top/bottom get a row across the
+     *  width, left/right a column down the height, spacing
+     *  ~0.92*half so neighbouring discs (diameter >=
+     *  1.16*half even at rest) always overlap into a
+     *  scalloped chain, corners included. Each entry:
+     *  {x01, y01, inwardNx, inwardNy, t01} with the base
+     *  point ON the edge; the centre is pushed outward
+     *  (against the inward normal) off-screen in the
+     *  drawing code, so only part of each arc shows. */
+    public static float[][] glowArcLayout(float w, float h) {
+        float ww = Float.isNaN(w) || w < 2f ? 2f : w;
+        float hh = Float.isNaN(h) || h < 2f ? 2f : h;
+        float half = Math.min(ww, hh) / 2f;
+        float spacing = 0.92f * half;
+        int nx = Math.max(2, (int) Math.ceil(ww / spacing));
+        int ny = Math.max(2, (int) Math.ceil(hh / spacing));
+        float[][] out = new float[2 * nx + 2 * ny][5];
+        float per = 2f * (ww + hh);
+        int k = 0;
+        for (int i = 0; i < nx; i++) {          // top L->R
+            float x = (i + 0.5f) * ww / nx;
+            out[k++] = new float[]{x / ww, 0f, 0f, 1f,
+                    x / per};
+        }
+        for (int i = 0; i < ny; i++) {          // right T->B
+            float y = (i + 0.5f) * hh / ny;
+            out[k++] = new float[]{1f, y / hh, -1f, 0f,
+                    (ww + y) / per};
+        }
+        for (int i = nx - 1; i >= 0; i--) {     // bottom R->L
+            float x = (i + 0.5f) * ww / nx;
+            out[k++] = new float[]{x / ww, 1f, 0f, -1f,
+                    (ww + hh + (ww - x)) / per};
+        }
+        for (int i = ny - 1; i >= 0; i--) {     // left B->T
+            float y = (i + 0.5f) * hh / ny;
+            out[k++] = new float[]{0f, y / hh, 1f, 0f,
+                    (2f * ww + hh + (hh - y)) / per};
+        }
+        return out;
+    }
+    /** Neighbour spacing (fraction of half) of the arc
+     *  chain on the long edge — always below the resting
+     *  diameter, so arcs overlap even when quiet. */
+    public static float glowArcSpacing01(float w, float h) {
+        float ww = Float.isNaN(w) || w < 2f ? 2f : w;
+        float hh = Float.isNaN(h) || h < 2f ? 2f : h;
+        float half = Math.min(ww, hh) / 2f;
+        int nx = Math.max(2,
+                (int) Math.ceil(ww / (0.92f * half)));
+        return (ww / nx) / half;
+    }
     /** Edge-band depth (fraction of min(w,h)/2): glow is
      *  clipped inside this band, buttons/content stay clear. */
-    public static final float GLOW_BAND01 = 0.30f;
+    public static final float GLOW_BAND01 = 0.34f;
     /** v2.49 光晕亮度 slider 0..100 default: brighter than
      *  v2.48 out of the box （每个光晕再亮一点）, adjustable
      *  in 设置 → 音乐 when 光晕律动 is selected. */

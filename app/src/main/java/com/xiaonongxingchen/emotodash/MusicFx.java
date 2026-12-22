@@ -335,12 +335,13 @@ public final class MusicFx {
                 p.setXfermode(new android.graphics
                         .PorterDuffXfermode(android.graphics
                         .PorterDuff.Mode.ADD));
-                for (int i = 0;
-                        i < MusicState.GLOW_BLOB_COUNT; i++) {
-                    float t01 = MusicState.glowBlobT(i, gt);
-                    float[] b = MusicState.perimeterBasePoint(
-                            t01, cx - fs[0], cy - fs[1],
-                            cx + fs[0], cy + fs[1], fs[2]);
+                // v2.50 arc chain (user red lines: 光晕要
+                // 这么排列，只露出一部分): rows of big
+                // overlapping arcs along all four edges.
+                float[][] arcs = MusicState.glowArcLayout(w, h);
+                for (int i = 0; i < arcs.length; i++) {
+                    float[] b = arcs[i];
+                    float t01 = b[4];
                     float seg = fx.segmentGain(t01, gt, amp,
                             sensScale);
                     float radius = MusicState
@@ -348,31 +349,38 @@ public final class MusicFx {
                     float ba = MusicState.glowBlobAlpha01(
                             seg, wash, glowBright);
                     if (ba < 0.01f || radius < 4f) continue;
-                    // v2.49 centre pushed OUTWARD past the
-                    // edge along perimeter normal (b[2],b[3])
-                    // by 0.70 radius: the centre itself stays
-                    // off-screen （中心不漏出来）, only the top
-                    // cap shows inside as a bright edge arc
-                    float ox = b[0] + b[2] * radius
-                            * MusicState.GLOW_BLOB_OUTWARD;
-                    float oy = b[1] + b[3] * radius
-                            * MusicState.GLOW_BLOB_OUTWARD;
+                    // centre pushed OUTWARD — against the
+                    // inward normal (b[2],b[3]) — past the
+                    // edge by 0.64 radius: centre off-screen,
+                    // only part of the arc shows inside.
+                    // (v2.49 added along the inward normal,
+                    // leaving bright centres inside.)
+                    // small tangent drift keeps it moving
+                    // without breaking the chain spacing
+                    float drift = 0.035f * half
+                            * (float) Math.sin(gt * 0.55
+                                    + i * 2.39);
+                    float ox = b[0] * w - b[2] * radius
+                            * MusicState.GLOW_BLOB_OUTWARD
+                            - b[3] * drift;
+                    float oy = b[1] * h - b[3] * radius
+                            * MusicState.GLOW_BLOB_OUTWARD
+                            + b[2] * drift;
                     int col = MusicState.glowPaletteAt(
                             palette, MusicState.glowPalettePos(
                                     t01, gt));
                     int core = MusicState.lightenColor(col,
                             0.45f);
-                    // plateau gradient: with the centre
-                    // off-screen the visible cap sits at
-                    // 0.70..1.0 radius, so keep it bright at
-                    // the edge and fade only toward the tip
+                    // plateau gradient: visible cap sits at
+                    // 0.64..1.0 radius, bright at the edge,
+                    // fading toward the arc tip
                     p.setShader(new android.graphics
                             .RadialGradient(ox, oy, radius,
                             new int[]{a(core, ba),
-                                    a(col, ba * 0.96f),
-                                    a(col, ba * 0.58f),
+                                    a(col, ba * 0.97f),
+                                    a(col, ba * 0.62f),
                                     a(col, 0f)},
-                            new float[]{0f, 0.55f, 0.80f, 1f},
+                            new float[]{0f, 0.50f, 0.78f, 1f},
                             android.graphics.Shader
                                     .TileMode.CLAMP));
                     g.drawCircle(ox, oy, radius, p);
