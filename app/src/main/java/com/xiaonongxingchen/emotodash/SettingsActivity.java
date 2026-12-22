@@ -82,7 +82,7 @@ public class SettingsActivity extends Activity {
         LinearLayout.LayoutParams titleLp = new LinearLayout.LayoutParams(-1, -2);
         titleLp.topMargin = Ui.dp(this, 14);
         rail.addView(title, titleLp);
-        TextView sub = Ui.text(this, "电摩仪表 v2.24", 12, Ui.SUB, false);
+        TextView sub = Ui.text(this, "电摩仪表 v2.28", 12, Ui.SUB, false);
         LinearLayout.LayoutParams subLp = new LinearLayout.LayoutParams(-1, -2);
         subLp.topMargin = Ui.dp(this, 3);
         subLp.bottomMargin = Ui.dp(this, 14);
@@ -247,7 +247,7 @@ public class SettingsActivity extends Activity {
         card.addView(Ui.divider(this));
         // v2.25 music border effect + range + progress style
         card.addView(segmentedRow("音乐边框特效",
-                "贴屏幕最边缘的音波：海浪层层 / 波浪山丘（细线隆起波包）/ 关；屏内只看到波的起伏",
+                "海浪（默认）：半透明波浪一层层叠在边缘，层距渐小、颜色渐淡；山丘：单条细线，基线在屏幕外、只有波峰探进来；或关",
                 new String[]{"海浪", "山丘", "关"},
                 Prefs.musicBorderEffect(this) == 4 ? 2
                         : Prefs.musicBorderEffect(this),
@@ -266,7 +266,7 @@ public class SettingsActivity extends Activity {
                 v -> Prefs.setMusicWaveSens(this, v)));
         card.addView(Ui.divider(this));
         card.addView(segmentedRow("音乐进度条",
-                "波浪山丘：细线带隆起波包随播放移动（默认）；普通直条：原来的直进度条",
+                "波浪山丘：半透明山丘一层层叠、整条均匀起伏（默认）；普通直条：原来的直进度条",
                 new String[]{"波浪山丘", "普通直条"},
                 Prefs.musicProgressStyle(this),
                 idx -> Prefs.setMusicProgressStyle(this, idx)));
@@ -659,7 +659,44 @@ public class SettingsActivity extends Activity {
         card.addView(Ui.iconRow(this, Icons.HISTORY, "轨迹历史",
                 "查看记录、导出 GPX", null,
                 v -> safeStart(new Intent(this, HistoryActivity.class))));
+        card.addView(Ui.divider(this));
+        // v2.28 rail slimming: 周边/更多 live here now
+        card.addView(Ui.iconRow(this, Icons.PIN, "周边搜索",
+                "充电站、加油站、停车场、电动车维修、目的地", null,
+                v -> returnAction("poi")));
+        card.addView(Ui.divider(this));
+        card.addView(Ui.iconRow(this, Icons.LAYERS, "更多功能",
+                "0-50 计时、倾角校准、雨天锁定、演示模式等", null,
+                v -> {
+                    try {
+                        startActivityForResult(new Intent(this,
+                                MoreActivity.class), 43);
+                    } catch (Throwable e) {
+                        Toast.makeText(this, "无法打开：" + e.getMessage(),
+                                Toast.LENGTH_LONG).show();
+                    }
+                }));
         col.addView(card);
+    }
+
+    /** Hand an action back to MainActivity (周边 menu etc.). */
+    private void returnAction(String action) {
+        Intent i = new Intent();
+        i.putExtra("action", action);
+        setResult(RESULT_OK, i);
+        finish();
+    }
+
+    @Override
+    protected void onActivityResult(int requestCode, int resultCode,
+                                    Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode == 43 && resultCode == RESULT_OK
+                && data != null) {
+            // forward 更多 actions （雨天锁定/计时/校准/演示） to main
+            setResult(RESULT_OK, data);
+            finish();
+        }
     }
 
     // ---------------- 显示 ----------------
@@ -720,7 +757,7 @@ public class SettingsActivity extends Activity {
     // ---------------- 关于 ----------------
     private void buildAboutSection() {
         LinearLayout card = Ui.card(this);
-        card.addView(Ui.iconRow(this, Icons.INFO, "电摩仪表 EmotoDash v2.24",
+        card.addView(Ui.iconRow(this, Icons.INFO, "电摩仪表 EmotoDash v2.28",
                 "速度/倾角/G 值由手机 GPS 与传感器估算，仅供参考，不能替代车辆法定仪表。骑行中请勿操作手机。",
                 null, null));
         card.addView(Ui.divider(this));

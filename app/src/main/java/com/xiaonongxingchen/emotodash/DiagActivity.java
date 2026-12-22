@@ -71,6 +71,11 @@ public class DiagActivity extends Activity {
                 Diag.lyricFieldNames.isEmpty()
                         ? "打开音乐页放一首歌后回来查看"
                         : Diag.lyricFieldNames);
+        card.addView(Ui.divider(this));
+        addRow(card, Icons.MUSIC, "歌词状态",
+                Diag.lyricStatus.isEmpty()
+                        ? "打开音乐页放一首歌后回来查看"
+                        : Diag.lyricStatus);
         col.addView(card);
 
         col.addView(Ui.sectionHeader(this, "崩溃日志"));

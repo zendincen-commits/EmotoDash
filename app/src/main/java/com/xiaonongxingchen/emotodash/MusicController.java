@@ -65,7 +65,9 @@ public final class MusicController {
     private String rawTitle, rawDisplayTitle, rawArtist,
             rawAlbumArtist, rawDisplaySubtitle, rawMetaLyric;
     private Bitmap sampledArt;
-    private String lastIdentity = ""; // pkg|title|artist (v2.25)
+    // v2.28: lyric keeper — empty updates keep the last line
+    private final MusicState.LyricKeeper lyricKeeper =
+            new MusicState.LyricKeeper();
     private final java.util.List<String> metaTextCandidates =
             new java.util.ArrayList<>();
 
@@ -186,10 +188,9 @@ public final class MusicController {
     }
 
     private void detach() {
-        // v2.25: never carry the previous app/song lyric across
-        // a session switch （汽水->网易云->汽水 left stale text)
-        lyric = null;
-        lyricLines = new String[0]; lyricTimes = new long[0];
+        // v2.28: session rebuilds (same song) must not wipe the
+        // lyric; the keeper clears only on a real song/app
+        // change when the next parse lands.
         metaTextCandidates.clear();
         if (controller != null) {
             try { controller.unregisterCallback(callback); }
@@ -201,8 +202,8 @@ public final class MusicController {
     private void readAll() {
         hasSession = controller != null;
         if (!hasSession) {
-            title = ""; artist = ""; album = ""; lyric = null;
-            lyricLines = new String[0]; lyricTimes = new long[0];
+            title = ""; artist = ""; album = "";
+            // keeper retains last line for a same-song rebuild
             canSeek = false;
             art = null; sampledArt = null;
             waveColor = MusicState.WAVE_FALLBACK;
@@ -228,9 +229,8 @@ public final class MusicController {
 
     private void readMetadata(MediaMetadata m) {
         if (m == null) {
-            title = ""; artist = ""; album = ""; art = null;
-            lyric = null;
-            lyricLines = new String[0]; lyricTimes = new long[0];
+            // transient null metadata: keep lyric/lines (v2.28)
+            art = null;
             metaTextCandidates.clear();
             rawTitle = rawDisplayTitle = rawArtist = null;
             rawAlbumArtist = rawDisplaySubtitle = rawMetaLyric = null;
@@ -331,50 +331,58 @@ public final class MusicController {
         title = resolved[0];
         artist = resolved[1];
         String titleLyric = resolved[2];
-        lyricLines = MusicState.parseLyricLines(rawMetaLyric, title, artist);
-        lyricTimes = lyricLines.length > 0
-                ? MusicState.parseLyricTimes(rawMetaLyric, title, artist)
-                : new long[0];
-        // lyric candidates, real text only: metadata lyric field,
-        // notification text/sub-text/title and a lyric line found
-        // riding an unused field (v2.23 汽水音乐 shape variants).
-        // Echoes of title/artist/album are rejected inside
-        // pickLyric/cleanLyric; no candidate -> 暂无歌词.
-        // v2.25 order = the path that used to work first:
-        // 1) metadata lyric field, 2) lyric line riding the
-        // title field （汽水音乐 original shape), 3) the playing
-        // app's notification current line, 4) scored deep scan
-        // last (v2.24 put it before 2 and a numeric media id
-        // won over the real lyric sentence).
-        String identity = (controller != null
-                ? controller.getPackageName() : "")
-                + "|" + title + "|" + artist;
-        if (!identity.equals(lastIdentity)) {
-            lastIdentity = identity;
-            lyric = null; // song/app changed: no stale lyric
+        String[] newLines = MusicState.parseLyricLines(
+                rawMetaLyric, title, artist);
+        if (newLines.length > 0) {
+            lyricLines = newLines;
+            lyricTimes = MusicState.parseLyricTimes(
+                    rawMetaLyric, title, artist);
         }
-        lyric = MusicState.cleanLyric(rawMetaLyric, title, artist,
-                album);
-        if (lyric == null && titleLyric != null)
-            lyric = MusicState.cleanLyric(titleLyric, title, artist,
+        // (empty parse keeps previous lines within the song)
+        // v2.25 parse order = the path that used to work first:
+        // 1) metadata lyric field, 2) title-field lyric line
+        // （汽水音乐）, 3) notification current line, 4) scored
+        // deep scan last (numeric-id/echo filters inside).
+        // v2.28: result feeds the keeper — a null candidate
+        // keeps the last real line of this song instead of
+        // blanking to 暂无歌词 (notification throttling / tail
+        // field changes); only a song/app change clears.
+        String cand = MusicState.cleanLyric(rawMetaLyric, title,
+                artist, album);
+        String src = "元数据歌词字段";
+        if (cand == null && titleLyric != null) {
+            cand = MusicState.cleanLyric(titleLyric, title, artist,
                     album);
-        if (lyric == null)
-            lyric = MusicState.pickLyric(null,
+            src = "标题字段歌词句";
+        }
+        if (cand == null) {
+            cand = MusicState.pickLyric(null,
                     noti != null ? noti[0] : null,
                     noti != null ? noti[1] : null,
                     noti != null ? noti[2] : null,
                     title, artist, album);
-        if (lyric == null) {
-            lyric = MusicState.pickLyricFromCandidates(
+            src = "通知当前句";
+        }
+        if (cand == null) {
+            cand = MusicState.pickLyricFromCandidates(
                     NaviNotificationListener.notificationAllTextFor(
                             controller != null
                                     ? controller.getPackageName() : null),
                     title, artist, album);
+            src = "通知字段深挖";
         }
-        if (lyric == null) {
-            lyric = MusicState.pickLyricFromCandidates(
+        if (cand == null) {
+            cand = MusicState.pickLyricFromCandidates(
                     metaTextCandidates, title, artist, album);
+            src = "元数据字段深挖";
         }
+        lyric = lyricKeeper.update(
+                controller != null ? controller.getPackageName() : "",
+                title, artist, cand, cand != null ? src : "");
+        if (lyric == null) {
+            lyricLines = new String[0]; lyricTimes = new long[0];
+        }
+        Diag.lyricStatus = lyricKeeper.status();
     }
 
     public long positionMs() {

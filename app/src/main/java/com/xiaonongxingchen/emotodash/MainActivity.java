@@ -57,9 +57,9 @@ public class MainActivity extends Activity implements Engine.Listener, MapPane.H
     // double-tap peek on the map minimal tier. Icons only.
     private android.widget.ScrollView navRail;
     private LinearLayout navContent;
-    private View navRecItem, navStopItem;
+    private View navRecItem;
+    private Icons.IconView navStyleIcon;
     private int navModeBuilt = -1;
-    private final View[] styleChips = new View[3];
     private final DashMath.DrawerState navState =
             new DashMath.DrawerState();
     private boolean navViewOpen;
@@ -775,15 +775,12 @@ public class MainActivity extends Activity implements Engine.Listener, MapPane.H
                 + DashMath.STYLE_SUBS[next], Toast.LENGTH_SHORT).show();
     }
 
+    /** v2.28: single style-cycle icon shows current style. */
     private void updateStyleChips() {
-        int sel = Prefs.dashStyle(this);
-        int[] accents = {0xFF9FD0FF, 0xFFFFC400, 0xFF22E6A8};
-        for (int i = 0; i < styleChips.length; i++) {
-            if (styleChips[i] == null) continue;
-            styleChips[i].setBackground(i == sel
-                    ? Ui.glassAccent(this, 14, accents[i])
-                    : Ui.glass(this, 14));
-        }
+        if (navStyleIcon == null) return;
+        int[] chipIcons = {Icons.MOON, Icons.BOLT, Icons.GAUGE};
+        navStyleIcon.setType(chipIcons[DashMath.clampStyle(
+                Prefs.dashStyle(this))]);
     }
 
     // ================= lifecycle =================
@@ -1967,9 +1964,8 @@ public class MainActivity extends Activity implements Engine.Listener, MapPane.H
      *  handle/strip). Summoned by left-edge swipe/tap or map
      *  double-tap peek; ~3.5 s idle auto-retract; tap outside or
      *  picking an icon retracts; long-press an icon shows its
-     *  name. Pure page: style icons + map/record/stop/nearby/
-     *  history/more/settings. Map page (slim): pure-dashboard/
-     *  record/stop/nearby/history/more/settings. */
+     *  name. v2.28 slim: pure = style-cycle/map/record/settings;
+     *  map = pure-dashboard/style-cycle/record/settings. */
     private void buildNavRail() {
         navRail = new android.widget.ScrollView(this);
         navRail.setBackground(Ui.glass(this, 20));
@@ -1995,39 +1991,38 @@ public class MainActivity extends Activity implements Engine.Listener, MapPane.H
         rebuildNavRail(Prefs.dashMode(this));
     }
 
+    /** v2.28 slim rail (user: 太多了，只留常用的）: pure page =
+     *  风格轮换 / 地图仪表 / 记录 / 设置 (4); map page = 纯仪表 /
+     *  风格轮换 / 记录 / 设置 (4, style switch on both pages).
+     *  周边/历史/更多 moved into Settings
+     *  （记录 section). Record merged: tap start/pause/resume,
+     *  long-press ends + saves. */
     private void rebuildNavRail(int mode) {
         if (navContent == null || navModeBuilt == mode) return;
         navModeBuilt = mode;
         navContent.removeAllViews();
-        for (int i = 0; i < styleChips.length; i++) styleChips[i] = null;
+        navStyleIcon = null;
+        int[] chipIcons = {Icons.MOON, Icons.BOLT, Icons.GAUGE};
+        View styleItem = navItem(
+                chipIcons[DashMath.clampStyle(Prefs.dashStyle(this))],
+                "切换表盘风格（月球/极速/经典）", false,
+                () -> setStyle((Prefs.dashStyle(this) + 1) % 3));
+        navStyleIcon = (Icons.IconView)
+                ((FrameLayout) styleItem).getChildAt(0);
         if (mode == 1) {
-            int[] chipIcons = {Icons.MOON, Icons.BOLT, Icons.GAUGE};
-            for (int i = 0; i < 3; i++) {
-                final int style = i;
-                View chip = navItem(chipIcons[i],
-                        DashMath.STYLE_NAMES[i] + "表盘", false,
-                        () -> setStyle(style));
-                styleChips[i] = chip;
-                addNavItem(chip);
-            }
+            addNavItem(styleItem);
             addNavItem(navItem(Icons.MAP, "地图仪表", false,
                     () -> { stopDemo(); applyDashMode(0, true); }));
         } else {
             addNavItem(navItem(Icons.GAUGE, "纯仪表", false,
                     () -> applyDashMode(1, true)));
+            addNavItem(styleItem);
         }
-        navRecItem = navItem(Icons.ROUTE, "开始/暂停记录", true,
-                () -> { if (demoMode) stopDemo(); else onRecButton(); });
+        navRecItem = navItem(Icons.ROUTE,
+                "记录（点按开始/暂停，长按结束）", true,
+                () -> { if (demoMode) stopDemo(); else onRecButton(); },
+                () -> { if (engine.recState != 0) onStopButton(); });
         addNavItem(navRecItem);
-        navStopItem = navItem(Icons.TIMER, "结束记录", false,
-                this::onStopButton);
-        addNavItem(navStopItem);
-        addNavItem(navItem(Icons.PIN, "周边", false, this::showPoiMenu));
-        addNavItem(navItem(Icons.HISTORY, "历史记录", false,
-                () -> safeStart(new Intent(this, HistoryActivity.class))));
-        addNavItem(navItem(Icons.LAYERS, "更多", false,
-                () -> safeStartForResult(
-                        new Intent(this, MoreActivity.class), 43)));
         addNavItem(navItem(Icons.GEAR, "设置", false, this::openSettings));
         updateStyleChips();
         updateRecButtons();
@@ -2077,6 +2072,11 @@ public class MainActivity extends Activity implements Engine.Listener, MapPane.H
      *  the name (and extends the auto-retract deadline). */
     private FrameLayout navItem(int icon, String name, boolean accent,
                                 Runnable action) {
+        return navItem(icon, name, accent, action, null);
+    }
+
+    private FrameLayout navItem(int icon, String name, boolean accent,
+                                Runnable action, Runnable longAction) {
         FrameLayout item = new FrameLayout(this);
         if (accent) {
             android.graphics.drawable.GradientDrawable d =
@@ -2107,7 +2107,13 @@ public class MainActivity extends Activity implements Engine.Listener, MapPane.H
         item.setOnLongClickListener(v -> {
             navState.interact(System.currentTimeMillis());
             scheduleNavAutoHide();
-            Toast.makeText(this, name, Toast.LENGTH_SHORT).show();
+            if (longAction != null && engine.recState != 0) {
+                navState.select();
+                refreshNavRail(true);
+                longAction.run();
+            } else {
+                Toast.makeText(this, name, Toast.LENGTH_SHORT).show();
+            }
             return true;
         });
         return item;
@@ -2228,16 +2234,14 @@ public class MainActivity extends Activity implements Engine.Listener, MapPane.H
     }
 
     private void updateRecButtons() {
-        // icon-only rail: stop dims when idle; record name (for
-        // long-press toast / accessibility) follows the state
+        // merged record item: name follows state (long-press
+        // toast / accessibility); long-press ends when recording
         if (navRecItem != null)
             navRecItem.setContentDescription(demoMode ? "退出演示"
                     : engine.recState == 0 ? "开始记录"
-                    : engine.recState == 1 ? "暂停记录" : "继续记录");
-        if (navStopItem != null) {
-            navStopItem.setEnabled(engine.recState != 0);
-            navStopItem.setAlpha(engine.recState != 0 ? 1f : 0.4f);
-        }
+                    : engine.recState == 1
+                            ? "暂停记录（长按结束）"
+                            : "继续记录（长按结束）");
     }
 
     private void updateClock() {
@@ -2704,7 +2708,8 @@ public class MainActivity extends Activity implements Engine.Listener, MapPane.H
     @Override
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
-        if (requestCode == 43 && resultCode == RESULT_OK && data != null) {
+        if ((requestCode == 43 || requestCode == 44)
+                && resultCode == RESULT_OK && data != null) {
             String action = data.getStringExtra("action");
             if ("rainlock".equals(action)) enableRainLock();
             else if ("timer050".equals(action)) armTimer();
@@ -2729,7 +2734,9 @@ public class MainActivity extends Activity implements Engine.Listener, MapPane.H
         runOnUiThread(() -> weatherStr = text);
     }
     @Override public void openSettings() {
-        safeStart(new Intent(this, SettingsActivity.class));
+        // for-result: Settings can hand back 周边/更多 actions
+        // (v2.28 rail slimming moved them into Settings)
+        safeStartForResult(new Intent(this, SettingsActivity.class), 44);
     }
 
     private void safeStart(Intent i) {

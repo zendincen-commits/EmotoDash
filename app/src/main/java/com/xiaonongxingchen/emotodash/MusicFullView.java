@@ -405,125 +405,22 @@ public class MusicFullView extends View {
         drawEdgeWave(cv, w, h, s, alpha);
     }
 
-    /** v2.23 ocean edge waves: THREE thin glowing wave layers
-     *  around all four edges with ROUNDED corners, shrinking
-     *  layer gaps （外疏内密）, each inner layer paler in colour
-     *  and alpha （越来越淡）, brightness gradient flowing along
-     *  each line, crests phase-lagged rolling inward like surf.
-     *  Bottom-edge-only when the setting says so. Colour sampled
-     *  from album art; paused, the stack settles flat.
-     *  Playback-state animation only — no audio sampling. */
+    /** v2.28 border effects, unmistakable: OCEAN = filled
+     *  translucent layers stacked from the edge （一层层， video
+     *  look); HILL = single thin line, baseline off-screen,
+     *  dense crests entering. Range 四周/仅下方 in settings. */
     private void drawEdgeWave(Canvas cv, int w, int h, float s,
                               float alpha) {
-        // v2.26 border effect switch; v2.27 waves hug the edge
-        // from just inside so the whole wave reads
         if (borderEffect == MusicFx.FX_OFF) return;
         if (borderEffect == MusicFx.FX_HILL) {
             MusicFx.drawHillBorder(cv, fill, stroke, w, h, waveTime,
                     waveAmp, s, waveColor, alpha, wavePerimeter,
                     waveSens);
-            return;
+        } else {
+            MusicFx.drawOceanBorder(cv, fill, stroke, w, h, waveTime,
+                    waveAmp, s, waveColor, alpha, wavePerimeter,
+                    waveSens);
         }
-        if (!wavePerimeter) {
-            // v2.27: pulled inside — most of the wave visible
-            drawWave(cv, 0f, w, h - 4f * s,
-                    56f * s, s, alpha);
-            return;
-        }
-        float glow = 0.25f + 0.75f * waveAmp;
-        stroke.setStyle(Paint.Style.STROKE);
-        stroke.setStrokeCap(Paint.Cap.ROUND);
-        stroke.setStrokeJoin(Paint.Join.ROUND);
-        int n = 380;
-        for (int layer = MusicState.WAVE_LAYERS - 1; layer >= 0; layer--) {
-            float[] lp = MusicState.waveLayerParams(layer);
-            // v2.27: centreline inside the edge (was off-screen)
-            float inset = (MusicState.OCEAN_EDGE_INSET_S
-                    + lp[0] * 8f) * s;
-            float cornerR = 68f * s;
-            float ampPx = (6f + 7.5f * waveSens) * s * lp[1];
-            int col = MusicState.waveLayerColor(waveColor, layer);
-            Path line = new Path();
-            float[][] pts = new float[n + 1][];
-            for (int i = 0; i <= n; i++) {
-                pts[i] = MusicState.perimeterWavePoint(
-                        i / (float) n, inset, inset, w - inset, h - inset,
-                        waveTime - lp[3], waveAmp, ampPx, cornerR);
-                if (i == 0) line.moveTo(pts[i][0], pts[i][1]);
-                else line.lineTo(pts[i][0], pts[i][1]);
-            }
-            line.close();
-            float la = alpha * lp[2];
-            // water-light halo wash (whole rounded loop)
-            stroke.setShadowLayer(11f * s, 0f, 0f,
-                    a(col, la * 0.85f * glow));
-            stroke.setStrokeWidth(7f * s * lp[4]);
-            stroke.setColor(a(col, la * 0.14f * glow));
-            cv.drawPath(line, stroke);
-            stroke.setStrokeWidth(3.6f * s * lp[4]);
-            stroke.setColor(a(col, la * 0.38f * glow));
-            cv.drawPath(line, stroke);
-            // gradient core: segmented, alpha flows along the line
-            stroke.setStrokeWidth(1.8f * s * lp[4]);
-            int seg = 76;
-            for (int k = 0; k < seg; k++) {
-                int i0 = k * n / seg, i1 = (k + 1) * n / seg;
-                float ga = alpha * MusicState.waveGradientAlpha(
-                        layer, (k + 0.5f) / seg, waveTime);
-                stroke.setColor(a(col, ga * (0.55f + 0.45f * glow)));
-                cv.drawLine(pts[i0][0], pts[i0][1],
-                        pts[i1][0], pts[i1][1], stroke);
-            }
-        }
-        stroke.setShadowLayer(0f, 0f, 0f, 0);
-    }
-
-    /** Bottom wave: three layered thin glowing lines, shrinking
-     *  gaps, paler inward, gradient alpha flowing along each
-     *  line; colour sampled from album art. Animation only. */
-    private void drawWave(Canvas cv, float left, float right,
-                          float baseY, float maxH, float s, float alpha) {
-        float glow = 0.25f + 0.75f * waveAmp;
-        stroke.setStyle(Paint.Style.STROKE);
-        stroke.setStrokeCap(Paint.Cap.ROUND);
-        stroke.setStrokeJoin(Paint.Join.ROUND);
-        int n = 140;
-        for (int layer = MusicState.WAVE_LAYERS - 1; layer >= 0; layer--) {
-            float[] lp = MusicState.waveLayerParams(layer);
-            float midY = baseY - maxH * 0.30f - lp[0] * 9f * s;
-            float ampPx = maxH * 0.30f * waveSens * lp[1];
-            int col = MusicState.waveLayerColor(waveColor, layer);
-            float[][] pts = new float[n + 1][];
-            Path line = new Path();
-            for (int i = 0; i <= n; i++) {
-                float x01 = i / (float) n;
-                float x = left + (right - left) * x01;
-                float y = midY + MusicState.waveLineOffsetLayer(x01,
-                        waveTime, waveAmp, layer) * ampPx;
-                pts[i] = new float[]{x, y};
-                if (i == 0) line.moveTo(x, y); else line.lineTo(x, y);
-            }
-            float la = alpha * lp[2];
-            stroke.setShadowLayer(10f * s, 0f, 0f,
-                    a(col, la * 0.85f * glow));
-            stroke.setStrokeWidth(6f * s * lp[4]);
-            stroke.setColor(a(col, la * 0.15f * glow));
-            cv.drawPath(line, stroke);
-            stroke.setStrokeWidth(3.2f * s * lp[4]);
-            stroke.setColor(a(col, la * 0.40f * glow));
-            cv.drawPath(line, stroke);
-            stroke.setStrokeWidth(1.8f * s * lp[4]);
-            int seg = 40;
-            for (int k = 0; k < seg; k++) {
-                int i0 = k * n / seg, i1 = (k + 1) * n / seg;
-                float ga = alpha * MusicState.waveGradientAlpha(
-                        layer, (k + 0.5f) / seg, waveTime);
-                stroke.setColor(a(col, ga * (0.55f + 0.45f * glow)));
-                cv.drawLine(pts[i0][0], pts[i0][1],
-                        pts[i1][0], pts[i1][1], stroke);
-            }
-        }
-        stroke.setShadowLayer(0f, 0f, 0f, 0);
     }
 
     private void setBtn(int id, float cx, float cy, float r) {

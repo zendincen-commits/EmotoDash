@@ -25,6 +25,8 @@ public final class Diag {
      *  diagnostic log can show where 汽水音乐 hides the lyric
      *  line without recording any private content. */
     public static volatile String lyricFieldNames = "";
+    /** v2.28 lyric source + keeper status (no lyric text). */
+    public static volatile String lyricStatus = "";
 
     public static File crashFile(Context c) {
         return new File(c.getFilesDir(), "last_crash.txt");

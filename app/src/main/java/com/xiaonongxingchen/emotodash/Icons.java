@@ -24,7 +24,7 @@ public final class Icons {
             WRENCH = 29, WC = 30, STORE = 31, BOOK = 32;
 
     public static class IconView extends View {
-        private final int type;
+        private int type;
         private final int chipColor;
         private final Paint stroke = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final Paint fill = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -38,6 +38,12 @@ public final class Icons {
             stroke.setStrokeCap(Paint.Cap.ROUND);
             stroke.setStrokeJoin(Paint.Join.ROUND);
             fill.setStyle(Paint.Style.FILL);
+        }
+
+        /** v2.28: style-cycle rail icon follows current style. */
+        public void setType(int type) {
+            this.type = type;
+            invalidate();
         }
 
         @Override

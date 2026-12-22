@@ -629,13 +629,13 @@ public class DashMathTest {
                         }
                     }
                     if (scatter && !minimal) {
-                        // control column swapped to the far right edge,
-                        // clear of the arc line + ticks
-                        ok(mc.r[DashMath.CH_CONTROL][2] >= w - 12f * den,
-                                tag + " control at right edge");
-                        ok(mc.r[DashMath.CH_ARC][2]
-                                        < mc.r[DashMath.CH_CONTROL][0],
-                                tag + " arc left of control column");
+                        // v2.28 arc block whole at the far right edge,
+                        // zoom/回到我 swapped to the arc's left
+                        ok(mc.r[DashMath.CH_ARC][2] >= w - 14f * mc.unit,
+                                tag + " arc at far right edge");
+                        ok(mc.r[DashMath.CH_CONTROL][2]
+                                        < mc.r[DashMath.CH_ARC][0],
+                                tag + " control left of arc");
                         ok(mc.arcItemH >= 30f * mc.unit,
                                 tag + " arc capsules tall: " + mc.arcItemH);
                     }
@@ -938,6 +938,9 @@ public class DashMathTest {
         float[] rrc = DashMath.navRailRect(90, 0, 0, 930, 2.2f);
         ok(rrc[0] == 0, "v2.26 rail flush x=0 even with cutout inset");
         // v2.26 icon fit: 10 icons on 930px @2.6 density fit+centre
+        ok(DashMath.navRailItemCount(1) == 4
+                && DashMath.navRailItemCount(0) == 4,
+                "v2.28 slim rail counts pure4/map4 style both");
         float[] fit10 = DashMath.navRailFit(930, 2.6f, 10);
         ok(fit10[2] <= 930 - 16 * 2.6f + 0.01f,
                 "10 rail icons fit screen height, no overflow");

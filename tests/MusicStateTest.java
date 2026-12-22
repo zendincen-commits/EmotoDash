@@ -401,14 +401,14 @@ public class MusicStateTest {
                     "perimeter displacement bounded");
         }
         // ocean layers: inward, decaying, phase-lagged in order
-        float prevAmp = 2f, prevAlpha = 2f, prevLag = -1f, prevW = 2f;
+        float prevAmp = 2f, prevAlpha = 2f, prevLag = -1f, prevW = 2f, prevInset = -1f;
         for (int l = 0; l < MusicState.WAVE_LAYERS; l++) {
             float[] lp = MusicState.waveLayerParams(l);
-            ok(lp[0] >= l * 0.8f, "layer inset steps inward");
+            ok(l == 0 ? lp[0] == 0f : lp[0] > prevInset, "layer inset steps inward");
             ok(lp[1] < prevAmp && lp[2] < prevAlpha && lp[4] < prevW,
                     "layer amp/alpha/width decay");
             ok(lp[3] > prevLag, "layer phase lag increases (rolls in)");
-            prevAmp = lp[1]; prevAlpha = lp[2]; prevLag = lp[3]; prevW = lp[4];
+            prevAmp = lp[1]; prevAlpha = lp[2]; prevLag = lp[3]; prevW = lp[4]; prevInset = lp[0];
         }
         // lagged layer differs from crest at same t (not a copy)
         boolean differs = false;
@@ -461,13 +461,24 @@ public class MusicStateTest {
                 "某歌手唱起那年山岗上的风",
                 "long lyric mentioning names kept");
 
-        // ---- v2.23 ocean: 3 layers, shrinking gaps, fading ----
-        ok(MusicState.WAVE_LAYERS == 3, "three wave layers");
+        // ---- v2.28 ocean: 4 filled layers, shrinking gaps ----
+        ok(MusicState.WAVE_LAYERS == 4, "four filled wave layers");
         float g1 = MusicState.waveLayerParams(1)[0]
                 - MusicState.waveLayerParams(0)[0];
         float g2 = MusicState.waveLayerParams(2)[0]
                 - MusicState.waveLayerParams(1)[0];
-        ok(g1 > g2 && g2 > 0, "layer gaps shrink inward");
+        float g3 = MusicState.waveLayerParams(3)[0]
+                - MusicState.waveLayerParams(2)[0];
+        ok(g1 > g2 && g2 > g3 && g3 > 0,
+                "layer gaps shrink inward");
+        ok(MusicState.oceanFillAlpha(0)
+                        > MusicState.oceanFillAlpha(1)
+                && MusicState.oceanFillAlpha(1)
+                        > MusicState.oceanFillAlpha(2)
+                && MusicState.oceanFillAlpha(2)
+                        > MusicState.oceanFillAlpha(3)
+                && MusicState.oceanFillAlpha(3) > 0f,
+                "ocean fill alpha fades inward");
         int base = 0xFF2288CC;
         int c0 = MusicState.waveLayerColor(base, 0);
         int c1 = MusicState.waveLayerColor(base, 1);
@@ -597,12 +608,31 @@ public class MusicStateTest {
         }
         ok(Math.abs(meanL - meanR) / 50.0 < 0.12,
                 "hill undulates evenly across the bar");
-        // v2.27 border insets inside the edge, still hugging it
-        ok(MusicState.HILL_EDGE_INSET_S > 0
-                && MusicState.HILL_EDGE_INSET_S <= 4f
+        // v2.28 hill baseline OFF-screen, ocean crest inside
+        ok(MusicState.HILL_EDGE_INSET_S < 0
+                && MusicState.HILL_EDGE_INSET_S >= -20f
                 && MusicState.OCEAN_EDGE_INSET_S > 0
-                && MusicState.OCEAN_EDGE_INSET_S <= 12f,
-                "edge waves pulled inside, still at the edge");
+                && MusicState.OCEAN_EDGE_INSET_S <= 14f,
+                "hill baseline off-screen, ocean stacked inside");
+        // dense fine hills: many crests around the perimeter
+        int crests = 0;
+        float prevH = MusicState.perimeterHillHeight(0f, 2f, 1f);
+        float prevD = 0f;
+        for (int i = 1; i <= 400; i++) {
+            float hh = MusicState.perimeterHillHeight(i / 400f, 2f, 1f);
+            float d = hh - prevH;
+            if (prevD > 0 && d < 0) crests++;
+            if (d != 0) prevD = d;
+            prevH = hh;
+        }
+        ok(crests >= 8, "hill crests dense, not long flat runs: "
+                + crests);
+        // perimeter base point: expanded rect = off-screen base,
+        // inward normal points into the screen
+        float[] bp = MusicState.perimeterBasePoint(0.5f,
+                -36, -36, 2084, 966, 200);
+        ok(bp[1] > 900 && bp[3] < 0,
+                "bottom base off-screen, normal inward");
         ok(MusicState.hillHeight(0.5f, 0.5f, 1f, 0f)
                 < hAtHead, "paused hill settles lower");
         for (int i = 0; i <= 20; i++) {
@@ -637,6 +667,32 @@ public class MusicStateTest {
         }
         ok(pMax - pMin < hMax - hMin,
                 "paused hill calmer than playing");
+
+        // ---- v2.28 lyric keeper: empty updates keep, song clears ----
+        MusicState.LyricKeeper k = new MusicState.LyricKeeper();
+        eq(k.update("com.luna.music", "雪 Distance", "Capper",
+                "风吹过山岗的夜晚", "标题字段歌词句"),
+                "风吹过山岗的夜晚", "keeper accepts first line");
+        eq(k.update("com.luna.music", "雪 Distance", "Capper",
+                null, ""), "风吹过山岗的夜晚",
+                "empty update keeps last line (tail/throttle)");
+        eq(k.update("com.luna.music", "歌词句冒充标题", "Capper",
+                null, ""), "风吹过山岗的夜晚",
+                "title flicker with no candidate keeps line");
+        ok(k.emptyUpdates() == 2, "keeper counts empty updates");
+        eq(k.update("com.luna.music", "雪 Distance", "Capper",
+                "下一句歌词来了", "通知当前句"), "下一句歌词来了",
+                "new line replaces kept line");
+        eq(k.update("com.netease.cloudmusic", "别的歌", "歌手",
+                null, ""), null, "app change clears lyric");
+        eq(k.update("com.netease.cloudmusic", "别的歌", "歌手",
+                "新歌的歌词句", "通知当前句"), "新歌的歌词句",
+                "new app line accepted");
+        eq(k.update("com.netease.cloudmusic", "下一首歌", "歌手",
+                "下一首的歌词", "通知当前句"), "下一首的歌词",
+                "song change with candidate swaps line");
+        ok(k.status().contains("通知当前句"),
+                "keeper status records source");
 
         System.out.println("MusicStateTest OK (" + checks + " checks)");
     }

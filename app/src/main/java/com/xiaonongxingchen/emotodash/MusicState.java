@@ -527,6 +527,67 @@ public final class MusicState {
         return h < 0.04f ? 0.04f : h > 1f ? 1f : h;
     }
 
+    /** v2.28 lyric persistence: within one song a lyric line
+     *  must NOT vanish on a single empty update (notification
+     *  throttling / session rebuild / tail-of-song field changes
+     *  all produce transient nulls — user: 歌词又没有了 at
+     *  2:44/2:46). Keep the last real line until a new line
+     *  arrives or the song/app really changes. A title-field
+     *  flicker with no candidate (汽水 puts the lyric in the
+     *  title field, so resolved title can wobble) is NOT a song
+     *  change. Pure + desktop-tested. */
+    public static final class LyricKeeper {
+        private String pkg = "", title = "", artist = "";
+        private String lyric, source = "";
+        private int emptyUpdates;
+        private String status = "暂无歌词（尚未收到）";
+
+        /** Feed one parse result; returns the line to display. */
+        public String update(String pkg, String title,
+                             String artist, String candidate,
+                             String candidateSource) {
+            String p = pkg == null ? "" : pkg.trim();
+            String ti = title == null ? "" : title.trim();
+            String ar = artist == null ? "" : artist.trim();
+            boolean pkgChanged = !p.isEmpty() && !this.pkg.isEmpty()
+                    && !p.equals(this.pkg);
+            boolean songChanged = pkgChanged
+                    || (candidate != null && !ti.isEmpty()
+                            && !this.title.isEmpty()
+                            && !ti.equals(this.title));
+            if (songChanged) {
+                lyric = null; source = ""; emptyUpdates = 0;
+            }
+            if (!p.isEmpty()) this.pkg = p;
+            // only learn title/artist from updates that carry a
+            // candidate or match what we know (flicker guard)
+            if (!ti.isEmpty() && (candidate != null
+                    || this.title.isEmpty() || ti.equals(this.title)))
+                this.title = ti;
+            if (!ar.isEmpty()) this.artist = ar;
+            if (candidate != null && !candidate.trim().isEmpty()) {
+                lyric = candidate.trim();
+                source = candidateSource == null ? ""
+                        : candidateSource;
+                emptyUpdates = 0;
+                status = "有歌词 · 来源 " + source;
+            } else {
+                emptyUpdates++;
+                status = lyric != null
+                        ? "空更新保留上一句（连续 " + emptyUpdates
+                                + " 次）· 来源 " + source
+                        : "暂无歌词（连续 " + emptyUpdates
+                                + " 次空更新）";
+            }
+            return lyric;
+        }
+
+        public String lyric() { return lyric; }
+        public String source() { return source; }
+        public String status() { return status; }
+        public int emptyUpdates() { return emptyUpdates; }
+    }
+
     // ---------- v2.14 multi-line lyrics (real text only) ----------
     /** Parse a full lyric text (LRC with [mm:ss.xx] stamps, or
      *  plain multi-line) into display lines. Header tags and
@@ -711,9 +772,12 @@ public final class MusicState {
                 tSec, amp, ampPx, r);
     }
 
-    public static float[] perimeterWavePoint(float t01, float left,
-            float top, float right, float bottom, float tSec,
-            float amp, float ampPx, float cornerR) {
+    /** Base point + inward normal on the rounded-rect perimeter
+     *  (no wave displacement): {x, y, nx, ny}. v2.28 hill border
+     *  uses it with the rect expanded past the screen edge so the
+     *  baseline sits off-screen and only crests enter. */
+    public static float[] perimeterBasePoint(float t01, float left,
+            float top, float right, float bottom, float cornerR) {
         float wdt = Math.max(2f, right - left);
         float hgt = Math.max(2f, bottom - top);
         float r = Math.max(0f, Math.min(cornerR,
@@ -755,14 +819,24 @@ public final class MusicState {
             y = top + r + r * (float) Math.sin(a);
             nx = -(float) Math.cos(a); ny = -(float) Math.sin(a);
         }
+        return new float[]{x, y, nx, ny};
+    }
+
+    public static float[] perimeterWavePoint(float t01, float left,
+            float top, float right, float bottom, float tSec,
+            float amp, float ampPx, float cornerR) {
+        float[] b = perimeterBasePoint(t01, left, top, right,
+                bottom, cornerR);
+        double tt = t01 - Math.floor(t01);
         float off = perimeterWaveOffset((float) tt, tSec, amp) * ampPx;
-        return new float[]{x + nx * off, y + ny * off};
+        return new float[]{b[0] + b[2] * off, b[1] + b[3] * off};
     }
 
     // ---------- layered ocean waves （海浪一层一层） ----------
-    /** v2.23: three stacked wave layers (was five — user asked
-     *  for fewer, with shrinking gaps and fading colour). */
-    public static final int WAVE_LAYERS = 3;
+    /** v2.28: FOUR filled translucent layers stacked from the
+     *  edge inward (the video's 一层层 mound stack), clearly
+     *  distinct from the single-line hill border. */
+    public static final int WAVE_LAYERS = 4;
 
     /**
      * Layer parameters for the ocean-wave stack: layer 0 is the
@@ -774,13 +848,13 @@ public final class MusicState {
      * {insetSteps, ampScale, alphaScale, phaseLagSec, widthScale}
      * where insetSteps multiplies the view's layer spacing.
      */
-    private static final float[] WAVE_INSETS = {0f, 1.00f, 1.62f};
+    private static final float[] WAVE_INSETS = {0f, 1.00f, 1.62f, 2.08f};
     public static float[] waveLayerParams(int layer) {
         int l = layer < 0 ? 0 : Math.min(layer, WAVE_LAYERS - 1);
         return new float[]{
                 WAVE_INSETS[l],                 // shrinking gaps
                 1f - 0.16f * l,                 // amplitude decay
-                (float) Math.pow(0.55, l),      // alpha: paler inward
+                (float) Math.pow(0.62, l),      // alpha: paler inward
                 0.18f * l,                      // phase lag (rolls in)
                 1f - 0.15f * l};                // core width decay
     }
@@ -790,7 +864,7 @@ public final class MusicState {
      *  Returns opaque ARGB; the view applies alpha. */
     public static int waveLayerColor(int baseArgb, int layer) {
         int l = layer < 0 ? 0 : Math.min(layer, WAVE_LAYERS - 1);
-        float pale = 0.30f * l; // 0 / .30 / .60 toward white
+        float pale = 0.22f * l; // paler toward white per layer
         int r = (baseArgb >> 16) & 0xFF;
         int g = (baseArgb >> 8) & 0xFF;
         int b = baseArgb & 0xFF;
@@ -798,6 +872,14 @@ public final class MusicState {
         g += (int) ((255 - g) * pale);
         b += (int) ((255 - b) * pale);
         return 0xFF000000 | (r << 16) | (g << 8) | b;
+    }
+
+    /** Fill alpha of one ocean layer's translucent band (v2.28):
+     *  stacked bands accumulate toward the edge, each inner
+     *  layer fainter — the video's layered-mound look. */
+    public static float oceanFillAlpha(int layer) {
+        int l = layer < 0 ? 0 : Math.min(layer, WAVE_LAYERS - 1);
+        return new float[]{0.27f, 0.21f, 0.16f, 0.11f}[l];
     }
 
     /** Gradient alpha along one wave line (v2.23): brightness
@@ -848,12 +930,12 @@ public final class MusicState {
     }
 
     // ---------- v2.25 wave-hill progress + border ----------
-    /** v2.27 edge-border insets (in view units s): the border
-     *  line sits just INSIDE the screen edge so the wave reads
-     *  whole, still hugging the edge (v2.26 pushed it off-screen
-     *  and the user said too much was outside). */
-    public static final float HILL_EDGE_INSET_S = 2f;
-    public static final float OCEAN_EDGE_INSET_S = 8f;
+    /** v2.28 edge-border insets (view units s): HILL baseline
+     *  sits just OUTSIDE the screen edge (negative inset — user:
+     *  边界正好在屏幕外）, only the crests探进屏内； OCEAN
+     *  outermost crest starts just inside, layers stack inward. */
+    public static final float HILL_EDGE_INSET_S = -14f;
+    public static final float OCEAN_EDGE_INSET_S = 10f;
 
     /**
      * Hill height 0..1 at x01 along the progress bar (video
@@ -884,11 +966,11 @@ public final class MusicState {
         // wave trains, none of them tied to the playhead
         double h = 0.30
                 + 0.34 * Math.pow(0.5 + 0.5 * Math.sin(
-                        2 * Math.PI * 3 * x - tSec * 1.6), 1.6)
+                        2 * Math.PI * 6 * x - tSec * 1.9), 1.6)
                 + 0.24 * Math.pow(0.5 + 0.5 * Math.sin(
-                        2 * Math.PI * 5 * x + tSec * 2.3 + 1.7), 2.0)
+                        2 * Math.PI * 11 * x + tSec * 2.7 + 1.7), 2.0)
                 + 0.12 * (0.5 + 0.5 * Math.sin(
-                        2 * Math.PI * 9 * x - tSec * 3.1));
+                        2 * Math.PI * 17 * x - tSec * 3.6));
         // no playhead linkage: frac deliberately unused (f kept
         // for API compatibility with the border variant)
         double v = h * a * beat * (0.70 + 0.13 * sens);
@@ -909,9 +991,9 @@ public final class MusicState {
         double a = 0.18 + 0.82 * Math.max(0f, Math.min(1f, amp));
         double beat = 0.75 + 0.25 * waveBeat(tSec);
         double h = 0.62 * Math.pow(0.5 + 0.5 * Math.sin(
-                        2 * Math.PI * (5 * t) - tSec * 0.9), 2.2)
+                        2 * Math.PI * (11 * t) - tSec * 1.1), 2.2)
                 + 0.38 * Math.pow(0.5 + 0.5 * Math.sin(
-                        2 * Math.PI * (9 * t) + tSec * 1.4 + 1.3), 2.6);
+                        2 * Math.PI * (19 * t) + tSec * 1.7 + 1.3), 2.6);
         double v = h * a * beat;
         return (float) (v < 0 ? 0 : v > 1 ? 1 : v);
     }

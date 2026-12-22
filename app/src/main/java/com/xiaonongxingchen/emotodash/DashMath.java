@@ -1184,6 +1184,14 @@ public final class DashMath {
         return new float[]{0f, t, 58f * dp, b};
     }
 
+    /** v2.28 slim nav rail: 4 icons each page — pure （风格轮换/
+     *  地图/记录/设置）, map （纯仪表/风格轮换/记录/设置）; style
+     *  switch on BOTH pages; 周边/历史/更多 moved into Settings.
+     *  mode 1 = pure, 0 = map. */
+    public static int navRailItemCount(int mode) {
+        return 4;
+    }
+
     /** v2.26 nav-rail icon fit: item size (px) so the whole icon
      *  group fits the screen height and can centre vertically
      *  with equal top/bottom space (previously fixed 44dp items
@@ -1277,13 +1285,11 @@ public final class DashMath {
      * a single source of truth; desktop tests assert pairwise
      * non-overlap inside the safe area at common landscape sizes.
      *
-     * Scattered-full zones: top information band (compass, chips,
-     * heading, clock, battery/GPS — widths scale to fit), speed
-     * disc left below the band, follow + address on their own row
-     * above the dock, vertical arc module left of the control
-     * column, and the zoom/回到我 column swapped to the far right
-     * edge (the rider's request) with a clear gap to the arc line
-     * and its ticks. The arc keeps its v2.9 ")" inward opening.
+     * Scattered-full zones: top information band, speed disc
+     * left below the band, follow + address on their own row,
+     * and (v2.28, rider's request) the vertical-arc block whole
+     * at the FAR RIGHT edge with the zoom/回到我 column swapped
+     * to its left. The arc keeps its v2.9 ")" inward opening.
      *
      * controlRightPx is the control column's right edge (scatter:
      * near the right screen edge; cabin: just left of the cabin) —
@@ -1334,7 +1340,10 @@ public final class DashMath {
                 marginL + ctlW, w - safeR - 4f * dp);
         float ctlTop = clamp((h - ctlH) / 2f, bandBottom + 10f * s,
                 Math.max(bandBottom + 10f * s, dockTop - 10f * s - ctlH));
-        if (!minimal)
+        // v2.28 scatter-full: arc module moves to the far right
+        // edge, control column swaps to its LEFT (set below once
+        // the arc rect is known); cabin keeps the column here.
+        if (!minimal && !scatter)
             setRect(c, CH_CONTROL, ctlRight - ctlW, ctlTop, ctlRight,
                     ctlTop + ctlH);
 
@@ -1393,16 +1402,19 @@ public final class DashMath {
                 discBottomLimit - d / 2f);
         setRect(c, CH_DISC, marginL, cy - d / 2f, marginL + d, cy + d / 2f);
 
-        // vertical arc left of the control column: anchor leaves room
-        // for the 26s bulge + 11s ticks + a clear gap to the column
-        float anchor = (ctlRight - ctlW) - 51f * s;
-        arcModule(c, anchor, bandBottom + 12f * s, rowBottom,
-                Math.max(1, arcCount), s);
+        // v2.28: vertical-arc block whole at the FAR RIGHT edge
+        // (user: 弧形那一块完整搬到最后面）, zoom/回到我 column
+        // swapped to the arc's left with a clear gap
+        arcModule(c, marginR - 38f * s, bandBottom + 12f * s,
+                rowBottom, Math.max(1, arcCount), s);
+        float ctlRightScatter = c.r[CH_ARC][0] - 12f * s;
+        setRect(c, CH_CONTROL, ctlRightScatter - ctlW, ctlTop,
+                ctlRightScatter, ctlTop + ctlH);
 
         // address · weather between disc and arc, same row as follow
         float addrH = 36f * s;
         float addrLeft = Math.max(marginL + d, folX2 + folW) + 16f * s;
-        float addrRight = c.r[CH_ARC][0] - 16f * s;
+        float addrRight = c.r[CH_CONTROL][0] - 16f * s;
         // narrow screens: capsule shrinks (text ellipsises inside),
         // never forced wider into the arc module (v2.24)
         if (addrRight < addrLeft + 40f * s)
@@ -1410,7 +1422,7 @@ public final class DashMath {
         setRect(c, CH_ADDRESS, addrLeft, rowBottom - addrH,
                 addrRight, rowBottom);
 
-        trafficRects(c, marginL + d, c.r[CH_ARC][0],
+        trafficRects(c, marginL + d, c.r[CH_CONTROL][0],
                 bandBottom + 10f * s, dp, s);
         return c;
     }

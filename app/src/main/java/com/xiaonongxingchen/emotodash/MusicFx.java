@@ -13,9 +13,13 @@ import android.graphics.Path;
  *    edges (rounded corners) or the bottom edge only.
  *  v2.26: bead ring removed per user; border waves hug the
  *  screen edge with bigger amplitude, scaled by 音波灵敏度.
- *  v2.27: border line pulled just inside the edge so the wave
- *  reads whole (too much was off-screen); progress hills
- *  undulate evenly, playhead is only a small marker.
+ *  v2.27: progress hills undulate evenly, playhead a marker.
+ *  v2.28: the two border effects are now unmistakable — OCEAN
+ *  is the video's stack of filled translucent wave layers
+ *  （一层层， shrinking gaps, fading colour, glow); HILL is a
+ *  single thin line whose baseline sits just OFF-screen so
+ *  only dense fine crests enter. Progress = layered filled
+ *  mounds like the video.
  * All playback-state animation, no audio sampling. Colours are
  * sampled from the album art (waveColor) by the caller.
  */
@@ -63,30 +67,39 @@ public final class MusicFx {
             int waveColor, float alpha, float sensScale,
             boolean playheadDot) {
         float f = frac < 0f ? 0f : Math.min(1f, frac);
-        float hillMax = (16f + 9f * sensScale) * s; // v2.27 taller, soft-capped in MusicState
-        int n = 120;
-        // filled silhouette (whole bar, faint) then played part
-        for (int pass = 0; pass < 2; pass++) {
-            float xEnd = pass == 0 ? barR : barL + (barR - barL) * f;
-            if (pass == 1 && frac < 0f) break;
-            Path hill = new Path();
-            hill.moveTo(barL, progY);
-            for (int i = 0; i <= n; i++) {
-                float x01 = i / (float) n;
-                float x = barL + (barR - barL) * x01;
-                if (x > xEnd) x = xEnd;
-                float y = progY - MusicState.hillHeight(
-                        x01, f, tSec, amp, sensScale) * hillMax;
-                hill.lineTo(x, y);
-                if (x >= xEnd) break;
+        float hillMax = (20f + 11f * sensScale) * s; // soft-capped in MusicState
+        int n = 160;
+        // v2.28 video look: THREE translucent filled mound
+        // layers stacked (tallest/faintest behind, phase-lagged),
+        // played part stronger; crest line on top layer only
+        float[][] layers = {{1f, 0.10f, 0.42f, 0f},
+                {0.72f, 0.16f, 0.55f, 0.35f},
+                {0.46f, 0.24f, 0.70f, 0.7f}};
+        for (float[] lay : layers) {
+            for (int pass = 0; pass < 2; pass++) {
+                float xEnd = pass == 0 ? barR
+                        : barL + (barR - barL) * f;
+                if (pass == 1 && frac < 0f) break;
+                Path hill = new Path();
+                hill.moveTo(barL, progY);
+                for (int i = 0; i <= n; i++) {
+                    float x01 = i / (float) n;
+                    float x = barL + (barR - barL) * x01;
+                    if (x > xEnd) x = xEnd;
+                    float y = progY - MusicState.hillHeight(
+                            x01, f, tSec - lay[3], amp, sensScale)
+                            * hillMax * lay[0];
+                    hill.lineTo(x, y);
+                    if (x >= xEnd) break;
+                }
+                hill.lineTo(xEnd, progY);
+                hill.close();
+                fill.setStyle(Paint.Style.FILL);
+                fill.setShader(null);
+                fill.setColor(a(waveColor,
+                        alpha * (pass == 0 ? lay[1] : lay[2])));
+                cv.drawPath(hill, fill);
             }
-            hill.lineTo(xEnd, progY);
-            hill.close();
-            fill.setStyle(Paint.Style.FILL);
-            fill.setShader(null);
-            fill.setColor(a(waveColor,
-                    alpha * (pass == 0 ? 0.16f : 0.42f)));
-            cv.drawPath(hill, fill);
         }
         // thin crest line over the hills
         stroke.setStyle(Paint.Style.STROKE);
@@ -130,9 +143,10 @@ public final class MusicFx {
     }
 
     /**
-     * Wave-hill border around all four edges (rounded corners):
-     * thin edge line with filled hill bumps bulging inward,
-     * continuous around corners. Bottom-only variant below.
+     * v2.28 wave-hill border: ONE thin glowing line, baseline
+     * just OFF-screen (HILL_EDGE_INSET_S < 0), dense fine crests
+     *探进屏内 — no fill, no second line, unmistakable vs ocean.
+     * Bottom-only: baseline below the screen, crests rise in.
      */
     public static void drawHillBorder(Canvas cv, Paint fill,
             Paint stroke, int w, int h, float tSec, float amp,
@@ -145,78 +159,182 @@ public final class MusicFx {
             Paint stroke, int w, int h, float tSec, float amp,
             float s, int waveColor, float alpha, boolean perimeter,
             float sensScale) {
-        if (!perimeter) {
-            // bottom edge: baseline just inside the screen edge,
-            // hills swell up from it, no playhead dot
-            drawHillProgress(cv, fill, stroke, 0f, w,
-                    h - MusicState.HILL_EDGE_INSET_S * s, 1f, tSec,
-                    amp, s, waveColor, alpha * 0.95f, sensScale,
-                    false);
-            return;
-        }
-        // v2.27: edge line just inside the screen edge, hills
-        // bulge inward from it — whole wave visible, still
-        // hugging the edge
-        float inset = MusicState.HILL_EDGE_INSET_S * s;
-        float cornerR = 64f * s;
-        float hillMax = (16f + 14f * sensScale) * s;
-        int n = 380;
-        float[][] base = new float[n + 1][];
-        float[][] crest = new float[n + 1][];
-        for (int i = 0; i <= n; i++) {
-            float t01 = i / (float) n;
-            base[i] = MusicState.perimeterWavePoint(t01, inset, inset,
-                    w - inset, h - inset, tSec, 0f, 0f, cornerR);
-            float hh = MusicState.perimeterHillHeight(t01, tSec, amp)
-                    * hillMax;
-            // inward normal from the wave point displacement dir:
-            // reuse perimeter point with unit amp trick is messy;
-            // approximate inward as toward screen centre
-            float dx = w / 2f - base[i][0], dy = h / 2f - base[i][1];
-            float len = (float) Math.sqrt(dx * dx + dy * dy);
-            if (len < 1f) len = 1f;
-            crest[i] = new float[]{base[i][0] + dx / len * hh,
-                    base[i][1] + dy / len * hh};
-        }
-        // filled band between edge line and hill crest
-        Path band = new Path();
-        for (int i = 0; i <= n; i++) {
-            if (i == 0) band.moveTo(crest[i][0], crest[i][1]);
-            else band.lineTo(crest[i][0], crest[i][1]);
-        }
-        for (int i = n; i >= 0; i--)
-            band.lineTo(base[i][0], base[i][1]);
-        band.close();
-        fill.setStyle(Paint.Style.FILL);
-        fill.setShader(null);
-        fill.setColor(a(waveColor, alpha * 0.20f));
-        cv.drawPath(band, fill);
-        // crest + edge thin lines with glow
+        float hillMax = (26f + 16f * sensScale) * s;
         stroke.setStyle(Paint.Style.STROKE);
         stroke.setStrokeCap(Paint.Cap.ROUND);
         stroke.setStrokeJoin(Paint.Join.ROUND);
-        stroke.setShadowLayer(8f * s, 0f, 0f,
-                a(waveColor, alpha * 0.75f));
-        Path crestPath = new Path();
-        for (int i = 0; i <= n; i++) {
-            if (i == 0) crestPath.moveTo(crest[i][0], crest[i][1]);
-            else crestPath.lineTo(crest[i][0], crest[i][1]);
+        stroke.setShadowLayer(9f * s, 0f, 0f,
+                a(waveColor, alpha * 0.8f));
+        Path line = new Path();
+        if (!perimeter) {
+            float baseY = h - MusicState.HILL_EDGE_INSET_S * s;
+            int n = 220;
+            for (int i = 0; i <= n; i++) {
+                float x01 = i / (float) n;
+                float x = w * x01;
+                float y = baseY - MusicState.hillHeight(x01, 1f,
+                        tSec, amp, sensScale) * hillMax;
+                if (i == 0) line.moveTo(x, y); else line.lineTo(x, y);
+            }
+        } else {
+            float inset = MusicState.HILL_EDGE_INSET_S * s;
+            float cornerR = 78f * s;
+            int n = 460;
+            for (int i = 0; i <= n; i++) {
+                float t01 = i / (float) n;
+                float[] b = MusicState.perimeterBasePoint(t01,
+                        inset, inset, w - inset, h - inset, cornerR);
+                float hh = MusicState.perimeterHillHeight(t01,
+                        tSec, amp) * hillMax;
+                float x = b[0] + b[2] * hh, y = b[1] + b[3] * hh;
+                if (i == 0) line.moveTo(x, y); else line.lineTo(x, y);
+            }
+            line.close();
         }
-        crestPath.close();
-        stroke.setStrokeWidth(1.9f * s);
-        stroke.setColor(a(MusicState.lightenColor(waveColor, 0.25f),
-                alpha * 0.95f));
-        cv.drawPath(crestPath, stroke);
-        Path edgePath = new Path();
-        for (int i = 0; i <= n; i++) {
-            if (i == 0) edgePath.moveTo(base[i][0], base[i][1]);
-            else edgePath.lineTo(base[i][0], base[i][1]);
-        }
-        edgePath.close();
-        stroke.setStrokeWidth(1.3f * s);
-        stroke.setColor(a(0xFFFFFFFF, alpha * 0.32f));
-        cv.drawPath(edgePath, stroke);
+        // soft halo pass + bright thin core (single line only)
+        stroke.setStrokeWidth(4.2f * s);
+        stroke.setColor(a(waveColor, alpha * 0.28f));
+        cv.drawPath(line, stroke);
+        stroke.setStrokeWidth(1.8f * s);
+        stroke.setColor(a(MusicState.lightenColor(waveColor, 0.3f),
+                alpha * 0.97f));
+        cv.drawPath(line, stroke);
         stroke.setShadowLayer(0f, 0f, 0f, 0);
     }
 
+    /**
+     * v2.28 ocean border: the video's layered stack — four
+     * FILLED translucent wave bands from the edge inward,
+     * shrinking gaps （外疏内密）, colour/alpha fading layer by
+     * layer, phase-lagged crests rolling inward, glow crest
+     * lines. Perimeter (rounded corners) or bottom only.
+     */
+    public static void drawOceanBorder(Canvas cv, Paint fill,
+            Paint stroke, int w, int h, float tSec, float amp,
+            float s, int waveColor, float alpha, boolean perimeter,
+            float sensScale) {
+        float glow = 0.3f + 0.7f * amp;
+        if (!perimeter) {
+            drawOceanBottom(cv, fill, stroke, 0f, w, h, tSec, amp,
+                    s, waveColor, alpha, sensScale);
+            return;
+        }
+        int n = 380;
+        // outermost band first; inner bands stack on top fainter
+        for (int layer = 0; layer < MusicState.WAVE_LAYERS; layer++) {
+            float[] lp = MusicState.waveLayerParams(layer);
+            float inset = (MusicState.OCEAN_EDGE_INSET_S
+                    + lp[0] * 13f) * s;
+            float cornerR = Math.max(24f * s, 72f * s - inset * 0.5f);
+            float ampPx = (7f + 8f * sensScale) * s * lp[1];
+            int col = MusicState.waveLayerColor(waveColor, layer);
+            float[][] crest = new float[n + 1][];
+            Path band = new Path();
+            // band: crest loop, then expanded edge loop reversed
+            for (int i = 0; i <= n; i++) {
+                crest[i] = MusicState.perimeterWavePoint(
+                        i / (float) n, inset, inset, w - inset,
+                        h - inset, tSec - lp[3], amp, ampPx, cornerR);
+                if (i == 0) band.moveTo(crest[i][0], crest[i][1]);
+                else band.lineTo(crest[i][0], crest[i][1]);
+            }
+            float eo = -6f * s; // just past the screen edge
+            for (int i = n; i >= 0; i--) {
+                float[] b = MusicState.perimeterBasePoint(
+                        i / (float) n, eo, eo, w - eo, h - eo,
+                        cornerR + inset);
+                band.lineTo(b[0], b[1]);
+            }
+            band.close();
+            fill.setStyle(Paint.Style.FILL);
+            fill.setShader(null);
+            fill.setColor(a(col, alpha
+                    * MusicState.oceanFillAlpha(layer) * glow));
+            cv.drawPath(band, fill);
+            // glowing crest line, gradient alpha flowing along it
+            stroke.setStyle(Paint.Style.STROKE);
+            stroke.setStrokeCap(Paint.Cap.ROUND);
+            stroke.setStrokeJoin(Paint.Join.ROUND);
+            stroke.setShadowLayer(10f * s, 0f, 0f,
+                    a(col, alpha * lp[2] * 0.8f * glow));
+            stroke.setStrokeWidth(5.5f * s * lp[4]);
+            stroke.setColor(a(col, alpha * lp[2] * 0.16f * glow));
+            Path crestPath = new Path();
+            for (int i = 0; i <= n; i++) {
+                if (i == 0) crestPath.moveTo(crest[i][0], crest[i][1]);
+                else crestPath.lineTo(crest[i][0], crest[i][1]);
+            }
+            crestPath.close();
+            cv.drawPath(crestPath, stroke);
+            stroke.setStrokeWidth(1.8f * s * lp[4]);
+            int seg = 76;
+            for (int k = 0; k < seg; k++) {
+                int i0 = k * n / seg, i1 = (k + 1) * n / seg;
+                float ga = alpha * MusicState.waveGradientAlpha(
+                        layer, (k + 0.5f) / seg, tSec);
+                stroke.setColor(a(col, ga * (0.5f + 0.5f * glow)));
+                cv.drawLine(crest[i0][0], crest[i0][1],
+                        crest[i1][0], crest[i1][1], stroke);
+            }
+        }
+        stroke.setShadowLayer(0f, 0f, 0f, 0);
+    }
+
+    /** Ocean bottom stack: filled translucent layers rising
+     *  from the bottom edge, shrinking gaps, fading inward. */
+    public static void drawOceanBottom(Canvas cv, Paint fill,
+            Paint stroke, float left, float right, float bottomY,
+            float tSec, float amp, float s, int waveColor,
+            float alpha, float sensScale) {
+        float glow = 0.3f + 0.7f * amp;
+        int n = 200;
+        for (int layer = 0; layer < MusicState.WAVE_LAYERS; layer++) {
+            float[] lp = MusicState.waveLayerParams(layer);
+            float midY = bottomY - (10f + lp[0] * 13f) * s;
+            float ampPx = (8f + 9f * sensScale) * s * lp[1];
+            int col = MusicState.waveLayerColor(waveColor, layer);
+            float[][] pts = new float[n + 1][];
+            Path band = new Path();
+            band.moveTo(left, bottomY + 4f * s);
+            for (int i = 0; i <= n; i++) {
+                float x01 = i / (float) n;
+                float x = left + (right - left) * x01;
+                float y = midY + MusicState.waveLineOffsetLayer(
+                        x01, tSec, amp, layer) * ampPx;
+                pts[i] = new float[]{x, y};
+                band.lineTo(x, y);
+            }
+            band.lineTo(right, bottomY + 4f * s);
+            band.close();
+            fill.setStyle(Paint.Style.FILL);
+            fill.setShader(null);
+            fill.setColor(a(col, alpha
+                    * MusicState.oceanFillAlpha(layer) * glow));
+            cv.drawPath(band, fill);
+            stroke.setStyle(Paint.Style.STROKE);
+            stroke.setStrokeCap(Paint.Cap.ROUND);
+            stroke.setStrokeJoin(Paint.Join.ROUND);
+            stroke.setShadowLayer(9f * s, 0f, 0f,
+                    a(col, alpha * lp[2] * 0.8f * glow));
+            stroke.setStrokeWidth(4.6f * s * lp[4]);
+            stroke.setColor(a(col, alpha * lp[2] * 0.16f * glow));
+            Path crest = new Path();
+            for (int i = 0; i <= n; i++) {
+                if (i == 0) crest.moveTo(pts[i][0], pts[i][1]);
+                else crest.lineTo(pts[i][0], pts[i][1]);
+            }
+            cv.drawPath(crest, stroke);
+            stroke.setStrokeWidth(1.7f * s * lp[4]);
+            int seg = 44;
+            for (int k = 0; k < seg; k++) {
+                int i0 = k * n / seg, i1 = (k + 1) * n / seg;
+                float ga = alpha * MusicState.waveGradientAlpha(
+                        layer, (k + 0.5f) / seg, tSec);
+                stroke.setColor(a(col, ga * (0.5f + 0.5f * glow)));
+                cv.drawLine(pts[i0][0], pts[i0][1],
+                        pts[i1][0], pts[i1][1], stroke);
+            }
+        }
+        stroke.setShadowLayer(0f, 0f, 0f, 0);
+    }
 }
