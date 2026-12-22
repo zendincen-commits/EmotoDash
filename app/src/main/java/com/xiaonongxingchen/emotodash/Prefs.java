@@ -290,13 +290,17 @@ public final class Prefs {
                 MusicState.SONIC_SPEED_DEFAULT);
         return v < 0 ? 0 : Math.min(v, 100);
     }
-    /** v2.42 sonic sub-style (only shown when border effect
-     *  = 音波）: 0 = 镜面反射 (atom-island mirror wash),
-     *  1 = 光晕律动 (v2.41 effect, default = retained). */
+    /** v2.43 corrected sonic sub-style meanings (only shown
+     *  when border effect = 音波）: 0 = 镜面反射 = the
+     *  ORIGINAL v2.41 effect; 1 = 光晕律动 = atom-island
+     *  diffuse glow around the whole perimeter. Stored ids
+     *  unchanged from v2.42, so the selected label stays
+     *  selected; untouched default is 镜面反射 (original
+     *  look retained, as it was before the sub-options). */
     public static int musicSonicStyle(Context c) {
         return MusicState.sonicStyleValid(
                 get(c).getInt("music_sonic_style",
-                        MusicState.SONIC_STYLE_GLOW));
+                        MusicState.SONIC_STYLE_MIRROR));
     }
     public static void setMusicSonicStyle(Context c, int v) {
         get(c).edit().putInt("music_sonic_style",

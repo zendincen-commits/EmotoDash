@@ -842,21 +842,25 @@ public final class MusicState {
     // Each beat spawns ONE independent ring in the queue; rings
     // advance inward and fade on their own clock.
     public static final float SONIC_RING_LIFE = 1.7f; // sec
-    /** v2.42 sonic sub-styles, shown only when border effect
-     *  = 音波 （选择音波按钮后下面出来新选项）: MIRROR =
-     *  镜面反射 (atom-island video look: strong bottom diffuse
-     *  wash mirrored to the top, drum frame + reflected echo);
-     *  GLOW = 光晕律动 (the v2.41 effect, kept as-is and the
-     *  default so the current look is retained). */
+    /** v2.43 corrected sonic sub-style meanings (the v2.42
+     *  labels were swapped): MIRROR = 镜面反射 = the ORIGINAL
+     *  v2.41 effect exactly as it was; GLOW = 光晕律动 = the
+     *  atom-island bottom diffuse glow wrapped around the
+     *  whole screen perimeter, rounder corners, glow rising
+     *  and falling in staggered segments （起起落落、错落
+     *  有致）, drum frames still waving inward the same way.
+     *  Stored ids are unchanged, so a v2.42 selection stays
+     *  selected under the same label; the untouched default
+     *  is MIRROR so the original look is retained. */
     public static final int SONIC_STYLE_MIRROR = 0,
             SONIC_STYLE_GLOW = 1;
     public static int sonicStyleValid(int v) {
-        return v == SONIC_STYLE_MIRROR ? v : SONIC_STYLE_GLOW;
+        return v == SONIC_STYLE_GLOW ? v : SONIC_STYLE_MIRROR;
     }
-    /** Mirror wash strength 0..~0.85: saturated diffuse glow
-     *  rising from the bottom edge (atom-island capsule),
-     *  breathing with amp on the glow clock. */
-    public static float mirrorWashAlpha(float tSec, float amp,
+    /** v2.43 光晕律动 wash strength 0..~0.85: saturated
+     *  atom-island diffuse glow, breathing with amp on the
+     *  glow clock. Applied around the whole perimeter. */
+    public static float atomGlowAlpha(float tSec, float amp,
             float sensScale) {
         float t = Float.isNaN(tSec) || Float.isInfinite(tSec)
                 ? 0f : tSec;
@@ -870,15 +874,61 @@ public final class MusicState {
                 * (0.6f + 0.4f * Math.min(1.6f, sens));
         return v < 0f ? 0f : Math.min(v, 0.85f);
     }
-    /** Mirror echo inset: the drum frame reflected across
-     *  the glow boundary — as the frame waves in toward the
-     *  boundary its reflection meets it there and both
-     *  vanish （镜面反射）. Always >= the frame inset. */
-    public static float mirrorEchoInset01(float progress,
-            float strength) {
-        float inset = sonicFrameInset01(progress, strength);
-        float echo = 2f * SONIC_GLOW_MAX01 - inset;
-        return echo < inset ? inset : echo;
+    /** v2.43 光晕律动 segment gain around the perimeter:
+     *  neighbouring stretches rise and fall out of step
+     *  （分段/分频错落涨落） instead of one uniform band.
+     *  Integer cycle counts keep it continuous across the
+     *  wrap and around every corner; the cyclic band gain
+     *  adds the music's own staggered frequencies. Range
+     *  roughly 0.35..1.30 while playing, gentler paused,
+     *  always finite. */
+    public static float atomGlowSegment01(float t01,
+            float tSec, float amp, float sensScale) {
+        float t = Float.isNaN(tSec) || Float.isInfinite(tSec)
+                ? 0f : tSec;
+        float a = amp < 0f ? 0f : amp > 1f ? 1f : amp;
+        float sens = sensScale > 0.1f && sensScale < 4f
+                ? sensScale : 1f;
+        double x = Float.isNaN(t01) || Float.isInfinite(t01)
+                ? 0.0 : t01 - Math.floor(t01);
+        double wave = 0.42 * Math.sin(2 * Math.PI * 3 * x
+                        - t * 1.35)
+                + 0.30 * Math.sin(2 * Math.PI * 7 * x
+                        + t * 2.05 + 1.7)
+                + 0.17 * Math.sin(2 * Math.PI * 12 * x
+                        - t * 3.1 + 0.6);
+        float band = bandGainCyclic((float) x, t, a);
+        double drive = (0.38 + 0.62 * a)
+                * (0.65 + 0.35 * Math.min(1.6f, sens));
+        double v = 0.78 + wave * drive * 0.82
+                + (band - 0.90) * 0.35 * drive;
+        return v < 0.25 ? 0.25f
+                : v > 1.40 ? 1.40f : (float) v;
+    }
+    /** v2.43 segment glow depth (inset fraction of
+     *  min(w,h)/2): the perimeter diffuse reaches deeper
+     *  where its segment is up, shallower where it rests,
+     *  never past the drum-frame boundary SONIC_GLOW_MAX01. */
+    public static float atomGlowSegmentDepth01(float t01,
+            float tSec, float amp, float sensScale) {
+        float base = sonicGlowDepth01(tSec, amp, sensScale);
+        float seg = atomGlowSegment01(t01, tSec, amp,
+                sensScale);
+        float d = base * (0.48f + 0.62f * seg);
+        return d < 0.10f ? 0.10f
+                : Math.min(d, SONIC_GLOW_MAX01);
+    }
+    /** v2.43 光晕律动 corner radius: much rounder than the
+     *  original frame （四个角更圆一些） and stays round as
+     *  the glow/frame travels inward instead of squaring
+     *  off. minDim = min(w,h), insetPx = current inset. */
+    public static float atomGlowCornerRadius(float minDim,
+            float insetPx) {
+        float md = minDim > 0f && !Float.isNaN(minDim)
+                ? minDim : 0f;
+        float inset = insetPx > 0f && !Float.isNaN(insetPx)
+                ? insetPx : 0f;
+        return Math.max(md * 0.075f, md * 0.17f - inset * 0.25f);
     }
     /** v2.42 signed tunnel phase step: normally frames expand
      *  outward (positive); when sonic is selected AND the

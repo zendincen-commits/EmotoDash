@@ -677,12 +677,13 @@ public class SettingsActivity extends Activity {
                     }
                 }));
         card.addView(Ui.divider(this));
-        // v2.42 sonic sub-options, only visible when 音波 is
+        // v2.43 sonic sub-options (corrected meanings), only
+        // visible when 音波 is
         // the selected border effect （选择音波按钮后下面出来）
         LinearLayout sonicSub = new LinearLayout(this);
         sonicSub.setOrientation(LinearLayout.VERTICAL);
         sonicSub.addView(segmentedRow("音波样式",
-                "镜面反射：像原子岛那样底部漫射光晕律动、顶部镜像反射，打鼓的音波框带一道反射回声、在光晕边界相遇消失；光晕律动：现在的效果，边框内侧光晕跟着音乐浮动、音波框向内波动到光晕最远处消失",
+                "镜面反射：原来的效果（底部漫射光晕+边框内侧光晕带，音波框向内波动到光晕最远处消失）；光晕律动：像原子岛底部那样漫射光晕围屏幕一圈，四个角更圆，光晕分段起起落落、错落有致，鼓的音波一样向内波动消失",
                 new String[]{"镜面反射", "光晕律动"},
                 Prefs.musicSonicStyle(this),
                 idx -> Prefs.setMusicSonicStyle(this, idx)));

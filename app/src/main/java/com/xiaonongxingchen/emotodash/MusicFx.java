@@ -125,132 +125,101 @@ public final class MusicFx {
             float sensScale) {
         drawSonicWaves(cv, stroke, w, h, fx, tSec, amp, s,
                 waveColor, alpha, sensScale,
-                MusicState.SONIC_STYLE_GLOW);
+                MusicState.SONIC_STYLE_MIRROR);
     }
 
-    /** v2.42 style: GLOW = v2.41 光晕律动 retained; MIRROR =
-     *  镜面反射 atom-island look — saturated diffuse wash
-     *  rising from the bottom edge, mirrored (fainter) from
-     *  the top like a reflection, bright bottom edge line,
-     *  and each drum frame carries a reflected echo frame
-     *  meeting it at the glow boundary. */
+    /** v2.43 corrected styles: MIRROR = 镜面反射 = the
+     *  ORIGINAL v2.41 effect exactly (bottom diffuse wash +
+     *  edge glow band + drum frames); GLOW = 光晕律动 =
+     *  the atom-island bottom diffuse glow wrapped around
+     *  the whole screen perimeter — rounder corners, glow
+     *  rising/falling in staggered segments, drum frames
+     *  waving inward the same way to the glow boundary. */
     public static void drawSonicWaves(Canvas cv, Paint stroke,
             int w, int h, MusicState.SonicFx fx, float tSec,
             float amp, float s, int waveColor, float alpha,
             float sensScale, int style) {
-        boolean mirror = style
-                == MusicState.SONIC_STYLE_MIRROR;
+        boolean glowStyle = style
+                == MusicState.SONIC_STYLE_GLOW;
         if (fx == null || w <= 0 || h <= 0) return;
-        float half = Math.min(w, h) / 2f;
-        float baseCorner = Math.min(w, h) * 0.085f;
+        float minDim = Math.min(w, h);
+        float half = minDim / 2f;
+        float baseCorner = glowStyle
+                ? MusicState.atomGlowCornerRadius(minDim, 0f)
+                : minDim * 0.085f;
         android.graphics.RectF rect = new android.graphics.RectF();
         stroke.setStyle(Paint.Style.STROKE);
         stroke.setStrokeCap(Paint.Cap.ROUND);
         stroke.setStrokeJoin(Paint.Join.ROUND);
         stroke.setShader(null);
-        // ---- glow band: diffuse ring inside the border,
-        // depth floating with the music (sonicGlowDepth01),
-        // strongest at the edge, dissolving inward
-        // v2.40 glow = 原子岛-style edge diffuse halo: sampled
-        // colour hugging the border, soft cubic falloff
-        // dissolving inward, breathing with the music on its
-        // OWN clock (fx.glowTime), independent of the drum
-        // frame. No hard edge — pure漫射 gradient.
         float gt = fx.glowTime();
         float depth = MusicState.sonicGlowDepth01(gt, amp,
                 sensScale) * half;
         float amb = MusicState.sonicAmbient(gt, amp, sensScale);
-        // v2.41 原子岛 halo, done properly: a strong diffuse
-        // wash rising from the BOTTOM edge (like the atom-
-        // island music capsule — saturated colour at the
-        // bottom dissolving upward), breathing with the
-        // music on the glow's own clock. v2.40's band alone
-        // was too faint to see （光晕效果没有）.
-        float wash = alpha * Math.min(0.62f, 0.16f + amb * 1.5f);
-        if (wash > 0.01f) {
-            float top = h - depth * 2.6f;
-            stroke.setStyle(Paint.Style.FILL);
-            stroke.setShadowLayer(0f, 0f, 0f, 0);
-            stroke.setShader(new android.graphics.LinearGradient(
-                    0f, h, 0f, top,
-                    a(waveColor, wash),
-                    a(waveColor, 0f),
-                    android.graphics.Shader.TileMode.CLAMP));
-            rect.set(0f, Math.max(0f, top), w, h);
-            cv.drawRect(rect, stroke);
-            stroke.setShader(null);
-            stroke.setStyle(Paint.Style.STROKE);
+        if (glowStyle) {
+            // 光晕律动: atom-island diffuse around all four
+            // edges, segmented rise/fall, rounder corners
+            drawAtomGlowPerimeter(cv, stroke, w, h, gt, amp, s,
+                    waveColor, alpha, sensScale);
+        } else {
+            // 镜面反射 = original v2.41: strong diffuse wash
+            // rising from the BOTTOM edge + edge glow band
+            float wash = alpha * Math.min(0.62f,
+                    0.16f + amb * 1.5f);
+            if (wash > 0.01f) {
+                float top = h - depth * 2.6f;
+                stroke.setStyle(Paint.Style.FILL);
+                stroke.setShadowLayer(0f, 0f, 0f, 0);
+                stroke.setShader(new android.graphics
+                        .LinearGradient(0f, h, 0f, top,
+                        a(waveColor, wash), a(waveColor, 0f),
+                        android.graphics.Shader.TileMode.CLAMP));
+                rect.set(0f, Math.max(0f, top), w, h);
+                cv.drawRect(rect, stroke);
+                stroke.setShader(null);
+                stroke.setStyle(Paint.Style.STROKE);
+            }
+            int layers = 14;
+            for (int i = layers - 1; i >= 0; i--) {
+                float f = i / (float) layers; // 0 edge .. 1 inner
+                float inset = depth * f;
+                float fall = (1f - f) * (1f - f);
+                float la = alpha * (0.20f + amb * 1.15f) * fall;
+                if (la < 0.004f) continue;
+                rect.set(inset, inset, w - inset, h - inset);
+                if (rect.width() <= 4f || rect.height() <= 4f)
+                    continue;
+                stroke.setShadowLayer(0f, 0f, 0f, 0);
+                stroke.setStrokeWidth(depth / layers * 2.8f + 1f);
+                stroke.setColor(a(waveColor, la));
+                float cr = Math.max(10f * s,
+                        baseCorner - inset * 0.55f);
+                cv.drawRoundRect(rect, cr, cr, stroke);
+            }
         }
-        if (mirror) {
-            // atom-island mirror wash: strong saturated
-            // diffuse from the bottom, reflected fainter
-            // from the top, breathing with the music
-            float mw = alpha * MusicState.mirrorWashAlpha(
-                    gt, amp, sensScale);
-            float reach = depth * 3.4f;
-            stroke.setStyle(Paint.Style.FILL);
-            stroke.setShadowLayer(0f, 0f, 0f, 0);
-            stroke.setShader(new android.graphics
-                    .LinearGradient(0f, h, 0f, h - reach,
-                    a(MusicState.lightenColor(waveColor, 0.12f),
-                            mw),
-                    a(waveColor, 0f),
-                    android.graphics.Shader.TileMode.CLAMP));
-            rect.set(0f, Math.max(0f, h - reach), w, h);
-            cv.drawRect(rect, stroke);
-            // mirrored reflection from the top (fainter)
-            stroke.setShader(new android.graphics
-                    .LinearGradient(0f, 0f, 0f, reach * 0.8f,
-                    a(waveColor, mw * 0.45f), a(waveColor, 0f),
-                    android.graphics.Shader.TileMode.CLAMP));
-            rect.set(0f, 0f, w, Math.min(h, reach * 0.8f));
-            cv.drawRect(rect, stroke);
-            stroke.setShader(null);
-            stroke.setStyle(Paint.Style.STROKE);
-            // bright bottom edge line (capsule rim)
-            stroke.setShadowLayer(16f * s, 0f, 0f,
-                    a(waveColor, mw * 0.9f));
-            stroke.setStrokeWidth(3f * s);
-            stroke.setColor(a(MusicState.lightenColor(
-                    waveColor, 0.35f), Math.min(0.95f, mw)));
-            cv.drawLine(baseCorner, h - 3f * s,
-                    w - baseCorner, h - 3f * s, stroke);
-            stroke.setShadowLayer(0f, 0f, 0f, 0);
-        }
-        int layers = 14;
-        for (int i = layers - 1; i >= 0; i--) {
-            float f = i / (float) layers; // 0 edge .. 1 inner
-            float inset = depth * f;
-            float fall = (1f - f) * (1f - f);
-            float la = alpha * (0.20f + amb * 1.15f) * fall;
-            if (la < 0.004f) continue;
-            rect.set(inset, inset, w - inset, h - inset);
-            if (rect.width() <= 4f || rect.height() <= 4f)
-                continue;
-            stroke.setShadowLayer(0f, 0f, 0f, 0);
-            stroke.setStrokeWidth(depth / layers * 2.8f + 1f);
-            stroke.setColor(a(waveColor, la));
-            float cr = Math.max(10f * s,
-                    baseCorner - inset * 0.55f);
-            cv.drawRoundRect(rect, cr, cr, stroke);
-        }
-        // resident border frame: faint small pulse on the edge
-        if (amb > 0.004f) {
+        // resident border frame: faint small pulse on the
+        // edge (original mirror only; 光晕律动 rim is
+        // segmented so a uniform frame would flatten it)
+        if (!glowStyle && amb > 0.004f) {
             float inset = 5f * s;
             rect.set(inset, inset, w - inset, h - inset);
+            stroke.setStyle(Paint.Style.STROKE);
             stroke.setShadowLayer(12f * s, 0f, 0f,
                     a(waveColor, alpha * amb * 1.6f));
             stroke.setStrokeWidth(2.2f * s);
             stroke.setColor(a(waveColor, alpha * amb * 0.55f));
             cv.drawRoundRect(rect, baseCorner, baseCorner, stroke);
             stroke.setStrokeWidth(1.5f * s);
-            stroke.setColor(a(waveColor, alpha * Math.min(0.85f, amb * 1.6f)));
+            stroke.setColor(a(waveColor,
+                    alpha * Math.min(0.85f, amb * 1.6f)));
             cv.drawRoundRect(rect, baseCorner, baseCorner, stroke);
         }
         // ---- drum frames (v2.41: 每道放完 — up to
         // SONIC_MAX_RINGS coexist, each waves in to the glow
         // max reach and vanishes there; a new hit never
         // restarts a live frame, so no more 一直在跳）.
+        // Same inward wave in both styles; 光晕律动 frames
+        // keep the rounder corners.
         for (int ri = 0; ri < MusicState.SONIC_MAX_RINGS;
                 ri++) {
         float prog = fx.ringProgress(ri);
@@ -260,13 +229,17 @@ public final class MusicFx {
             if (ra >= 0.01f) {
                 float inset = MusicState.sonicFrameInset01(
                         prog, strength) * half;
-                float cornerR = Math.max(10f * s,
-                        baseCorner - inset * 0.55f);
+                float cornerR = glowStyle
+                        ? MusicState.atomGlowCornerRadius(
+                                minDim, inset)
+                        : Math.max(10f * s,
+                                baseCorner - inset * 0.55f);
                 rect.set(inset, inset, w - inset, h - inset);
                 if (rect.width() > 4f && rect.height() > 4f) {
                     float vib = 1f + 0.45f * (1f - prog)
                             * (float) Math.abs(
                                     Math.sin(prog * 30.0));
+                    stroke.setStyle(Paint.Style.STROKE);
                     stroke.setShadowLayer(14f * s, 0f, 0f,
                             a(waveColor, alpha * ra * 0.55f));
                     stroke.setStrokeWidth((5.5f + 3.5f * prog)
@@ -282,30 +255,106 @@ public final class MusicFx {
                             waveColor, 0.3f), alpha * ra * 0.66f));
                     cv.drawRoundRect(rect, cornerR, cornerR,
                             stroke);
-                    if (mirror) {
-                        // reflected echo across the glow
-                        // boundary, meeting the frame there
-                        float ein = MusicState
-                                .mirrorEchoInset01(prog,
-                                        strength) * half;
-                        rect.set(ein, ein, w - ein, h - ein);
-                        if (rect.width() > 4f
-                                && rect.height() > 4f) {
-                            stroke.setStrokeWidth(
-                                    (1.4f + 0.9f * prog) * s);
-                            stroke.setColor(a(waveColor,
-                                    alpha * ra * 0.30f));
-                            float ecr = Math.max(10f * s,
-                                    baseCorner - ein * 0.55f);
-                            cv.drawRoundRect(rect, ecr, ecr,
-                                    stroke);
-                        }
-                    }
                 }
             }
         }
         }
         stroke.setShadowLayer(0f, 0f, 0f, 0);
+    }
+
+    /** v2.43 光晕律动 perimeter diffuse: the atom-island
+     *  bottom glow wrapped around the whole screen. Each
+     *  perimeter segment has its own depth and brightness
+     *  (atomGlowSegment01 — 分段/分频错落涨落）, the bottom
+     *  stays strongest like the capsule, corners use the
+     *  large atomGlowCornerRadius so the glow turns roundly
+     *  （四个角更圆）. Layered segment polygons stack into a
+     *  soft漫射 gradient dissolving inward; no hard edge. */
+    private static void drawAtomGlowPerimeter(Canvas cv,
+            Paint stroke, int w, int h, float gt, float amp,
+            float s, int waveColor, float alpha,
+            float sensScale) {
+        float minDim = Math.min(w, h);
+        float half = minDim / 2f;
+        float wash = alpha * MusicState.atomGlowAlpha(gt, amp,
+                sensScale);
+        if (wash <= 0.01f) return;
+        int n = minDim < 520f ? 108 : 160;
+        int layers = 8;
+        float corner = MusicState.atomGlowCornerRadius(
+                minDim, 0f);
+        float out = 8f * s;
+        float[][] outer = new float[n + 1][];
+        float[][] base = new float[n + 1][];
+        float[] seg = new float[n + 1];
+        float[] depthPx = new float[n + 1];
+        float[] weight = new float[n + 1];
+        for (int i = 0; i <= n; i++) {
+            float t01 = i / (float) n;
+            outer[i] = MusicState.perimeterBasePoint(t01,
+                    -out, -out, w + out, h + out, corner + out);
+            base[i] = MusicState.perimeterBasePoint(t01,
+                    0f, 0f, w, h, corner);
+            seg[i] = MusicState.atomGlowSegment01(t01, gt, amp,
+                    sensScale);
+            depthPx[i] = MusicState.atomGlowSegmentDepth01(
+                    t01, gt, amp, sensScale) * half;
+            // bottom strongest (atom-island capsule), top
+            // gentlest, sides in between
+            float bottomness = (1f - base[i][3]) / 2f;
+            weight[i] = 0.78f + 0.42f * bottomness;
+        }
+        Path quad = new Path();
+        stroke.setStyle(Paint.Style.FILL);
+        stroke.setShader(null);
+        stroke.setShadowLayer(0f, 0f, 0f, 0);
+        for (int layer = layers - 1; layer >= 0; layer--) {
+            float f = (layer + 1) / (float) layers;
+            float reach = (float) Math.pow(f, 0.85);
+            float layerA = wash * 0.30f
+                    * (float) Math.pow(1.08f - f, 1.55);
+            if (layerA < 0.003f) continue;
+            for (int i = 0; i < n; i++) {
+                float sa = layerA
+                        * (0.30f + 0.85f * seg[i]) * weight[i];
+                if (sa < 0.003f) continue;
+                float ix0 = base[i][0]
+                        + base[i][2] * depthPx[i] * reach;
+                float iy0 = base[i][1]
+                        + base[i][3] * depthPx[i] * reach;
+                float ix1 = base[i + 1][0]
+                        + base[i + 1][2] * depthPx[i + 1] * reach;
+                float iy1 = base[i + 1][1]
+                        + base[i + 1][3] * depthPx[i + 1] * reach;
+                quad.reset();
+                quad.moveTo(outer[i][0], outer[i][1]);
+                quad.lineTo(outer[i + 1][0], outer[i + 1][1]);
+                quad.lineTo(ix1, iy1);
+                quad.lineTo(ix0, iy0);
+                quad.close();
+                stroke.setColor(a(waveColor,
+                        Math.min(0.42f, sa)));
+                cv.drawPath(quad, stroke);
+            }
+        }
+        // bright rim along the edge, brightness staggered
+        // segment by segment like the capsule rim light
+        stroke.setStyle(Paint.Style.STROKE);
+        stroke.setStrokeCap(Paint.Cap.ROUND);
+        stroke.setStrokeJoin(Paint.Join.ROUND);
+        stroke.setStrokeWidth(2.6f * s);
+        int rim = MusicState.lightenColor(waveColor, 0.35f);
+        for (int i = 0; i < n; i++) {
+            float ra = wash * (0.12f + 0.78f * seg[i])
+                    * weight[i];
+            if (ra < 0.01f) continue;
+            stroke.setColor(a(rim, Math.min(0.95f, ra)));
+            cv.drawLine(base[i][0] + base[i][2] * 3f * s,
+                    base[i][1] + base[i][3] * 3f * s,
+                    base[i + 1][0] + base[i + 1][2] * 3f * s,
+                    base[i + 1][1] + base[i + 1][3] * 3f * s,
+                    stroke);
+        }
     }
 
     private static int a(int color, float alpha01) {

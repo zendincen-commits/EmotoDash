@@ -69,8 +69,8 @@ public class MusicView extends View {
     /** v2.40 音波移动速度 scale (Prefs.musicSonicSpeed). */
     public float sonicSpeed = MusicState.sonicSpeedScale(
             MusicState.SONIC_SPEED_DEFAULT);
-    /** v2.42 sonic sub-style + tunnel-inward option. */
-    public int sonicStyle = MusicState.SONIC_STYLE_GLOW;
+    /** v2.43 sonic sub-style (corrected meanings) + tunnel-inward. */
+    public int sonicStyle = MusicState.SONIC_STYLE_MIRROR;
     public boolean sonicTunnelInward;
     private final MusicState.SonicFx sonic = new MusicState.SonicFx();
     public void queueSonicBeats(int n, float strength) {

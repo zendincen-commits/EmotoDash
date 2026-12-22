@@ -1414,29 +1414,67 @@ public class MusicStateTest {
         ok(!Float.isNaN(gBad[0]) && !Float.isNaN(gBad[3]),
                 "sonic glow finite bad inputs");
 
-        // ---- v2.42 sonic sub-styles / tunnel inward / drum gate ----
+        // ---- v2.43 corrected sonic sub-styles ----
+        // 镜面反射 = original effect (default), 光晕律动 =
+        // atom-island perimeter glow; stored ids unchanged
         ok(MusicState.sonicStyleValid(0)
                         == MusicState.SONIC_STYLE_MIRROR
                 && MusicState.sonicStyleValid(1)
                         == MusicState.SONIC_STYLE_GLOW
                 && MusicState.sonicStyleValid(9)
-                        == MusicState.SONIC_STYLE_GLOW,
-                "sonic style ids, glow default retained");
-        float mwPlay = 0f;
+                        == MusicState.SONIC_STYLE_MIRROR
+                && MusicState.sonicStyleValid(-3)
+                        == MusicState.SONIC_STYLE_MIRROR,
+                "sonic style ids, mirror(original) default");
+        float gwPlay = 0f;
         for (float ts = 0; ts < 6f; ts += 0.1f)
-            mwPlay = Math.max(mwPlay,
-                    MusicState.mirrorWashAlpha(ts, 1f, 1.59f));
-        ok(mwPlay > 0.5f && mwPlay <= 0.85f
-                && MusicState.mirrorWashAlpha(1f, 0f, 1.59f)
-                        < mwPlay
-                && !Float.isNaN(MusicState.mirrorWashAlpha(
+            gwPlay = Math.max(gwPlay,
+                    MusicState.atomGlowAlpha(ts, 1f, 1.59f));
+        ok(gwPlay > 0.5f && gwPlay <= 0.85f
+                && MusicState.atomGlowAlpha(1f, 0f, 1.59f)
+                        < gwPlay
+                && !Float.isNaN(MusicState.atomGlowAlpha(
                         Float.NaN, 9f, 99f)),
-                "mirror wash strong, breathing, finite");
-        ok(MusicState.mirrorEchoInset01(0f, 1f)
-                        > MusicState.SONIC_GLOW_MAX01
-                && Math.abs(MusicState.mirrorEchoInset01(1f, 1f)
-                        - MusicState.SONIC_GLOW_MAX01) < 0.001f,
-                "mirror echo meets frame at glow boundary");
+                "atom glow strong, breathing, finite");
+        // staggered segments: around the perimeter at one
+        // instant values rise/fall out of step, and a fixed
+        // segment changes over time; depth stays in bounds
+        float segMin = 9f, segMax = 0f;
+        boolean depthOk = true;
+        for (float x = 0; x < 1f; x += 0.01f) {
+            float sg = MusicState.atomGlowSegment01(
+                    x, 2.3f, 1f, 1.59f);
+            segMin = Math.min(segMin, sg);
+            segMax = Math.max(segMax, sg);
+            float dd = MusicState.atomGlowSegmentDepth01(
+                    x, 2.3f, 1f, 1.59f);
+            if (dd < 0.10f
+                    || dd > MusicState.SONIC_GLOW_MAX01 + 0.0001f
+                    || Float.isNaN(dd)) depthOk = false;
+        }
+        float segT0 = MusicState.atomGlowSegment01(
+                0.2f, 0f, 1f, 1.59f);
+        boolean segMoves = false;
+        for (float ts = 0; ts < 8f; ts += 0.25f)
+            if (Math.abs(MusicState.atomGlowSegment01(
+                    0.2f, ts, 1f, 1.59f) - segT0) > 0.15f)
+                segMoves = true;
+        ok(segMax - segMin > 0.35f && depthOk && segMoves
+                && !Float.isNaN(MusicState.atomGlowSegment01(
+                        Float.NaN, Float.NaN, 9f, 99f)),
+                "atom glow segments staggered, depth capped");
+        // corners rounder than the original frame, and stay
+        // round travelling inward
+        float md = 930f;
+        ok(MusicState.atomGlowCornerRadius(md, 0f)
+                        > md * 0.085f * 1.8f
+                && MusicState.atomGlowCornerRadius(md, 160f)
+                        > Math.max(10f, md * 0.085f - 160f * 0.55f)
+                && MusicState.atomGlowCornerRadius(md, 9999f)
+                        >= md * 0.075f - 0.001f
+                && !Float.isNaN(MusicState
+                        .atomGlowCornerRadius(Float.NaN, -5f)),
+                "atom glow corners rounder, stay round");
         ok(MusicState.tunnelPhaseStep(0.016f, 0.1f, true, true) < 0f
                 && MusicState.tunnelPhaseStep(0.016f, 0.1f,
                         true, false) > 0f
