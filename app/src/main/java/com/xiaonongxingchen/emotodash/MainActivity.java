@@ -146,6 +146,7 @@ public class MainActivity extends Activity implements Engine.Listener, MapPane.H
     private SpeedPillView speedPill;
     private MusicController musicController;
     private final SonicAudio sonicAudio = new SonicAudio(); // v2.37
+    private String sonicTrackKey = ""; // v2.40 per-song drum calib
     private float musicT;           // 0 closed, 1 open (slide anim)
     private boolean swipeFired;     // page swipe already handled
     private boolean swipeOnSpeed;   // touch started on speed card/disc
@@ -597,6 +598,23 @@ public class MainActivity extends Activity implements Engine.Listener, MapPane.H
      *  granted (asked once on first music-page open; denial or
      *  不用录音 -> simulated rhythm, never nagged). Returns
      *  true while real beats are flowing. */
+    /** v2.40: new song -> drum threshold relearns that
+     *  song's low-band distribution from scratch. */
+    private void noteSonicTrack() {
+        // album+duration+artist, not title (汽水 title field
+        // carries the lyric line and wobbles every line)
+        String key = musicController.album + "|"
+                + musicController.durationMs + "|"
+                + musicController.artist;
+        if (musicController.durationMs <= 0
+                && musicController.album.isEmpty()) return;
+        if (!key.equals(sonicTrackKey)) {
+            boolean first = sonicTrackKey.isEmpty();
+            sonicTrackKey = key;
+            if (!first) sonicAudio.onTrackChanged();
+        }
+    }
+
     private boolean ensureSonicAudio() {
         if (!Prefs.musicSonicFx(this)
                 || !Prefs.musicSonicRealAudio(this)) {
@@ -628,6 +646,7 @@ public class MainActivity extends Activity implements Engine.Listener, MapPane.H
         musicView.hasSession = musicController.hasSession;
         musicView.title = musicController.title;
         musicView.artist = musicController.artist;
+        noteSonicTrack();
         musicView.appLabel = musicController.appLabel;
         musicView.lyric = musicController.lyric;
         musicView.art = musicController.art;
@@ -643,6 +662,8 @@ public class MainActivity extends Activity implements Engine.Listener, MapPane.H
         musicView.wavePerimeter = Prefs.musicWavePerimeter(this); // v2.30
         musicView.waveSens = MusicState.waveSensScale(
                 Prefs.musicWaveSens(this));
+        musicView.sonicSpeed = MusicState.sonicSpeedScale(
+                Prefs.musicSonicSpeed(this)); // v2.40
         musicView.rectTunnel = Prefs.musicRectTunnel(this); // v2.31
         musicView.sonicRealActive = ensureSonicAudio();
         if (musicView.sonicRealActive)
@@ -661,6 +682,9 @@ public class MainActivity extends Activity implements Engine.Listener, MapPane.H
 
     private void openMusicPage() {
         if (!layoutState.swipeLeftMusic()) return;
+        // v2.40 re-enter clean: no backlog burst of beats
+        sonicAudio.clearPending();
+        if (musicView != null) musicView.resetSonic();
         if (musicController != null) {
             musicController.start();
             musicController.refresh();
@@ -719,6 +743,7 @@ public class MainActivity extends Activity implements Engine.Listener, MapPane.H
         musicFullView.hasSession = musicController.hasSession;
         musicFullView.title = musicController.title;
         musicFullView.artist = musicController.artist;
+        noteSonicTrack();
         musicFullView.appLabel = musicController.appLabel;
         musicFullView.lyric = musicController.lyric;
         musicFullView.lyricLines = musicController.lyricLines;
@@ -734,6 +759,8 @@ public class MainActivity extends Activity implements Engine.Listener, MapPane.H
         musicFullView.borderEffect = Prefs.musicBorderEffect(this);
         musicFullView.waveSens = MusicState.waveSensScale(
                 Prefs.musicWaveSens(this));
+        musicFullView.sonicSpeed = MusicState.sonicSpeedScale(
+                Prefs.musicSonicSpeed(this)); // v2.40
         musicFullView.rectTunnel = Prefs.musicRectTunnel(this);
         musicFullView.sonicRealActive = ensureSonicAudio();
         if (musicFullView.sonicRealActive)
@@ -747,6 +774,8 @@ public class MainActivity extends Activity implements Engine.Listener, MapPane.H
 
     private void openFullMusic() {
         if (fullMusicOpen) return;
+        sonicAudio.clearPending(); // v2.40 re-enter clean
+        if (musicFullView != null) musicFullView.resetSonic();
         navState.close();
         refreshNavRail(true);
         fullMusicOpen = true;
@@ -868,6 +897,11 @@ public class MainActivity extends Activity implements Engine.Listener, MapPane.H
     @Override
     protected void onResume() {
         super.onResume();
+        // v2.40: beats gathered while away are dropped,
+        // not released in a burst （重进一股脑全放）
+        sonicAudio.clearPending();
+        if (musicView != null) musicView.resetSonic();
+        if (musicFullView != null) musicFullView.resetSonic();
         // Rebuild if theme/key/consent changed in Settings.
         boolean day = Ui.resolveAndApply(this);
         String keyState = mapStateKey();

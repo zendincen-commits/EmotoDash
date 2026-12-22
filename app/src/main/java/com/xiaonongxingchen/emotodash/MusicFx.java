@@ -134,21 +134,27 @@ public final class MusicFx {
         // ---- glow band: diffuse ring inside the border,
         // depth floating with the music (sonicGlowDepth01),
         // strongest at the edge, dissolving inward
-        float depth = MusicState.sonicGlowDepth01(tSec, amp,
+        // v2.40 glow = 原子岛-style edge diffuse halo: sampled
+        // colour hugging the border, soft cubic falloff
+        // dissolving inward, breathing with the music on its
+        // OWN clock (fx.glowTime), independent of the drum
+        // frame. No hard edge — pure漫射 gradient.
+        float gt = fx.glowTime();
+        float depth = MusicState.sonicGlowDepth01(gt, amp,
                 sensScale) * half;
-        float amb = MusicState.sonicAmbient(tSec, amp, sensScale);
-        int layers = 14;
+        float amb = MusicState.sonicAmbient(gt, amp, sensScale);
+        int layers = 10;
         for (int i = layers - 1; i >= 0; i--) {
             float f = i / (float) layers; // 0 edge .. 1 inner
             float inset = depth * f;
-            float fall = (1f - f) * (1f - f);
-            float la = alpha * (0.06f + amb * 1.0f) * fall;
+            float fall = (1f - f) * (1f - f) * (1f - f);
+            float la = alpha * (0.10f + amb * 1.5f) * fall;
             if (la < 0.004f) continue;
             rect.set(inset, inset, w - inset, h - inset);
             if (rect.width() <= 4f || rect.height() <= 4f)
                 continue;
             stroke.setShadowLayer(0f, 0f, 0f, 0);
-            stroke.setStrokeWidth(depth / layers * 2.2f + 1f);
+            stroke.setStrokeWidth(depth / layers * 2.6f + 1f);
             stroke.setColor(a(waveColor, la));
             float cr = Math.max(10f * s,
                     baseCorner - inset * 0.55f);
@@ -160,48 +166,47 @@ public final class MusicFx {
             rect.set(inset, inset, w - inset, h - inset);
             stroke.setShadowLayer(12f * s, 0f, 0f,
                     a(waveColor, alpha * amb * 1.6f));
-            stroke.setStrokeWidth(3.4f * s);
-            stroke.setColor(a(waveColor, alpha * amb * 0.55f));
+            stroke.setStrokeWidth(2.2f * s);
+            stroke.setColor(a(waveColor, alpha * amb * 0.35f));
             cv.drawRoundRect(rect, baseCorner, baseCorner, stroke);
             stroke.setStrokeWidth(1.5f * s);
             stroke.setColor(a(waveColor, alpha * amb * 1.1f));
             cv.drawRoundRect(rect, baseCorner, baseCorner, stroke);
         }
-        // ---- drum frames: only on hits, regular border
-        // shape, wave in to the glow max reach and vanish
-        // there (sonicFrameInset01 capped, alpha -> 0)
-        for (int i = 0; i < MusicState.SONIC_MAX_RINGS; i++) {
-            float prog = fx.ringProgress(i);
-            if (prog < 0f) continue;
-            float strength = fx.ringStrength(i);
-            for (int echo = 2; echo >= 0; echo--) {
-                float ep = prog - echo * 0.05f;
-                if (ep < 0f) continue;
-                float ra = MusicState.sonicRingAlpha(ep)
-                        * strength * (echo == 0 ? 1f
-                                : echo == 1 ? 0.45f : 0.22f);
-                if (ra < 0.01f) continue;
+        // ---- ONE drum frame (v2.40: 音波做一道就行，多了
+        // 有点卡 — no stacked rings, no echo copies): only
+        // on hits, regular border shape, waves in to the
+        // glow max reach and vanishes there.
+        float prog = fx.ringProgress(0);
+        if (prog >= 0f) {
+            float strength = fx.ringStrength(0);
+            float ra = MusicState.sonicRingAlpha(prog) * strength;
+            if (ra >= 0.01f) {
                 float inset = MusicState.sonicFrameInset01(
-                        ep, strength) * half;
+                        prog, strength) * half;
                 float cornerR = Math.max(10f * s,
                         baseCorner - inset * 0.55f);
                 rect.set(inset, inset, w - inset, h - inset);
-                if (rect.width() <= 4f || rect.height() <= 4f)
-                    continue;
-                float vib = 1f + 0.45f * (1f - ep)
-                        * (float) Math.abs(Math.sin(ep * 30.0));
-                stroke.setShadowLayer(14f * s, 0f, 0f,
-                        a(waveColor, alpha * ra * 0.55f));
-                stroke.setStrokeWidth((5.5f + 3.5f * ep)
-                        * s * vib);
-                stroke.setColor(a(waveColor, alpha * ra * 0.20f));
-                cv.drawRoundRect(rect, cornerR, cornerR, stroke);
-                stroke.setStrokeWidth((1.8f + 1.2f * ep)
-                        * s * vib);
-                stroke.setColor(a(
-                        MusicState.lightenColor(waveColor, 0.3f),
-                        alpha * ra * 0.66f));
-                cv.drawRoundRect(rect, cornerR, cornerR, stroke);
+                if (rect.width() > 4f && rect.height() > 4f) {
+                    float vib = 1f + 0.45f * (1f - prog)
+                            * (float) Math.abs(
+                                    Math.sin(prog * 30.0));
+                    stroke.setShadowLayer(14f * s, 0f, 0f,
+                            a(waveColor, alpha * ra * 0.55f));
+                    stroke.setStrokeWidth((5.5f + 3.5f * prog)
+                            * s * vib);
+                    stroke.setColor(a(waveColor,
+                            alpha * ra * 0.20f));
+                    cv.drawRoundRect(rect, cornerR, cornerR,
+                            stroke);
+                    stroke.setShadowLayer(0f, 0f, 0f, 0);
+                    stroke.setStrokeWidth((1.8f + 1.2f * prog)
+                            * s * vib);
+                    stroke.setColor(a(MusicState.lightenColor(
+                            waveColor, 0.3f), alpha * ra * 0.66f));
+                    cv.drawRoundRect(rect, cornerR, cornerR,
+                            stroke);
+                }
             }
         }
         stroke.setShadowLayer(0f, 0f, 0f, 0);

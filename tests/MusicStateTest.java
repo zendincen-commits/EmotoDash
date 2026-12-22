@@ -1255,8 +1255,82 @@ public class MusicStateTest {
         ok(fx2.ringCount() == 0,
                 "sonic real mode: no simulated beats");
         fx2.spawnBeat(1.2f); fx2.spawnBeat(0.7f);
-        ok(fx2.ringCount() == 2 && fx2.spawnedTotal == 2,
-                "sonic real beats spawn one ring each");
+        // v2.40: ONE frame only — second hit restarts it
+        ok(fx2.ringCount() == 1 && fx2.spawnedTotal == 2
+                && MusicState.SONIC_MAX_RINGS == 1,
+                "sonic single frame, hit restarts not stacks");
+        for (int i = 0; i < 30; i++)
+            fx2.update(0.016f, true, 1f, 1.59f, false);
+        float progBefore = fx2.ringProgress(0);
+        fx2.spawnBeat(1f);
+        ok(progBefore > 0.1f && fx2.ringProgress(0) == 0f,
+                "sonic new hit restarts frame at border");
+        // v2.40 speed slider: monotonic, default faster than
+        // the old fixed 1.7s, high speed finishes sooner
+        ok(MusicState.sonicSpeedScale(0)
+                < MusicState.sonicSpeedScale(65)
+                && MusicState.sonicSpeedScale(65)
+                < MusicState.sonicSpeedScale(100)
+                && MusicState.sonicSpeedScale(
+                        MusicState.SONIC_SPEED_DEFAULT) > 1.4f
+                && MusicState.sonicSpeedScale(-9) > 0f
+                && MusicState.sonicSpeedScale(999) < 4f,
+                "sonic speed scale monotonic + sane");
+        MusicState.SonicFx fxSlow = new MusicState.SonicFx();
+        MusicState.SonicFx fxFast = new MusicState.SonicFx();
+        fxSlow.spawnBeat(1f); fxFast.spawnBeat(1f);
+        for (int i = 0; i < 60; i++) {
+            fxSlow.update(0.016f, true, 1f, 1.59f, false,
+                    MusicState.sonicSpeedScale(0));
+            fxFast.update(0.016f, true, 1f, 1.59f, false,
+                    MusicState.sonicSpeedScale(100));
+        }
+        ok(fxFast.ringCount() == 0 && fxSlow.ringCount() == 1,
+                "sonic speed slider: fast frame done, slow alive");
+        // v2.40 glow separate clock: advances with no beats,
+        // beat restart + clear never reset it, paused slower
+        MusicState.SonicFx fxG = new MusicState.SonicFx();
+        for (int i = 0; i < 60; i++)
+            fxG.update(0.016f, true, 1f, 1.59f, false);
+        float gt1 = fxG.glowTime();
+        fxG.spawnBeat(1f);
+        ok(gt1 > 0.8f && fxG.glowTime() == gt1,
+                "sonic glow own clock, beat does not reset it");
+        fxG.clear();
+        ok(fxG.ringCount() == 0 && fxG.glowTime() == gt1,
+                "sonic clear drops frame, glow keeps floating");
+        float gt2 = fxG.glowTime();
+        for (int i = 0; i < 60; i++)
+            fxG.update(0.016f, false, 0f, 1.59f, false);
+        ok(fxG.glowTime() > gt2
+                && fxG.glowTime() - gt2 < gt1,
+                "sonic glow paused floats slower, still separate");
+        // v2.40 detector more sensitive: weaker hit fires,
+        // stats counted
+        MusicState.BeatDetector bd2 = new MusicState.BeatDetector();
+        for (int i = 0; i < 40; i++) bd2.feed(0.05f, i * 23L);
+        ok(bd2.feed(0.085f, 1000L) >= 0.6f,
+                "beat detector catches weaker drum hit");
+        ok(bd2.hits == 1 && bd2.feeds == 41
+                && bd2.peakEnergy >= 0.085f,
+                "beat detector hit-rate stats counted");
+        // v2.40 per-song adaptive: loud song baseline raises
+        // the bar (same absolute bump no longer fires), a
+        // proportionally bigger hit still does; songReset
+        // relearns a quiet song's weak hits
+        MusicState.BeatDetector bdLoud =
+                new MusicState.BeatDetector();
+        for (int i = 0; i < 80; i++)
+            bdLoud.feed(0.40f + (i % 3) * 0.02f, i * 23L);
+        ok(bdLoud.feed(0.47f, 3000L) == 0f,
+                "loud song: small bump under its own bar");
+        ok(bdLoud.feed(0.75f, 3400L) >= 0.6f,
+                "loud song: real hit over its own bar fires");
+        bdLoud.songReset();
+        for (int i = 0; i < 40; i++) bdLoud.feed(0.05f, 4000 + i * 23L);
+        ok(bdLoud.feed(0.085f, 5200L) >= 0.6f
+                && bdLoud.hits == 1,
+                "songReset relearns quiet song weak hit");
 
         // ---- v2.38 regular border frame + flashlight glow ----
         ok(MusicState.sonicFrameInset01(0f, 1f) < 0.02f

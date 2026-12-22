@@ -282,6 +282,19 @@ public final class Prefs {
                 v < 0 ? 0 : Math.min(v, 100)).apply();
     }
 
+    /** v2.40 音波移动速度 0..100, default 65 (faster than
+     *  the old fixed travel): the single sonic frame's
+     *  inward speed, see MusicState.sonicSpeedScale. */
+    public static int musicSonicSpeed(Context c) {
+        int v = get(c).getInt("music_sonic_speed",
+                MusicState.SONIC_SPEED_DEFAULT);
+        return v < 0 ? 0 : Math.min(v, 100);
+    }
+    public static void setMusicSonicSpeed(Context c, int v) {
+        get(c).edit().putInt("music_sonic_speed",
+                v < 0 ? 0 : Math.min(v, 100)).apply();
+    }
+
 
     /** v2.24 left-column / arc module multi-select mask
      *  (DashMath.MOD_* bits). Default all on = previous look. */

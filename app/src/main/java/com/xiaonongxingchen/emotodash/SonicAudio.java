@@ -21,9 +21,16 @@ public final class SonicAudio {
     private Visualizer viz;
     private final MusicState.BeatDetector detector =
             new MusicState.BeatDetector();
-    private volatile int pendingBeats;
+    // v2.40: only the LATEST beat is kept, with its time.
+    // The old counter accumulated while the music page was
+    // closed (Visualizer keeps running, nobody drains) and
+    // re-entering released them all at once （重进一股脑全放）.
+    private volatile boolean pendingBeat;
+    private volatile long pendingAtMs;
     private volatile float pendingStrength = 1f;
     private volatile boolean active;
+    private int statDiscarded, statCoalesced;
+    private long statLastLogMs;
 
     public boolean isActive() { return active; }
 
@@ -53,11 +60,26 @@ public final class SonicAudio {
                                 int samplingRate) {
                             float e = MusicState.lowBandEnergy(
                                     fft, rateHz);
-                            float st = detector.feed(e,
-                                    SystemClock.uptimeMillis());
+                            long now = SystemClock.uptimeMillis();
+                            float st = detector.feed(e, now);
                             if (st > 0f) {
+                                if (pendingBeat) statCoalesced++;
                                 pendingStrength = st;
-                                pendingBeats++;
+                                pendingAtMs = now;
+                                pendingBeat = true;
+                            }
+                            // v2.40 hit-rate log (~every 10s)
+                            if (now - statLastLogMs >= 10000) {
+                                statLastLogMs = now;
+                                ErrorLog.log("sonic",
+                                        "stats frames=" + detector.feeds
+                                        + " hits=" + detector.hits
+                                        + " peakE=" + String.format(
+                                                java.util.Locale.US,
+                                                "%.3f",
+                                                detector.peakEnergy)
+                                        + " discarded=" + statDiscarded
+                                        + " coalesced=" + statCoalesced);
                             }
                         }
                     },
@@ -77,7 +99,8 @@ public final class SonicAudio {
 
     public synchronized void stop() {
         active = false;
-        pendingBeats = 0;
+        pendingBeat = false;
+        statDiscarded = 0; statCoalesced = 0; statLastLogMs = 0;
         detector.reset();
         if (viz != null) {
             try { viz.setEnabled(false); } catch (Throwable ignored) {}
@@ -86,11 +109,29 @@ public final class SonicAudio {
         }
     }
 
-    /** Beats detected since last drain (one wave ring each). */
+    /** 1 if a FRESH beat (<=350ms old) is waiting, else 0.
+     *  Stale beats from while the page was closed are
+     *  discarded, never released in a burst on re-enter. */
     public int drainBeats() {
-        int n = pendingBeats;
-        pendingBeats = 0;
-        return Math.min(n, 4);
+        if (!pendingBeat) return 0;
+        pendingBeat = false;
+        if (SystemClock.uptimeMillis() - pendingAtMs > 350) {
+            statDiscarded++;
+            return 0;
+        }
+        return 1;
+    }
+
+    /** Drop any waiting beat (page re-enter starts clean). */
+    public void clearPending() { pendingBeat = false; }
+
+    /** v2.40 track changed: per-song drum calibration
+     *  restarts （每一首歌鼓都不一样） + drop waiting beat. */
+    public void onTrackChanged() {
+        pendingBeat = false;
+        detector.songReset();
+        statDiscarded = 0; statCoalesced = 0; statLastLogMs = 0;
+        ErrorLog.log("sonic", "track changed, drum baseline reset");
     }
 
     public float lastStrength() { return pendingStrength; }

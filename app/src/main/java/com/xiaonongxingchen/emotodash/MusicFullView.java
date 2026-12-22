@@ -72,10 +72,22 @@ public class MusicFullView extends View {
     public boolean sonicRealActive;
     private int sonicBeatsQueued;
     private float sonicBeatStrength = 1f;
+    /** v2.40 音波移动速度 scale (Prefs.musicSonicSpeed). */
+    public float sonicSpeed = MusicState.sonicSpeedScale(
+            MusicState.SONIC_SPEED_DEFAULT);
     private final MusicState.SonicFx sonic = new MusicState.SonicFx();
     public void queueSonicBeats(int n, float strength) {
-        sonicBeatsQueued += n;
-        sonicBeatStrength = strength;
+        // v2.40 collapse: at most ONE waiting beat, never a
+        // backlog burst on re-enter （重进一股脑全放）
+        if (n > 0) {
+            sonicBeatsQueued = 1;
+            sonicBeatStrength = strength;
+        }
+    }
+    /** Page re-enter: drop live frame + waiting beat. */
+    public void resetSonic() {
+        sonic.clear();
+        sonicBeatsQueued = 0;
     }
     private float tunnelPhase;
     private int waveColor = MusicState.WAVE_FALLBACK;
@@ -123,12 +135,12 @@ public class MusicFullView extends View {
         sonicFx = borderEffect == MusicFx.FX_SONIC;
         if (sonicFx) {
             sonic.update(dt, playing, waveAmp, waveSens,
-                    !sonicRealActive);
-            while (sonicBeatsQueued > 0) {
+                    !sonicRealActive, sonicSpeed);
+            if (sonicBeatsQueued > 0) {
                 sonic.spawnBeat(sonicBeatStrength);
-                sonicBeatsQueued--;
+                sonicBeatsQueued = 0;
             }
-        } else sonic.clear();
+        } else resetSonic();
         if (tunnelPhase > 1000f) tunnelPhase -= 1000f;
         waveColor = MusicState.lerpColor(waveColor, waveColorTarget,
                 1f - (float) Math.exp(-dt * 3f));

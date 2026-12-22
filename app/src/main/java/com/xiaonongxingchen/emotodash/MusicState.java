@@ -870,7 +870,20 @@ public final class MusicState {
         return d < 0.18f ? 0.18f
                 : Math.min(d, SONIC_GLOW_MAX01);
     }
-    public static final int SONIC_MAX_RINGS = 6;
+    /** v2.40: ONE sonic frame at a time （音波做一道就行，
+     *  现在多了有点卡） — a new drum hit restarts/continues
+     *  the single frame instead of stacking rings. */
+    public static final int SONIC_MAX_RINGS = 1;
+    /** v2.40 音波移动速度 slider 0..100 default: faster than
+     *  the old fixed 1.7s travel （把音波移动速度做快点）. */
+    public static final int SONIC_SPEED_DEFAULT = 65;
+    /** Slider 0..100 -> frame travel speed multiplier:
+     *  0 = 0.50x (slow), 65 (default) = ~1.61x (~1.06s
+     *  travel), 100 = 2.20x. Always sane. */
+    public static float sonicSpeedScale(int slider) {
+        int v = slider < 0 ? 0 : Math.min(slider, 100);
+        return 0.50f + 1.70f * v / 100f;
+    }
     // simulated beat pattern (multipliers of the base interval):
     // steady hits with occasional double-time, like a drum groove
     private static final float[] SONIC_BEAT_PATTERN =
@@ -967,15 +980,18 @@ public final class MusicState {
                 * (0.5 + 0.5 * Math.min(1.6f, sens)));
     }
 
-    /** Independent beat-ring queue. update() advances every
-     *  live ring and, while playing, spawns one ring per
-     *  simulated beat (打几次鼓几道波). Paused: no new rings,
-     *  live ones finish fading. */
+    /** v2.40 single sonic frame + SEPARATE glow clock
+     *  （光晕单独波动，跟音波分开，模式还是用一个）: the
+     *  halo phase advances on its own (playing faster,
+     *  paused slow), drum hits restart the ONE frame and
+     *  never touch the glow phase. Paused: no new beats,
+     *  the live frame finishes fading. */
     public static final class SonicFx {
         private final float[] ages = new float[SONIC_MAX_RINGS];
         private final float[] strengths = new float[SONIC_MAX_RINGS];
         private float beatAcc;
         private int beatIdx;
+        private float glowTime; // v2.40 independent halo phase
         public int spawnedTotal;
         public SonicFx() {
             java.util.Arrays.fill(ages, -1f);
@@ -991,10 +1007,24 @@ public final class MusicState {
          *  spawnBeat() instead — rings still advance/fade. */
         public int update(float dtSec, boolean playing,
                 float amp, float sensScale, boolean simulateBeats) {
+            return update(dtSec, playing, amp, sensScale,
+                    simulateBeats,
+                    sonicSpeedScale(SONIC_SPEED_DEFAULT));
+        }
+        /** speedScale = 音波移动速度 (sonicSpeedScale). */
+        public int update(float dtSec, boolean playing,
+                float amp, float sensScale, boolean simulateBeats,
+                float speedScale) {
             float dt = dtSec < 0f ? 0f : Math.min(dtSec, 0.1f);
+            float spd = speedScale > 0.1f && speedScale < 4f
+                    ? speedScale : sonicSpeedScale(
+                            SONIC_SPEED_DEFAULT);
+            // glow floats on its OWN clock, beat or no beat
+            glowTime += dt * (playing ? 1f : 0.35f);
+            if (glowTime > 10000f) glowTime -= 10000f;
             for (int i = 0; i < ages.length; i++) {
                 if (ages[i] < 0f) continue;
-                ages[i] += dt;
+                ages[i] += dt * spd;
                 if (ages[i] >= SONIC_RING_LIFE) ages[i] = -1f;
             }
             if (!simulateBeats || !playing || amp < 0.25f) {
@@ -1013,20 +1043,17 @@ public final class MusicState {
             }
             return spawned;
         }
-        /** One beat = one ring. strength ~0.6..1.3 scales the
-         *  ring alpha (real drum hits vary; simulated = 1). */
+        /** One beat restarts the SINGLE frame from the border
+         *  (v2.40: never stacks). strength ~0.6..1.3 scales
+         *  the frame alpha (real hits vary; simulated = 1). */
         public void spawnBeat(float strength) {
-            int slot = -1;
-            float oldest = -1f;
-            for (int i = 0; i < ages.length; i++) {
-                if (ages[i] < 0f) { slot = i; break; }
-                if (ages[i] > oldest) { oldest = ages[i]; slot = i; }
-            }
-            ages[slot] = 0f;
-            strengths[slot] = strength < 0.3f ? 0.3f
+            ages[0] = 0f;
+            strengths[0] = strength < 0.3f ? 0.3f
                     : Math.min(strength, 1.4f);
             spawnedTotal++;
         }
+        /** Independent halo phase (seconds, own clock). */
+        public float glowTime() { return glowTime; }
         public int ringCount() {
             int n = 0;
             for (float a : ages) if (a >= 0f) n++;
@@ -1044,6 +1071,9 @@ public final class MusicState {
                 return 0f;
             return strengths[i];
         }
+        /** Drop the live frame + simulated-beat backlog
+         *  (page re-enter: 重进不一股脑全放，只从当前开始）.
+         *  Glow phase keeps floating — it is separate. */
         public void clear() {
             java.util.Arrays.fill(ages, -1f);
             beatAcc = 0.18f;
@@ -1063,12 +1093,18 @@ public final class MusicState {
         int lo = Math.max(1, (int) (40f / binHz));
         int hi = Math.min(bins - 1, (int) (180f / binHz) + 1);
         if (hi < lo) hi = lo;
-        double sum = 0;
+        double sum = 0, peak = 0;
         for (int b = lo; b <= hi; b++) {
             double re = fft[2 * b], im = fft[2 * b + 1];
-            sum += Math.sqrt(re * re + im * im) / 128.0;
+            double mag = Math.sqrt(re * re + im * im) / 128.0;
+            sum += mag;
+            if (mag > peak) peak = mag;
         }
-        float e = (float) (sum / (hi - lo + 1));
+        // v2.40: mix peak in — a kick concentrated in one bin
+        // was diluted by the bin average and missed （鼓点很多
+        // 都采不上）.
+        float e = (float) (0.55 * (sum / (hi - lo + 1))
+                + 0.45 * peak);
         return e < 0f ? 0f : Math.min(e, 1.5f);
     }
 
@@ -1078,23 +1114,51 @@ public final class MusicState {
      *  strength ~0.6..1.3, or 0 for no beat. */
     public static final class BeatDetector {
         private float mean = -1f, prev;
+        // v2.40 per-song calibration （每一首歌鼓都不一样）:
+        // variance of THIS song's low-band energy, so the
+        // threshold follows the song's own distribution —
+        // quiet song: weak hits count; loud song: the bar
+        // rises with its baseline. Reset on track change.
+        private float var;
         private long lastBeatMs = -1000;
+        // v2.40 hit-rate stats for the diagnostic log
+        public int feeds, hits;
+        public float peakEnergy;
         public float feed(float energy, long nowMs) {
             float e = energy < 0f ? 0f : Math.min(energy, 1.5f);
+            feeds++;
+            if (e > peakEnergy) peakEnergy = e;
             if (mean < 0f) { mean = e; prev = e; return 0f; }
-            float threshold = mean * 1.45f + 0.012f;
+            // v2.40 more sensitive + per-song adaptive: bar =
+            // max(ratio over this song's mean, mean + k*sd of
+            // this song's energy spread) + small floor.
+            float sd = (float) Math.sqrt(Math.max(0f, var));
+            float threshold = Math.max(mean * 1.22f,
+                    mean + 1.15f * sd) + 0.006f;
             float strength = 0f;
-            if (e > threshold && e > prev * 1.12f
-                    && nowMs - lastBeatMs >= 190) {
+            if (e > threshold && e > prev * 1.03f
+                    && nowMs - lastBeatMs >= 140) {
                 strength = 0.6f + Math.min(0.7f,
                         (e / threshold - 1f) * 0.9f);
                 lastBeatMs = nowMs;
+                hits++;
             }
-            mean += (e - mean) * 0.06f;
+            // asymmetric mean: rise slowly toward peaks (so a
+            // loud passage does not raise the bar and swallow
+            // the next hits), fall faster in quiet parts.
+            float dev = e - mean;
+            mean += dev * (e > mean ? 0.02f : 0.08f);
+            var += (dev * dev - var) * 0.03f;
             prev = e;
             return strength;
         }
-        public void reset() { mean = -1f; prev = 0f; }
+        public void reset() {
+            mean = -1f; prev = 0f; var = 0f;
+            feeds = 0; hits = 0; peakEnergy = 0f;
+        }
+        /** Track changed: relearn this song's drum baseline
+         *  from scratch （切歌重置基线）. */
+        public void songReset() { reset(); }
     }
 
     /** v2.17: rateScale from effect sensitivity. */
