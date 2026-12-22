@@ -275,7 +275,7 @@ public final class MusicFx {
             float sensScale, float depth01, float amb) {
         int bw = glowStyle
                 ? Math.max(160, Math.min(560, w / 4))
-                : Math.max(96, Math.min(360, w / 6));
+                : Math.max(240, Math.min(960, w / 2));
         int bh = Math.max(glowStyle ? 80 : 48,
                 bw * h / Math.max(1, w));
         if (glowBmp == null || glowBmp.getWidth() != bw
@@ -302,123 +302,93 @@ public final class MusicFx {
         p.setStyle(Paint.Style.STROKE);
         p.setStrokeCap(Paint.Cap.ROUND);
         if (glowStyle) {
-            // 光晕律动： blocks around the whole perimeter,
-            // bottom strongest, each block its own depth,
-            // alpha and palette colour
+            // 光晕律动 v2.46: 一个个独立光晕（手电筒光团）
+            // 沿边缘、会动，不是连在一块；相遇时像两个手电
+            // 光重叠——加色融合连在一块，分开又独立。
+            // Each blob is a radial-gradient flashlight spot
+            // centred just outside the edge, drawn ADD so
+            // overlaps brighten/fuse; resting blobs shrink
+            // and dim leaving dark gaps. 分频驱动保留：
+            // segmentGain (real bands or simulated) drives
+            // each blob's radius/alpha at its position.
             float wash = alpha * MusicState.atomGlowAlpha(
                     gt, amp, sensScale);
             if (wash > 0.008f) {
-                float[] prev = null;
-                float prevA = 0f, prevWdt = 0f, prevPos = 0f;
-                for (int i = 0; i <= n; i++) {
-                    float t01 = i / (float) n;
+                p.setStyle(Paint.Style.FILL);
+                p.setMaskFilter(null);
+                p.setXfermode(new android.graphics
+                        .PorterDuffXfermode(android.graphics
+                        .PorterDuff.Mode.ADD));
+                for (int i = 0;
+                        i < MusicState.GLOW_BLOB_COUNT; i++) {
+                    float t01 = MusicState.glowBlobT(i, gt);
                     float[] b = MusicState.perimeterBasePoint(
                             t01, cx - fs[0], cy - fs[1],
                             cx + fs[0], cy + fs[1], fs[2]);
                     float seg = fx.segmentGain(t01, gt, amp,
                             sensScale);
-                    float depthPx = Math.min(
-                            MusicState.SONIC_GLOW_MAX01,
-                            MusicState.sonicGlowDepth01(gt, amp,
-                                    sensScale)
-                                    * (0.20f + 0.92f * seg))
-                            * half;
-                    float bottomness = (1f - b[3]) / 2f;
-                    // atom-island mechanism (frame-checked):
-                    // brightest AT the edge (bottom + corners
-                    // strongest), dissolving inward, hue
-                    // shifting along the edge; blocks undulate
-                    // mainly in DEPTH with a continuous alpha
-                    // floor — no gaps, no hard boundary
-                    float corner = Math.abs(b[2] * b[3]) * 2f;
-                    float weight = 0.52f + 0.68f * bottomness
-                            + 0.22f * corner;
-                    float sa = wash * weight
-                            * (0.30f + 0.58f * seg);
-                    float pos = MusicState.glowPalettePos(
-                            t01, gt);
-                    if (prev != null) {
-                        float wdt = (prevWdt + depthPx) * 0.5f;
-                        // inner pass: colour shifted along the
-                        // palette + lighter = inward gradient
-                        p.setMaskFilter(new android.graphics
-                                .BlurMaskFilter(
-                                Math.max(2f, wdt * k * 0.80f),
-                                android.graphics.BlurMaskFilter
-                                        .Blur.NORMAL));
-                        p.setStrokeWidth(wdt * 1.25f);
-                        p.setColor(a(MusicState.lightenColor(
-                                MusicState.glowPaletteAt(
-                                        palette,
-                                        (prevPos + pos) * 0.5f
-                                                + 1.2f), 0.18f),
-                                Math.min(0.42f,
-                                        (prevA + sa) * 0.30f)));
-                        g.drawLine(prev[0], prev[1],
-                                b[0], b[1], p);
-                        // edge pass: palette colour at the rim
-                        p.setStrokeWidth(wdt * 0.72f);
-                        p.setColor(a(MusicState.glowPaletteAt(
-                                palette,
-                                (prevPos + pos) * 0.5f),
-                                Math.min(0.62f,
-                                        (prevA + sa) * 0.5f)));
-                        g.drawLine(prev[0], prev[1],
-                                b[0], b[1], p);
-                    }
-                    prev = b; prevA = sa; prevWdt = depthPx;
-                    prevPos = pos;
+                    float radius = MusicState
+                            .glowBlobRadius01(seg) * half;
+                    float ba = MusicState.glowBlobAlpha01(
+                            seg, wash);
+                    if (ba < 0.01f || radius < 4f) continue;
+                    // centre pushed slightly outward along
+                    // perimeter normal (b[2],b[3]) so the
+                    // spot hugs the edge like a flashlight
+                    // outside the screen shining in
+                    float ox = b[0] + b[2] * radius * 0.28f;
+                    float oy = b[1] + b[3] * radius * 0.28f;
+                    int col = MusicState.glowPaletteAt(
+                            palette, MusicState.glowPalettePos(
+                                    t01, gt));
+                    int core = MusicState.lightenColor(col,
+                            0.35f);
+                    p.setShader(new android.graphics
+                            .RadialGradient(ox, oy, radius,
+                            new int[]{a(core, ba),
+                                    a(col, ba * 0.55f),
+                                    a(col, ba * 0.18f),
+                                    a(col, 0f)},
+                            new float[]{0f, 0.38f, 0.72f, 1f},
+                            android.graphics.Shader
+                                    .TileMode.CLAMP));
+                    g.drawCircle(ox, oy, radius, p);
                 }
-                p.setMaskFilter(null);
+                p.setShader(null);
+                p.setXfermode(null);
             }
         } else {
-            // 镜面反射: v2.44 ORIGINAL exactly as the user
-            // confirmed （还是这样就行 / 镜面反射别动、不需要
-            // 光晕） — bottom diffuse wash + uniform glow band
-            // inside the canonical frame, single sampled
-            // colour, 1/6 bitmap upscale. The v2.45 glow
-            // rework applies to 光晕律动 only.
-            float wash = alpha * Math.min(0.62f,
-                    0.16f + amb * 1.5f);
+            // 镜面反射 v2.46: 恢复成视频里金色分层镜面
+            // 效果——许多同心圆角框线一层层向内、间距渐
+            // 窄、颜色渐淡（采样色），贴边最亮。No diffuse
+            // wash / no new halo on mirror.
+            p.setMaskFilter(null);
+            p.setXfermode(null);
+            p.setShader(null);
+            p.setStyle(Paint.Style.STROKE);
+            p.setStrokeCap(Paint.Cap.ROUND);
+            p.setStrokeJoin(Paint.Join.ROUND);
             android.graphics.RectF rect =
                     new android.graphics.RectF();
-            if (wash > 0.01f) {
-                float top = h - depth01 * half * 2.6f;
-                p.setStyle(Paint.Style.FILL);
-                p.setShader(new android.graphics.LinearGradient(
-                        0f, h, 0f, top, a(waveColor, wash),
-                        a(waveColor, 0f),
-                        android.graphics.Shader.TileMode.CLAMP));
-                rect.set(0f, Math.max(0f, top), w, h);
-                g.drawRect(rect, p);
-                p.setShader(null);
-            }
-            float bandA = alpha * Math.min(0.80f,
-                    0.22f + amb * 1.25f);
-            if (bandA > 0.01f) {
-                for (int k2 = 0; k2 < 2; k2++) {
-                    float inner = 1f - depth01
-                            * (k2 == 0 ? 1f : 0.52f);
-                    float[] fo = DashMath.frameShape(
-                            w, h, 1.02f);
-                    float[] fi = DashMath.frameShape(
-                            w, h, inner);
-                    Path band = new Path();
-                    band.setFillType(
-                            Path.FillType.EVEN_ODD);
-                    rect.set(cx - fo[0], cy - fo[1],
-                            cx + fo[0], cy + fo[1]);
-                    band.addRoundRect(rect, fo[2], fo[2],
-                            Path.Direction.CW);
-                    rect.set(cx - fi[0], cy - fi[1],
-                            cx + fi[0], cy + fi[1]);
-                    band.addRoundRect(rect, fi[2], fi[2],
-                            Path.Direction.CW);
-                    p.setStyle(Paint.Style.FILL);
-                    p.setColor(a(waveColor,
-                            bandA * (k2 == 0 ? 0.55f : 0.45f)));
-                    g.drawPath(band, p);
-                }
+            float layerW = Math.max(1.6f * s,
+                    depth01 * half * 0.62f
+                            / MusicState.MIRROR_LAYERS * 0.58f);
+            for (int i = 0;
+                    i < MusicState.MIRROR_LAYERS; i++) {
+                float inset = MusicState.mirrorLayerInset01(
+                        i, depth01) * half;
+                rect.set(inset, inset, w - inset, h - inset);
+                float flr = Math.max(8f * s,
+                        fs[2] - inset * 0.55f);
+                float la = alpha * MusicState
+                        .mirrorLayerAlpha01(i, amb);
+                if (la < 0.008f) continue;
+                float u = i / (float)
+                        (MusicState.MIRROR_LAYERS - 1);
+                p.setStrokeWidth(layerW * (1.15f - 0.45f * u));
+                p.setColor(a(MusicState.lightenColor(
+                        waveColor, 0.28f * (1f - u)), la));
+                g.drawRoundRect(rect, flr, flr, p);
             }
         }
         g.restore();

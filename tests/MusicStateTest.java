@@ -1589,6 +1589,32 @@ public class MusicStateTest {
         ok(bassHits <= 1,
                 "gated detector: sustained bass no machine gun");
 
+        // v2.46 independent flashlight blobs + mirror layers
+        boolean blobMove=false, blobSlots=true;
+        for(int i=0;i<MusicState.GLOW_BLOB_COUNT;i++){
+            float a=MusicState.glowBlobT(i,0f), b=MusicState.glowBlobT(i,3.7f);
+            if(Math.abs(a-b)>0.002f) blobMove=true;
+            float blobBase=(i+0.5f)/MusicState.GLOW_BLOB_COUNT;
+            float d=Math.abs(a-blobBase); d=Math.min(d,1-d);
+            if(d>0.03f||a<0f||a>=1f) blobSlots=false;
+        }
+        ok(blobMove&&blobSlots
+            &&MusicState.glowBlobRadius01(1.65f)>MusicState.glowBlobRadius01(0.05f)*1.8f
+            &&MusicState.glowBlobAlpha01(1.65f,0.6f)>MusicState.glowBlobAlpha01(0.05f,0.6f)*3f
+            &&!Float.isNaN(MusicState.glowBlobT(3,Float.NaN)),
+            "v2.46 blobs move in slots, risen big/bright resting small/dim");
+        boolean mono=true; float prevS=2f,prevA=2f;
+        for(int i=0;i<MusicState.MIRROR_LAYERS;i++){
+            float sc=MusicState.mirrorLayerScale(i,0.32f);
+            float al=MusicState.mirrorLayerAlpha01(i,0.7f);
+            if(sc>=prevS||al>prevA) mono=false;
+            prevS=sc;prevA=al;
+        }
+        ok(mono&&MusicState.MIRROR_LAYERS>=12
+            &&MusicState.mirrorLayerScale(0,0.32f)>1f
+            &&MusicState.mirrorLayerScale(15,0.32f)<0.9f
+            &&!Float.isNaN(MusicState.mirrorLayerScale(3,Float.NaN)),
+            "v2.46 mirror golden layers shrink/fade inward");
         System.out.println("MusicStateTest OK (" + checks + " checks)");
     }
 }

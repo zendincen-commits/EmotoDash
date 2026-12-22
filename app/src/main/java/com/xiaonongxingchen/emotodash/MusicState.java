@@ -2523,6 +2523,79 @@ public final class MusicState {
         float sm = f * f * (3f - 2f * f); // smoothstep
         return lerpColor(palette[i], palette[(i + 1) % n], sm);
     }
+    /** v2.46 光晕律动独立光团 (user: 一个个光晕、会动、
+     *  不是连在一块，相遇时像两个手电照的光重叠一样连
+     *  在一块): discrete flashlight blobs around the edge,
+     *  each driven by its frequency segment; neighbours
+     *  only fuse (additive overlap) when both are up. */
+    public static final int GLOW_BLOB_COUNT = 14;
+    /** Blob centre position 0..1 around perimeter: base slot
+     *  plus slow silky drift so blobs move （会动）, never
+     *  crossing into the next slot. */
+    public static float glowBlobT(int i, float tSec) {
+        double t = Float.isNaN(tSec) || Float.isInfinite(tSec)
+                ? 0.0 : tSec;
+        int idx = ((i % GLOW_BLOB_COUNT) + GLOW_BLOB_COUNT)
+                % GLOW_BLOB_COUNT;
+        double base = (idx + 0.5) / (double) GLOW_BLOB_COUNT;
+        double drift = 0.014 * Math.sin(t * 0.55 + idx * 2.39)
+                + 0.006 * Math.sin(t * 1.13 + idx * 5.1);
+        double v = base + drift;
+        return (float) (v - Math.floor(v));
+    }
+    /** Blob radius as fraction of min(w,h)/2 from segment
+     *  gain: resting blob small/independent, risen blob big
+     *  enough to meet neighbours and fuse. */
+    public static float glowBlobRadius01(float gain) {
+        float g = Float.isNaN(gain) ? 0f
+                : Math.max(0f, Math.min(1.65f, gain));
+        return 0.24f + 0.36f * (g / 1.65f);
+    }
+    /** Blob peak alpha 0..~0.75: resting near-invisible so
+     *  gaps stay dark between blobs. */
+    public static float glowBlobAlpha01(float gain,
+            float wash) {
+        float g = Float.isNaN(gain) ? 0f
+                : Math.max(0f, Math.min(1.65f, gain));
+        float w = Float.isNaN(wash) ? 0f
+                : Math.max(0f, Math.min(1f, wash));
+        float v = w * (0.14f + 1.0f * (g / 1.65f));
+        return Math.min(0.80f, v);
+    }
+    /** v2.46 镜面反射恢复视频里金色分层镜面：layer count
+     *  and per-layer frame scale/alpha — many concentric
+     *  frame lines, spacing shrinking inward, fading. */
+    public static final int MIRROR_LAYERS = 16;
+    public static float mirrorLayerScale(int layer,
+            float depth01) {
+        int i = Math.max(0, Math.min(MIRROR_LAYERS - 1, layer));
+        float d = Float.isNaN(depth01) ? 0.3f
+                : Math.max(0.12f, Math.min(0.42f, depth01));
+        double u = i / (double) (MIRROR_LAYERS - 1);
+        // ease: gaps shrink toward inside like video
+        return (float) (1.012 - d * 0.62 * Math.pow(u, 0.78));
+    }
+    /** Uniform inset fraction (of min(w,h)/2) for mirror
+     *  layer: same px inset on all sides like the video,
+     *  not aspect-scaled (which crowds left/right). */
+    public static float mirrorLayerInset01(int layer,
+            float depth01) {
+        int i = Math.max(0, Math.min(MIRROR_LAYERS - 1, layer));
+        float d = Float.isNaN(depth01) ? 0.3f
+                : Math.max(0.12f, Math.min(0.42f, depth01));
+        double u = i / (double) (MIRROR_LAYERS - 1);
+        return (float) (d * 0.62 * Math.pow(u, 0.78));
+    }
+    public static float mirrorLayerAlpha01(int layer,
+            float amb) {
+        int i = Math.max(0, Math.min(MIRROR_LAYERS - 1, layer));
+        float a = Float.isNaN(amb) ? 0f
+                : Math.max(0f, Math.min(1f, amb));
+        double u = i / (double) (MIRROR_LAYERS - 1);
+        float v = (0.16f + 0.55f * a)
+                * (float) Math.pow(1.0 - u, 0.65);
+        return Math.min(0.72f, v);
+    }
     /** Soften a colour for border/drum lines: desaturate +
      *  lighten so lines sit in the glow, not on top of it. */
     public static int softenColor(int color) {
