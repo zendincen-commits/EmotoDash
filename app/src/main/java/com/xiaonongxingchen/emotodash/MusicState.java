@@ -123,6 +123,32 @@ public final class MusicState {
         return pos;
     }
 
+    /** v2.52: some players intermittently report a stale
+     *  PlaybackState position (0 / song start) while playing
+     *  mid-song. Accepting it rewinds the extrapolated
+     *  position, so position-based LRC selection snaps back
+     *  to the first lines and the lyric looks stuck /
+     *  unrecognised (user log 2026-12-22: deep-scan stamped
+     *  lyric, same line stale over and over). A big rewind
+     *  while playing is ignored (extrapolation continues)
+     *  unless the caller confirms it (real seek / track
+     *  change: allowRewind) or playback is paused.
+     *  Returns {basePosMs, baseAtMs, rewindIgnored?1:0}. */
+    public static long[] resolvePlaybackBase(long prevBasePosMs,
+            float prevSpeed, long prevBaseAtMs,
+            long reportedPosMs, boolean playing, long nowMs,
+            long durationMs, boolean allowRewind) {
+        long reported = Math.max(0, reportedPosMs);
+        if (playing && !allowRewind && prevBaseAtMs > 0
+                && prevSpeed > 0) {
+            long extrapolated = positionAt(prevBasePosMs,
+                    prevSpeed, prevBaseAtMs, nowMs, durationMs);
+            if (reported < extrapolated - 4000)
+                return new long[]{extrapolated, nowMs, 1};
+        }
+        return new long[]{reported, nowMs, 0};
+    }
+
     /** 0..1 progress fraction, -1 when duration unknown. */
     public static float progressFrac(long posMs, long durationMs) {
         if (durationMs <= 0) return -1f;
@@ -203,7 +229,7 @@ public final class MusicState {
     // first line stayed pinned while the song moved on.
     private static final java.util.regex.Pattern LRC_STAMP =
             java.util.regex.Pattern.compile(
-                    "\\[(\\d{1,2}):(\\d{2})(?:\\.(\\d{1,3}))?\\]");
+                    "\\[(\\d{1,2}):(\\d{2})(?:[.,](\\d{1,3}))?\\]");
 
     /** First [mm:ss(.xx)] stamp in the text, ms, or -1. */
     public static long lyricStampMs(String s) {
@@ -220,6 +246,47 @@ public final class MusicState {
 
     public static boolean hasLyricStamp(String s) {
         return lyricStampMs(s) >= 0;
+    }
+
+    /** How many [mm:ss] stamps a text carries. */
+    public static int lyricStampCount(String s) {
+        if (s == null) return 0;
+        java.util.regex.Matcher m = LRC_STAMP.matcher(s);
+        int n = 0;
+        while (m.find()) n++;
+        return n;
+    }
+
+    /** v2.52: normalise an LRC blob for line parsing. Some
+     *  players park the whole lyric text in one field with
+     *  NO newlines ("[00:11]line one[00:17]line two…") or
+     *  with literal backslash-n escapes; line splitting then
+     *  saw one giant line and cleanLyric pinned its first
+     *  line forever (log: deep-scan stamped source, same
+     *  line stale repeatedly). With >=2 stamps, break the
+     *  text at every stamp so each stamped line parses and
+     *  position-based selection can advance. */
+    public static String normalizeLrcText(String raw) {
+        if (raw == null) return null;
+        String t = raw.replace("\\r\\n", "\n")
+                .replace("\\n", "\n").replace("\\r", "\n");
+        if (lyricStampCount(t) < 2) return t;
+        return LRC_STAMP.matcher(t).replaceAll("\n$0");
+    }
+
+    /** Line of an LRC blob current at posMs, or null when
+     *  the text is not a multi-stamp LRC blob. Intro / long
+     *  gap yields the nearest line (never nothing). */
+    public static String lrcLineAt(String raw, String title,
+                                   String artist, long posMs) {
+        if (lyricStampCount(raw) < 2) return null;
+        String[] lines = parseLyricLines(raw, title, artist);
+        if (lines.length == 0) return null;
+        long[] times = parseLyricTimes(raw, title, artist);
+        int idx = posMs >= 0 ? lyricIndexAt(times, posMs) : -1;
+        if (idx < 0) idx = 0;
+        if (idx >= lines.length) idx = lines.length - 1;
+        return lines[idx];
     }
 
     /** Remove [mm:ss.xx] stamps ANYWHERE in the line (leading,
@@ -320,8 +387,10 @@ public final class MusicState {
                                    String notiSubText,
                                    String songTitle, String artist,
                                    String album) {
-        String fromMeta = cleanLyric(metadataLyric, songTitle,
-                artist, album);
+        String fromMeta = lyricStampCount(metadataLyric) >= 2
+                ? null
+                : cleanLyric(metadataLyric, songTitle,
+                        artist, album);
         if (fromMeta != null) return fromMeta;
         // v2.29: scored, not first-wins — a metadata fragment in
         // the notification text must not beat a real (e.g.
@@ -333,6 +402,10 @@ public final class MusicState {
         String best = null;
         int bestScore = -1;
         for (int i = 0; i < candidates.length; i++) {
+            // v2.52: a multi-stamp LRC blob in the notification
+            // is not a current line — cleanLyric would pin its
+            // first line and block the position-aware deep scan
+            if (lyricStampCount(candidates[i]) >= 2) continue;
             String v = cleanLyric(candidates[i], songTitle,
                     artist, album);
             if (v == null) continue;
@@ -399,7 +472,7 @@ public final class MusicState {
             if (c == null) continue;
             String v;
             int sc;
-            if (c.indexOf('\n') >= 0 && hasLyricStamp(c)) {
+            if (lyricStampCount(c) >= 2) {
                 // full LRC text parked in some field: only the
                 // line at the play position is current
                 String[] lines = parseLyricLines(c, songTitle,
@@ -1727,8 +1800,21 @@ public final class MusicState {
         private boolean isStale(long positionMs, boolean playing,
                                 long nowMs) {
             if (!playing || lyric == null) return false;
-            if (positionMs >= 0 && lyricSincePos >= 0)
-                return positionMs - lyricSincePos > STALE_MS;
+            if (positionMs >= 0 && lyricSincePos >= 0) {
+                if (positionMs - lyricSincePos <= STALE_MS)
+                    return false;
+                // v2.52: a position-base correction (first read
+                // before PlaybackState lands, stale-position
+                // report ignored) jumps the position forward
+                // in one update — that is not the line being
+                // shown too long. Require real elapsed time too
+                // (user log: stale fired the same second the
+                // lyric first appeared).
+                if (nowMs > 0 && lyricSinceWall > 0
+                        && nowMs - lyricSinceWall <= STALE_MS)
+                    return false;
+                return true;
+            }
             // no usable position: wall-clock fallback, looser
             return nowMs > 0 && lyricSinceWall > 0
                     && nowMs - lyricSinceWall > STALE_MS + 5000;
@@ -1755,12 +1841,12 @@ public final class MusicState {
                                            String artist) {
         java.util.List<String> out = new java.util.ArrayList<>();
         if (raw == null) return new String[0];
-        for (String part : raw.split("\\r?\\n")) {
+        for (String part : normalizeLrcText(raw).split("\\r?\\n")) {
             String t = part.trim();
             if (t.isEmpty()) continue;
             if (t.matches("^\\[(ti|ar|al|by|offset|length):.*\\]$"))
                 continue;
-            t = t.replaceAll("(\\[\\d{1,2}:\\d{2}(\\.\\d{1,3})?\\])+", "")
+            t = t.replaceAll("(\\[\\d{1,2}:\\d{2}([.,]\\d{1,3})?\\])+", "")
                     .trim();
             if (t.length() < 2) continue;
             if (isNonLyricText(t)) continue;
@@ -1781,8 +1867,8 @@ public final class MusicState {
         java.util.List<Long> out = new java.util.ArrayList<>();
         if (raw == null) return new long[0];
         java.util.regex.Pattern stamp = java.util.regex.Pattern
-                .compile("\\[(\\d{1,2}):(\\d{2})(?:\\.(\\d{1,3}))?\\]");
-        for (String part : raw.split("\\r?\\n")) {
+                .compile("\\[(\\d{1,2}):(\\d{2})(?:[.,](\\d{1,3}))?\\]");
+        for (String part : normalizeLrcText(raw).split("\\r?\\n")) {
             String t = part.trim();
             if (t.isEmpty()) continue;
             if (t.matches("^\\[(ti|ar|al|by|offset|length):.*\\]$"))
@@ -1818,10 +1904,18 @@ public final class MusicState {
      *  <= pos), -1 when no usable stamps. */
     public static int lyricIndexAt(long[] timesMs, long posMs) {
         if (timesMs == null || timesMs.length == 0) return -1;
+        // v2.52: scan all stamps (no early break) — a blob
+        // whose stamps are not perfectly sorted (credits /
+        // duplicate / out-of-order lines) used to stop at the
+        // first future stamp and pin an early line forever
         int idx = -1;
+        long best = -1;
         for (int i = 0; i < timesMs.length; i++) {
-            if (timesMs[i] >= 0 && timesMs[i] <= posMs) idx = i;
-            else if (timesMs[i] > posMs) break;
+            if (timesMs[i] >= 0 && timesMs[i] <= posMs
+                    && timesMs[i] >= best) {
+                best = timesMs[i];
+                idx = i;
+            }
         }
         return idx;
     }
@@ -1874,7 +1968,7 @@ public final class MusicState {
             return null;
         }
         String firstReason = null;
-        for (String part : raw.split("\\r?\\n")) {
+        for (String part : normalizeLrcText(raw).split("\\r?\\n")) {
             String t = part.trim();
             if (t.isEmpty()) continue;
             // skip LRC header tags ([ti:..] [ar:..] [offset:..])

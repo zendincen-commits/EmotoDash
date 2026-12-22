@@ -25,7 +25,7 @@ rm -rf build/gen/* build/classes/* build/dex/*
 "$BT/aapt2" link -o build/unsigned.apk -I "$ANDROID_JAR" \
   --manifest app/src/main/AndroidManifest.xml -A app/src/main/assets build/res.zip \
   --java build/gen --min-sdk-version 26 --target-sdk-version 34 \
-  --version-code 55 --version-name 2.51 --auto-add-overlay
+  --version-code 56 --version-name 2.52 --auto-add-overlay
 find app/src/main/java build/gen -name '*.java' > build/sources.txt
 "$JAVA_HOME/bin/javac" -encoding UTF-8 -source 8 -target 8 \
   -bootclasspath "$ANDROID_JAR:$BT/core-lambda-stubs.jar" -cp "$ANDROID_JAR:build/deps/amap.jar" \
@@ -51,6 +51,6 @@ PY
 "$BT/zipalign" -f 4 build/app.apk build/aligned.apk
 mkdir -p build/outputs
 "$BT/apksigner" sign --ks debug.keystore --ks-pass pass:android \
-  --key-pass pass:android --out build/outputs/EmotoDash-v2.51.apk build/aligned.apk
-"$BT/apksigner" verify --print-certs build/outputs/EmotoDash-v2.51.apk
-ls -lh build/outputs/EmotoDash-v2.51.apk
+  --key-pass pass:android --out build/outputs/EmotoDash-v2.52.apk build/aligned.apk
+"$BT/apksigner" verify --print-certs build/outputs/EmotoDash-v2.52.apk
+ls -lh build/outputs/EmotoDash-v2.52.apk

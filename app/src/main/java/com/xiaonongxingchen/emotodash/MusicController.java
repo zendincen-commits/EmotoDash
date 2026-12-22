@@ -98,7 +98,7 @@ public final class MusicController {
     // v2.28: lyric keeper — empty updates keep the last line
     private final MusicState.LyricKeeper lyricKeeper =
             new MusicState.LyricKeeper();
-    // v2.33: while playing, re-check the lyric every 2s even
+    // v2.33: while playing, re-check the lyric every 1s even
     // when no metadata/state update arrives (position-based
     // LRC line selection stays current)
     private boolean lyricTickScheduled;
@@ -114,7 +114,7 @@ public final class MusicController {
     private void scheduleLyricTick() {
         if (lyricTickScheduled || !started || !playing) return;
         lyricTickScheduled = true;
-        handler.postDelayed(lyricTick, 2000);
+        handler.postDelayed(lyricTick, 1000); // v2.52: 1s, LRC line follows closer
     }
     private final java.util.List<String> metaTextCandidates =
             new java.util.ArrayList<>();
@@ -130,6 +130,13 @@ public final class MusicController {
             new java.util.ArrayList<>();
     private final java.util.List<String> stateFieldNames =
             new java.util.ArrayList<>();
+    // v2.52: stale-position rewind guard (see
+    // MusicState.resolvePlaybackBase): a big rewind report
+    // while playing is ignored once; a second consistent
+    // report confirms a real seek/restart and is accepted.
+    private long pendingRewindPos = -1;
+    private long pendingRewindAt;
+    private boolean trackJustChanged;
     private Boolean lastLyricPresent;
     private Boolean lastCandPresent;
     private String lastLyricSource = "";
@@ -314,8 +321,12 @@ public final class MusicController {
         } catch (Throwable ignored) {}
         appLabel = MusicState.appDisplayName(
                 controller.getPackageName(), rawLabel);
-        readMetadata(controller.getMetadata());
+        // v2.52: state first — readMetadata triggers a lyric
+        // read, and with the position base still at the old
+        // song's/zero value the LRC pick landed on the first
+        // line and the stale guard fired instantly (user log)
         readState(controller.getPlaybackState());
+        readMetadata(controller.getMetadata());
         readLyric();
     }
 
@@ -380,6 +391,13 @@ public final class MusicController {
             sampledArt = null;
             sampleRetries = 0;
             handler.removeCallbacks(sampleRetry);
+            // v2.52: previous song's lyric lines must not
+            // linger on the full page under the new song, and
+            // the new song's position may legitimately rewind
+            lyricLines = new String[0];
+            lyricTimes = new long[0];
+            trackJustChanged = true;
+            pendingRewindPos = -1;
         }
         lastTrackKey = trackKey;
         if (durationMs <= 0) durationMs = -1;
@@ -432,10 +450,39 @@ public final class MusicController {
         int st = s.getState();
         playing = st == PlaybackState.STATE_PLAYING
                 || st == PlaybackState.STATE_BUFFERING;
-        basePosMs = Math.max(0, s.getPosition());
-        playSpeed = playing ? s.getPlaybackSpeed() : 0f;
-        if (playSpeed <= 0 && playing) playSpeed = 1f;
-        baseAtMs = SystemClock.elapsedRealtime();
+        long reportedPos = Math.max(0, s.getPosition());
+        float reportedSpeed = playing ? s.getPlaybackSpeed() : 0f;
+        if (reportedSpeed <= 0 && playing) reportedSpeed = 1f;
+        long nowMs = SystemClock.elapsedRealtime();
+        // v2.52: ignore a one-off stale rewind report (player
+        // reporting 0/start mid-song) so LRC selection does
+        // not snap back to the first line; accept when a
+        // second report agrees (real seek/restart), on track
+        // change, or while paused.
+        boolean allowRewind = trackJustChanged || !playing;
+        if (!allowRewind && pendingRewindPos >= 0) {
+            long expected = pendingRewindPos
+                    + Math.max(0, nowMs - pendingRewindAt);
+            if (Math.abs(reportedPos - expected) <= 2500)
+                allowRewind = true;
+        }
+        long[] base = MusicState.resolvePlaybackBase(
+                basePosMs, playSpeed, baseAtMs, reportedPos,
+                playing, nowMs, durationMs, allowRewind);
+        if (base[2] == 1) {
+            if (pendingRewindPos < 0)
+                ErrorLog.log("lyric", "播放位置倒退报告已忽略"
+                        + " reported=" + (reportedPos / 1000)
+                        + "s kept=" + (base[0] / 1000) + "s");
+            pendingRewindPos = reportedPos;
+            pendingRewindAt = nowMs;
+        } else {
+            pendingRewindPos = -1;
+            trackJustChanged = false;
+        }
+        basePosMs = base[0];
+        baseAtMs = base[1];
+        playSpeed = reportedSpeed;
         // v2.29: PlaybackState extras can park a lyric line /
         // custom text under private keys — collect as candidates
         // (field names only ever logged)
@@ -532,8 +579,13 @@ public final class MusicController {
         String cand = null, candRaw = null;
         String src = "";
         if (titleLyric != null) {
-            cand = MusicState.cleanLyric(titleLyric, title, artist,
-                    album);
+            // v2.52: title field holding a whole LRC blob
+            // yields the line at the position, not line one
+            cand = MusicState.lrcLineAt(titleLyric, title,
+                    artist, posMs);
+            if (cand == null)
+                cand = MusicState.cleanLyric(titleLyric, title,
+                        artist, album);
             if (cand != null) { src = "标题字段歌词句"; candRaw = titleLyric; }
         }
         if (cand == null && rawMetaLyric != null) {
@@ -614,6 +666,20 @@ public final class MusicController {
             if (deep != null) {
                 cand = deep[0]; candRaw = deep[1];
                 src = "字段深挖（通知+元数据+会话）";
+                // v2.52: deep-scan LRC blob also feeds the
+                // full page's scrolling lines (previously only
+                // the metadata lyric field did, so the big
+                // page had no lines to advance through)
+                if (newLines.length == 0
+                        && MusicState.lyricStampCount(candRaw) >= 2) {
+                    String[] dl = MusicState.parseLyricLines(
+                            candRaw, title, artist);
+                    if (dl.length >= 2) {
+                        lyricLines = dl;
+                        lyricTimes = MusicState.parseLyricTimes(
+                                candRaw, title, artist);
+                    }
+                }
             }
         }
         lyric = lyricKeeper.update(pkg, title, artist, cand,
@@ -626,7 +692,12 @@ public final class MusicController {
                     + " 来源=" + (src.isEmpty() ? "无" : src)
                     + " 带时间戳="
                     + (MusicState.hasLyricStamp(candRaw)
-                            ? "是" : "否"));
+                            ? "是" : "否")
+                    // v2.52: position + line count, no content
+                    + " pos=" + (posMs / 1000) + "s"
+                    + " 整段行数=" + lyricLines.length
+                    + " 标题句=" + (titleLyric != null
+                            ? "有" : "无"));
         if (lyric == null) {
             lyricLines = new String[0]; lyricTimes = new long[0];
         }
@@ -634,10 +705,14 @@ public final class MusicController {
         // only, never lyric content / Key / location ----
         java.util.List<String> allFieldNames =
                 new java.util.ArrayList<>();
-        for (String f : metaFieldNames) allFieldNames.add("meta:" + f);
+        // v2.52: notification/session/state fields first —
+        // the diag summary truncates, and the metadata field
+        // names (already known) used to crowd them out of
+        // the log entirely
         for (String f : notiFieldNames) allFieldNames.add("noti:" + f);
         allFieldNames.addAll(sessionFieldNames);
         allFieldNames.addAll(stateFieldNames);
+        for (String f : metaFieldNames) allFieldNames.add("meta:" + f);
         String diag = MusicState.lyricDiagSummary(allFieldNames,
                 deepPool, title, artist, album);
         Diag.lyricStatus = lyricKeeper.status() + " | " + diag;

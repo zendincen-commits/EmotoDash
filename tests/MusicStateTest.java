@@ -1701,6 +1701,77 @@ public class MusicStateTest {
             &&!Float.isNaN(new MusicState.SonicFx()
                 .bandGradient(0.3f,2f,1f,1f)),
             "v2.51 glow slides toward hotter neighbour band");
+        // ---- v2.52 lyric stuck fix (user log 2026-12-22:
+        // deep-scan stamped source, same line stale) ----
+        // inline LRC blob with NO newlines parses per stamp
+        String blob = "[00:11.00]first line of the song"
+                + "[00:17.00]second line comes around"
+                + "[00:23,50]third line singing now";
+        ok(MusicState.lyricStampCount(blob) == 3
+                && MusicState.parseLyricLines(blob,
+                        "Song", "Singer").length == 3,
+                "v2.52 inline LRC blob splits at stamps");
+        eq(MusicState.pickLyricFromCandidatesRaw(
+                java.util.Arrays.asList(blob), "Song", "Singer",
+                null, 24000)[0], "third line singing now",
+                "v2.52 inline blob: line at position advances");
+        eq(MusicState.pickLyricFromCandidatesRaw(
+                java.util.Arrays.asList(blob), "Song", "Singer",
+                null, 12000)[0], "first line of the song",
+                "v2.52 inline blob: early position first line");
+        // literal backslash-n escapes also split
+        String esc = "[00:11]alpha line here\\n"
+                + "[00:17]bravo line here\\n"
+                + "[00:23]charlie line here";
+        eq(MusicState.lrcLineAt(esc, "Song", "Singer", 18000),
+                "bravo line here",
+                "v2.52 escaped-newline LRC line at position");
+        // out-of-order stamps do not pin an early line
+        ok(MusicState.lyricIndexAt(
+                new long[]{11000, 99000, 17000, 23000}, 24000) == 3,
+                "v2.52 lyricIndexAt scans past future stamp");
+        // notification blob does not pin first line via pickLyric
+        ok(MusicState.pickLyric(null, "Song", blob, null,
+                "Song", "Singer", null) == null,
+                "v2.52 pickLyric skips LRC blob for deep scan");
+        // stale position report ignored, real seek accepted
+        long[] rb = MusicState.resolvePlaybackBase(
+                60000, 1f, 100000, 0, true, 105000, 240000,
+                false);
+        ok(rb[2] == 1 && rb[0] == 65000,
+                "v2.52 stale rewind report ignored");
+        long[] rb2 = MusicState.resolvePlaybackBase(
+                60000, 1f, 100000, 0, true, 105000, 240000,
+                true);
+        ok(rb2[2] == 0 && rb2[0] == 0,
+                "v2.52 confirmed rewind accepted");
+        long[] rb3 = MusicState.resolvePlaybackBase(
+                60000, 0f, 100000, 5000, false, 105000, 240000,
+                false);
+        ok(rb3[2] == 0 && rb3[0] == 5000,
+                "v2.52 paused seek accepted");
+        long[] rb4 = MusicState.resolvePlaybackBase(
+                60000, 1f, 100000, 63000, true, 105000, 240000,
+                false);
+        ok(rb4[2] == 0 && rb4[0] == 63000,
+                "v2.52 normal report accepted");
+        // keeper: position-base jump alone is not stale
+        MusicState.LyricKeeper k6 = new MusicState.LyricKeeper();
+        k6.update("com.luna.music", "Song", "Singer",
+                "line shown here", "字段深挖（通知+元数据+会话）",
+                0, true, 500000);
+        eq(k6.update("com.luna.music", "Song", "Singer",
+                "line shown here", "字段深挖（通知+元数据+会话）",
+                90000, true, 500500),
+                "line shown here",
+                "v2.52 base jump keeps line");
+        ok(k6.consumeEvent() == null,
+                "v2.52 no instant stale event on base jump");
+        k6.update("com.luna.music", "Song", "Singer",
+                "line shown here", "字段深挖（通知+元数据+会话）",
+                110000, true, 521000);
+        ok(k6.consumeEvent() != null,
+                "v2.52 real stale still logged after 15s+");
         System.out.println("MusicStateTest OK (" + checks + " checks)");
     }
 }
