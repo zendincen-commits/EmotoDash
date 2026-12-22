@@ -1294,7 +1294,7 @@ public final class MusicState {
     public static final float OCEAN_CORNER_R_S = 30f;
     /** Extra alpha multiplier for the bottom hill strip so
      *  the bottom edge reads as strong as the other three. */
-    public static final float HILL_BOTTOM_BOOST = 1.45f;
+    public static final float HILL_BOTTOM_BOOST = 1.25f; // v2.32 gentler
 
     /** v2.30 hill band thickness cap: scaled by sensitivity
      *  but never more than 8.5% of screen height, so the
@@ -1302,7 +1302,7 @@ public final class MusicState {
      *  on any screen size （贴边但不挡）. */
     public static float hillBandMaxPx(float h, float s,
                                       float sensScale) {
-        return Math.min((24f + 15f * sensScale) * s, h * 0.085f);
+        return Math.min((14f + 9f * sensScale) * s, h * 0.060f); // v2.32 thinner
     }
 
     /** v2.30 corner taper 0.30..1: wave height thins toward
@@ -1344,7 +1344,7 @@ public final class MusicState {
      *  (unlike ocean, whose bands fade inward). */
     public static float hillBorderFillAlpha(int layer) {
         int l = layer < 0 ? 0 : Math.min(layer, HILL_LAYERS - 1);
-        return new float[]{0.30f, 0.37f, 0.44f, 0.52f}[l]; // v2.30 stronger, bottom was invisible
+        return new float[]{0.15f, 0.19f, 0.23f, 0.29f}[l]; // v2.32 fainter, was occluding
     }
 
     /**
@@ -1450,8 +1450,17 @@ public final class MusicState {
      * Falls back to teal when nothing usable is sampled.
      */
     public static int dominantColor(int[] argbPixels) {
+        int c = dominantColorOrNull(argbPixels);
+        return c != 0 ? c : WAVE_FALLBACK;
+    }
+
+    /** v2.32: like dominantColor but returns 0 when nothing
+     *  usable is sampled, so callers can KEEP the previous
+     *  track's colour instead of jumping to fallback grey/teal
+     *  whenever sampling momentarily fails. */
+    public static int dominantColorOrNull(int[] argbPixels) {
         if (argbPixels == null || argbPixels.length == 0)
-            return WAVE_FALLBACK;
+            return 0;
         final int bins = 24;
         double[] weight = new double[bins];
         double[] sumR = new double[bins], sumG = new double[bins],
@@ -1464,7 +1473,7 @@ public final class MusicState {
                     b = px & 0xFF;
             int mx = Math.max(r, Math.max(g, b));
             int mn = Math.min(r, Math.min(g, b));
-            if (mx < 36) continue;               // near-black
+            if (mx < 18) continue;               // near-black (v2.32: dark covers still sample)
             double sat = mx == 0 ? 0 : (mx - mn) / (double) mx;
             double val = mx / 255.0;
             if (sat < 0.22) {                    // grey/white area
@@ -1489,7 +1498,7 @@ public final class MusicState {
         for (int i = 0; i < bins; i++)
             if (weight[i] > bestW) { bestW = weight[i]; best = i; }
         double r, g, b;
-        if (best >= 0 && bestW > greyW * 0.6) {
+        if (best >= 0 && bestW > greyW * 0.22) { // v2.32: small vivid logo on white cover wins
             r = sumR[best] / bestW; g = sumG[best] / bestW;
             b = sumB[best] / bestW;
         } else if (greyW > 0) {
@@ -1497,9 +1506,9 @@ public final class MusicState {
             // a grey/white cover gives no glow colour: fall back
             int mx = (int) Math.max(r, Math.max(g, b));
             int mn = (int) Math.min(r, Math.min(g, b));
-            if (mx - mn < 28) return WAVE_FALLBACK;
+            if (mx - mn < 28) return 0;
         } else {
-            return WAVE_FALLBACK;
+            return 0;
         }
         // boost saturation a little, then brighten for visibility
         double avg = (r + g + b) / 3.0;

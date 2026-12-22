@@ -372,6 +372,16 @@ public class MusicStateTest {
                 && MusicState.dominantColor(new int[0])
                         == MusicState.WAVE_FALLBACK,
                 "no pixels -> fallback teal");
+        ok(MusicState.dominantColorOrNull(grey) == 0
+                && MusicState.dominantColorOrNull(null) == 0
+                && MusicState.dominantColorOrNull(pink) != 0,
+                "v2.32 unsamplable art returns 0 so caller keeps last colour");
+        int[] whiteLogo = new int[100];
+        java.util.Arrays.fill(whiteLogo, 0xFFF5F5F5);
+        java.util.Arrays.fill(whiteLogo, 90, 100, 0xFFE02040);
+        int wl = MusicState.dominantColorOrNull(whiteLogo);
+        ok(wl != 0 && ((wl >> 16) & 0xFF) > (wl & 0xFF),
+                "v2.32 small vivid logo on white cover samples");
         ok(MusicState.lerpColor(0xFF000000, 0xFFFFFFFF, 0.5f)
                 == 0xFF808080, "colour lerp midpoint");
         ok(MusicState.lerpColor(0xFF102030, 0xFF405060, 0f)
@@ -952,14 +962,14 @@ public class MusicStateTest {
             if (d < bestD) bestD = d;
         }
         ok(bestD < 16f * hs, "ocean wave reaches corner: " + bestD);
-        ok(MusicState.HILL_BOTTOM_BOOST > 1.3f
-                && MusicState.hillBorderFillAlpha(3) >= 0.5f
-                && MusicState.hillBorderFillAlpha(0) >= 0.28f
+        ok(MusicState.HILL_BOTTOM_BOOST > 1.1f
+                && MusicState.hillBorderFillAlpha(3) <= 0.32f
+                && MusicState.hillBorderFillAlpha(0) <= 0.18f
                 && MusicState.oceanFillAlpha(0) >= 0.3f,
-                "bottom hill fill strong enough to see");
+                "v2.32 hill fill fainter, less occlusion");
 
-        ok(MusicState.hillBandMaxPx(930, 2.58f, 2f) <= 930 * 0.085f + 0.01f
-                && MusicState.hillBandMaxPx(600, 1.67f, 2f) <= 600 * 0.085f + 0.01f
+        ok(MusicState.hillBandMaxPx(930, 2.58f, 2f) <= 930 * 0.060f + 0.01f
+                && MusicState.hillBandMaxPx(600, 1.67f, 2f) <= 600 * 0.060f + 0.01f
                 && MusicState.hillBandMaxPx(930, 2.58f, 0.35f)
                         < MusicState.hillBandMaxPx(930, 2.58f, 1.59f),
                 "hill band capped by screen height");

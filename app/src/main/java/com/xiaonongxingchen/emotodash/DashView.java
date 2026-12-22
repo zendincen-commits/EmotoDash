@@ -449,20 +449,14 @@ public class DashView extends View {
             fill.setAlpha((int) (255 * glow * pulse));
             canvas.drawCircle(cx, cy, gradGlowR, fill);
             fill.setShader(null); fill.setAlpha(255);
-            // classic richness: concentric data rings + lean arc in the
-            // bottom gap, all bound to speed/lean (no empty black)
+            // v2.32: the three STATIC concentric circles are gone
+            // (user: 把圆形那几圈不动的去掉) — only the moving
+            // tunnel rings remain, plus the functional lean arc.
             stroke.setStrokeCap(Paint.Cap.ROUND);
-            for (int i = 0; i < 3; i++) {
-                float rr = r * (1.34f + i * 0.30f);
-                stroke.setColor(Ui.withAlpha(0xFF22E6A8,
-                        (int) ((26 - i * 6) * glow * pulse) + 8));
-                stroke.setStrokeWidth((1.6f - i * 0.3f) * s);
-                canvas.drawCircle(cx, cy, rr, stroke);
-            }
             if (tunnelRings && tunnelShape == DashMath.TUNNEL_RECT)
                 drawRectTunnel(canvas, s, cx, cy, w, h, accent());
             else if (tunnelRings)
-                drawClassicTunnelRings(canvas, s, cx, cy, r, accent());
+                drawClassicTunnelRings(canvas, s, cx, cy, w, h, accent());
             // lean arc in the dial's bottom gap (v2.7 original,
             // restored v2.9): bottom segment of a 1.20r circle,
             // fill from bottom centre toward the lean side
@@ -517,14 +511,15 @@ public class DashView extends View {
         float[] rp = DashMath.tunnelRingParams(
                 speedSpring[0], accel, intensity, Sensitivity.fxGain(fxSens));
         stroke.setStrokeCap(Paint.Cap.ROUND);
-        int rings = 7;
+        int rings = 10;
         for (int i = 0; i < rings; i++) {
             float age = ringPhase + i / (float) rings;
             age = age - (float) Math.floor(age);
             float[] proj = DashMath.tunnelProjection(age);
             float rr = proj[0] * maxR;
             if (rr < 4f) continue;
-            float alpha = (float) Math.sin(age * Math.PI)
+            float alpha = (float) Math.sin(Math.min(1f, age * 1.04f) * Math.PI)
+                    * (1f - age * 0.22f)
                     * (20f + 130f * intensity) * rp[1];
             stroke.setColor(Ui.withAlpha(col, (int) Math.min(190f, alpha)));
             stroke.setStrokeWidth((1.2f + 4.5f * age * (0.4f + intensity))
@@ -596,27 +591,40 @@ public class DashView extends View {
         stroke.setShadowLayer(0f, 0f, 0f, 0);
     }
 
-    /** Classic tunnel light rings: concentric circles born just
-     *  outside the number, expanding outward and fading. Parked they
-     *  breathe slowly; accelerating they stream like a tunnel. */
+    /** Classic circular tunnel (v2.32): same scale/depth as
+     *  the rectangular tunnel — 10 perspective rings born at
+     *  the vanishing point, expanding past the screen corners
+     *  toward the viewer, fading out late at the edge. Parked
+     *  slow advance, accelerating fast, braking slows; colour
+     *  like the music wave (album colour while playing). */
     private void drawClassicTunnelRings(Canvas canvas, float s,
-                                        float cx, float cy, float r, int acc) {
+                                        float cx, float cy,
+                                        int w, int h, int acc) {
         float[] rp = DashMath.tunnelRingParams(
                 speedSpring[0], accel, intensity, Sensitivity.fxGain(fxSens));
-        int col = blend(acc, 0xFFFF3D2E, brake * 0.8f);
+        int base = blend(tunnelColor, 0xFFFF3D2E, brake * 0.8f);
         stroke.setStrokeCap(Paint.Cap.ROUND);
-        int rings = 7;
-        for (int i = 0; i < rings; i++) {
+        int rings = 10;
+        for (int i = rings - 1; i >= 0; i--) {
             float age = ringPhase + i / (float) rings;
             age = age - (float) Math.floor(age);
-            float[] shape = DashMath.tunnelRingShape(age);
-            float rr = shape[0] * r;
-            float alpha = shape[1] * (26f + 96f * rp[1]);
-            if (alpha < 3f) continue;
-            stroke.setColor(Ui.withAlpha(col, (int) Math.min(190f, alpha)));
-            stroke.setStrokeWidth((1.4f + 2.6f * age) * rp[2] * s);
-            canvas.drawCircle(cx, cy, rr, stroke);
+            float[] f = DashMath.circleTunnelFrame(age, w, h);
+            float alpha = f[1] * (34f + 126f * rp[1]);
+            if (alpha < 3f || f[0] < 3f) continue;
+            int layer = (int) ((1f - age) * 3.99f);
+            int c = MusicState.waveLayerColor(base, layer);
+            stroke.setShadowLayer(10f * s, 0f, 0f,
+                    Ui.withAlpha(c, (int) (alpha * 0.75f)));
+            stroke.setColor(Ui.withAlpha(c, (int) (alpha * 0.20f)));
+            stroke.setStrokeWidth((3.6f + 6.5f * age) * rp[2] * s);
+            canvas.drawCircle(cx, cy, f[0], stroke);
+            stroke.setColor(Ui.withAlpha(
+                    MusicState.lightenColor(c, 0.25f),
+                    (int) Math.min(205f, alpha)));
+            stroke.setStrokeWidth((1.1f + 3.0f * age) * rp[2] * s);
+            canvas.drawCircle(cx, cy, f[0], stroke);
         }
+        stroke.setShadowLayer(0f, 0f, 0f, 0);
     }
 
     private void drawParticles(Canvas canvas, int w, int h, float s,

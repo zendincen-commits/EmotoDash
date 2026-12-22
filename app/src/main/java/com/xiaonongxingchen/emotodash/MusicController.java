@@ -66,6 +66,30 @@ public final class MusicController {
     private String rawTitle, rawDisplayTitle, rawArtist,
             rawAlbumArtist, rawDisplaySubtitle, rawMetaLyric;
     private Bitmap sampledArt;
+    // v2.32 colour sampling: retry on failure, but never carry
+    // the previous track's colour into the next track
+    private String lastTrackKey;
+    private int sampleRetries;
+    private final Runnable sampleRetry = () -> {
+        try {
+            if (controller == null) return;
+            MediaMetadata m = controller.getMetadata();
+            if (m == null) return;
+            Bitmap b = m.getBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART);
+            if (b == null) b = m.getBitmap(MediaMetadata.METADATA_KEY_ART);
+            if (b == null)
+                b = m.getBitmap(MediaMetadata.METADATA_KEY_DISPLAY_ICON);
+            if (b != null) { art = b; sampleWaveColor(b); }
+            else if (sampleRetries < 3) scheduleSampleRetry();
+            notifyChanged();
+        } catch (Throwable t) { ErrorLog.logError("music", t); }
+    };
+    private void scheduleSampleRetry() {
+        if (sampleRetries >= 3) return;
+        sampleRetries++;
+        handler.removeCallbacks(sampleRetry);
+        handler.postDelayed(sampleRetry, 700L * sampleRetries);
+    }
     // v2.28: lyric keeper — empty updates keep the last line
     private final MusicState.LyricKeeper lyricKeeper =
             new MusicState.LyricKeeper();
@@ -245,7 +269,8 @@ public final class MusicController {
             // keeper retains last line for a same-song rebuild
             canSeek = false;
             art = null; sampledArt = null;
-            waveColor = MusicState.WAVE_FALLBACK;
+            waveColor = MusicState.WAVE_FALLBACK; // no carry-over
+            lastTrackKey = null; sampleRetries = 0;
             playing = false; durationMs = -1;
             basePosMs = 0; playSpeed = 0; appLabel = "";
             metaTextCandidates.clear();
@@ -272,7 +297,7 @@ public final class MusicController {
     private void readMetadata(MediaMetadata m) {
         if (m == null) {
             // transient null metadata: keep lyric/lines (v2.28)
-            art = null;
+            // and keep art/colour (v2.32) until real metadata lands
             metaTextCandidates.clear();
             metaFieldNames.clear();
             rawTitle = rawDisplayTitle = rawArtist = null;
@@ -316,32 +341,53 @@ public final class MusicController {
         album = firstNonEmpty(
                 m.getString(MediaMetadata.METADATA_KEY_ALBUM), "");
         durationMs = m.getLong(MediaMetadata.METADATA_KEY_DURATION);
+        // v2.32 track identity (title excluded: 汽水音乐 puts
+        // the lyric line there, it changes every line). On a
+        // real track change drop the previous colour first —
+        // sampling then retries, fallback theme if it fails.
+        String trackKey = album + "|" + durationMs + "|"
+                + rawArtist + "|" + rawAlbumArtist + "|"
+                + rawDisplaySubtitle;
+        if (lastTrackKey != null && !trackKey.equals(lastTrackKey)
+                && (durationMs > 0 || !album.isEmpty()
+                        || rawDisplaySubtitle != null)) {
+            waveColor = MusicState.WAVE_FALLBACK;
+            sampledArt = null;
+            sampleRetries = 0;
+            handler.removeCallbacks(sampleRetry);
+        }
+        lastTrackKey = trackKey;
         if (durationMs <= 0) durationMs = -1;
         Bitmap b = m.getBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART);
         if (b == null) b = m.getBitmap(MediaMetadata.METADATA_KEY_ART);
         if (b == null) b = m.getBitmap(MediaMetadata.METADATA_KEY_DISPLAY_ICON);
         art = b;
-        sampleWaveColor(b);
+        if (b != null) sampleWaveColor(b);
+        else scheduleSampleRetry();
         readLyric();
     }
 
     /** v2.15: dominant album-art colour for the wave glow,
      *  sampled on a 32x32 downscale only when the art changes. */
     private void sampleWaveColor(Bitmap b) {
-        if (b == sampledArt) return;
-        sampledArt = b;
-        if (b == null || b.isRecycled()) {
-            waveColor = MusicState.WAVE_FALLBACK;
-            return;
-        }
+        if (b == null || b.isRecycled() || b == sampledArt) return;
         try {
-            Bitmap small = Bitmap.createScaledBitmap(b, 32, 32, true);
-            int[] px = new int[32 * 32];
-            small.getPixels(px, 0, 32, 0, 0, 32, 32);
+            Bitmap small = Bitmap.createScaledBitmap(b, 48, 48, true);
+            int[] px = new int[48 * 48];
+            small.getPixels(px, 0, 48, 0, 0, 48, 48);
             if (small != b) small.recycle();
-            waveColor = MusicState.dominantColor(px);
-        } catch (Throwable ignored) {
-            waveColor = MusicState.WAVE_FALLBACK;
+            int c = MusicState.dominantColorOrNull(px);
+            if (c != 0) {
+                waveColor = c;
+                sampledArt = b; // only mark on success
+            }
+            // c == 0: retry a few times (art often lands a beat
+            // after the title); if it still fails the colour
+            // stays the theme fallback set on track change —
+            // never the previous track's colour
+            else scheduleSampleRetry();
+        } catch (Throwable t) {
+            ErrorLog.logError("music", t);
         }
     }
 
@@ -369,6 +415,9 @@ public final class MusicController {
         } catch (Throwable t) {
             ErrorLog.logError("lyric", t);
         }
+        // v2.32: retry colour sampling if art arrived after
+        // the metadata that carried the title
+        if (art != null && art != sampledArt) sampleWaveColor(art);
         // lyric line often rides the notification; re-check on
         // state changes (cheap, same-package only)
         readLyric();

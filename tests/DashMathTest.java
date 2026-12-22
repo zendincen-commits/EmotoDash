@@ -1069,6 +1069,22 @@ public class DashMathTest {
         ok(DashMath.rectTunnelFrame(0.5f, 2048, 930)[0]
                 < 2048 * 0.25f, "mid-depth frame still small (depth)");
 
+        // ---- v2.32 circular tunnel same scale as rect ----
+        float[] cf0 = DashMath.circleTunnelFrame(0f, 2048, 930);
+        float[] cf1 = DashMath.circleTunnelFrame(1f, 2048, 930);
+        float[] cf9 = DashMath.circleTunnelFrame(0.9f, 2048, 930);
+        ok(cf0[0] < 930 * 0.15f && cf1[0] > 2048 * 0.55f,
+                "circle tunnel centre-small to past-corners large");
+        ok(Math.abs(cf1[0] - Math.hypot(2048, 930) / 2
+                * (DashMath.rectTunnelFrame(1f, 2048, 930)[0] / 1024f)) < 2f,
+                "circle outer ring matches rect frame corner scale");
+        ok(cf9[1] > 0.15f, "circle rings fade late, survive to edge");
+        float cgFar = DashMath.circleTunnelFrame(0.2f, 2048, 930)[0]
+                - DashMath.circleTunnelFrame(0.1f, 2048, 930)[0];
+        float cgNear = DashMath.circleTunnelFrame(0.95f, 2048, 930)[0]
+                - DashMath.circleTunnelFrame(0.85f, 2048, 930)[0];
+        ok(cgNear > cgFar * 3f, "circle perspective spacing compressed far");
+
         System.out.println("DashMathTest OK (" + checks + " checks)");
     }
 }

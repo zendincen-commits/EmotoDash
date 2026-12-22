@@ -329,6 +329,23 @@ public final class DashMath {
         return new float[]{radius, clamp(alpha, 0f, 1f)};
     }
 
+    /** v2.32 circular tunnel frame at age 0..1: {radiusPx,
+     *  alpha} for screen w x h — SAME scale/depth as the
+     *  rectangular tunnel (outer ring reaches past the screen
+     *  corners like the rect frame's corner, perspective
+     *  scale ~ age^2.3, far rings compressed at the vanishing
+     *  point), fading out LATER than before so rings survive
+     *  to the edge instead of vanishing mid-screen. */
+    public static float[] circleTunnelFrame(float age,
+                                            float w, float h) {
+        float a = clamp(finiteOr(age, 0f), 0f, 1f);
+        float scale = 0.045f + 1.16f * (float) Math.pow(a, 2.3f);
+        float radius = (float) Math.hypot(w, h) * 0.5f * scale;
+        float alpha = (float) Math.sin(Math.min(1f, a * 1.04f)
+                * Math.PI) * (1f - a * 0.22f);
+        return new float[]{radius, clamp(alpha, 0f, 1f)};
+    }
+
     // ================= rectangular tunnel =================
     public static final int TUNNEL_RECT = 0, TUNNEL_CIRCLE = 1;
     /** Rect-tunnel frame at age 0..1: {halfW, halfH, alpha,
