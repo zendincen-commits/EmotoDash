@@ -692,7 +692,9 @@ public class MusicStateTest {
                 "perimeter hill wraps continuously");
         // v2.26: beads removed; sens scale + hill pulsing
         ok(MusicState.FX_OFF == 4 && MusicState.FX_OCEAN == 0
-                && MusicState.FX_HILL == 1, "fx ids stable, beads gone");
+                && MusicState.FX_HILL == 1
+                && MusicState.FX_SONIC == 2,
+                "fx ids stable, sonic third border fx");
         ok(Math.abs(MusicState.waveSensScale(75) - 1.5875f) < 0.01f
                 && MusicState.waveSensScale(0) < 0.4f
                 && MusicState.waveSensScale(100) > 1.99f
@@ -1272,13 +1274,13 @@ public class MusicStateTest {
             float e = 1f - (1f - p) * (1f - p);
             vEarly = Math.max(vEarly, Math.abs(
                     MusicState.sonicFrameInset01(p, 1.2f)
-                    - (-0.012f + 0.60f * e)));
+                    - (-0.012f + (MusicState.SONIC_GLOW_MAX01 + 0.012f) * e)));
         }
         for (float p = 0.8f; p < 1f; p += 0.01f) {
             float e = 1f - (1f - p) * (1f - p);
             vLate = Math.max(vLate, Math.abs(
                     MusicState.sonicFrameInset01(p, 1.2f)
-                    - (-0.012f + 0.60f * e)));
+                    - (-0.012f + (MusicState.SONIC_GLOW_MAX01 + 0.012f) * e)));
         }
         ok(vEarly > 0.004f && vLate < vEarly * 0.35f,
                 "sonic frame vibration damped");
@@ -1297,6 +1299,31 @@ public class MusicStateTest {
         }
         ok(offScreen && moved,
                 "sonic glow floats from off-screen");
+        // v2.39: frame stops at glow max reach, alpha 0 there;
+        // glow depth floats but never exceeds max
+        ok(Math.abs(MusicState.sonicFrameInset01(1f, 1.4f)
+                        - MusicState.SONIC_GLOW_MAX01) < 0.001f
+                && MusicState.sonicRingAlpha(1f) == 0f,
+                "sonic frame vanishes at glow max reach");
+        boolean capped = true, depthFloats = false;
+        float dMin = 9f, dMax = 0f;
+        for (float pp = 0f; pp <= 1f; pp += 0.02f)
+            if (MusicState.sonicFrameInset01(pp, 1.4f)
+                    > MusicState.SONIC_GLOW_MAX01 + 0.0001f)
+                capped = false;
+        for (float ts = 0; ts < 20f; ts += 0.2f) {
+            float d = MusicState.sonicGlowDepth01(ts, 1f, 1.59f);
+            dMin = Math.min(dMin, d); dMax = Math.max(dMax, d);
+            if (d > MusicState.SONIC_GLOW_MAX01) capped = false;
+        }
+        depthFloats = dMax - dMin > 0.02f;
+        ok(capped && depthFloats,
+                "sonic glow depth floats within max, frame capped");
+        ok(MusicState.sonicGlowDepth01(1f, 0f, 1.59f)
+                < MusicState.SONIC_GLOW_MAX01
+                && !Float.isNaN(MusicState.sonicGlowDepth01(
+                        Float.NaN, 9f, 99f)),
+                "sonic glow depth paused shallow + finite");
         float[] gBad = MusicState.sonicGlow(Float.NaN, 9f, 99f);
         ok(!Float.isNaN(gBad[0]) && !Float.isNaN(gBad[3]),
                 "sonic glow finite bad inputs");

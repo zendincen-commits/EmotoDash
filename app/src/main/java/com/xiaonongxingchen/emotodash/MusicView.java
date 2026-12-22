@@ -60,7 +60,7 @@ public class MusicView extends View {
     /** v2.31 rectangular perspective tunnel background. */
     public boolean rectTunnel = true;
     /** v2.37 sonic-wave layer: ambient base glow + beat rings. */
-    public boolean sonicFx = true;
+    public boolean sonicFx; // v2.39 derived: border==FX_SONIC
     /** v2.37 true while real Visualizer beats feed the rings
      *  (simulated rhythm off); false = simulated / 不用录音. */
     public boolean sonicRealActive;
@@ -120,6 +120,7 @@ public class MusicView extends View {
         waveTime += dt;
         tunnelPhase += dt * MusicState.musicTunnelRate(
                 playing, waveAmp, waveSens);
+        sonicFx = borderEffect == MusicFx.FX_SONIC;
         if (sonicFx) {
             sonic.update(dt, playing, waveAmp, waveSens,
                     !sonicRealActive);
@@ -150,7 +151,12 @@ public class MusicView extends View {
         clipPath.addRoundRect(rect, 24f * s, 24f * s,
                 Path.Direction.CW);
         cv.clipPath(clipPath);
-        if (borderEffect == MusicFx.FX_HILL) {
+        if (borderEffect == MusicFx.FX_SONIC) {
+            // v2.39 third border effect, not stacked
+            MusicFx.drawSonicWaves(cv, stroke, w, h, sonic,
+                    waveTime, waveAmp, s, waveColor, alpha,
+                    waveSens);
+        } else if (borderEffect == MusicFx.FX_HILL) {
             MusicFx.drawHillBorder(cv, fill, stroke, w, h, waveTime,
                     waveAmp, s, waveColor, alpha, wavePerimeter,
                     waveSens);
@@ -235,11 +241,6 @@ public class MusicView extends View {
             cv.clipPath(clipPath);
             MusicFx.drawRectTunnel(cv, stroke, w, h, tunnelPhase,
                     s, waveColor, alpha, waveAmp);
-            // v2.37 sonic base glow + beat rings, under content
-            if (sonicFx)
-                MusicFx.drawSonicWaves(cv, stroke, w, h, sonic,
-                        waveTime, waveAmp, s, waveColor, alpha,
-                        waveSens);
             cv.restore();
         }
 
@@ -439,10 +440,6 @@ public class MusicView extends View {
         if (rectTunnel)
             MusicFx.drawRectTunnel(cv, stroke, w, h, tunnelPhase,
                     s, waveColor, a01, waveAmp);
-        if (sonicFx)
-            MusicFx.drawSonicWaves(cv, stroke, w, h, sonic,
-                    waveTime, waveAmp, s, waveColor, a01,
-                    waveSens);
         cv.restore();
 
         // big square art, growing from disc size with bigT

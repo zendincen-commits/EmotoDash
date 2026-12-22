@@ -1730,20 +1730,40 @@ public class DashView extends View {
         String styleTxt = DashMath.STYLE_NAMES[DashMath.clampStyle(style)];
         text.setTextAlign(Paint.Align.LEFT);
         text.setTypeface(Typeface.DEFAULT_BOLD);
+        float clockW;
         if (DashMath.moduleOn(moduleMask, DashMath.MOD_CLOCK)) {
             text.setTextSize(19f * s);
             text.setColor(0xFFF2F7FA);
             canvas.drawText(clockText, hx + pad, groupTop + 24f * s, text);
+            clockW = text.measureText(clockText);
         } else {
             text.setTextSize(15f * s);
             text.setColor(acc);
             canvas.drawText(styleTxt + "风格", hx + pad,
                     groupTop + 24f * s, text);
+            clockW = text.measureText(styleTxt + "风格");
         }
         if (batteryPct >= 0
                 && DashMath.moduleOn(moduleMask, DashMath.MOD_BATT)) {
-            String bat = "电量 " + batteryPct + "%" + (charging ? " · 充电中" : "");
+            // v2.39 charging text is longer and used to overlap
+            // the clock: fit into the space right of the clock,
+            // shrink first, then abbreviate （电量 prefix drop)
+            String bat = "电量 " + batteryPct + "%"
+                    + (charging ? " · 充电中" : "");
+            float avail = hw - pad * 2 - clockW - 10f * s;
             text.setTextSize(12.5f * s);
+            float bw = text.measureText(bat);
+            if (bw > avail && avail > 0) {
+                float shrunk = Math.max(9.5f * s,
+                        12.5f * s * avail / bw);
+                text.setTextSize(shrunk);
+                if (text.measureText(bat) > avail)
+                    bat = batteryPct + "%"
+                            + (charging ? " 充电中" : "");
+                if (text.measureText(bat) > avail)
+                    bat = batteryPct + "%"
+                            + (charging ? "⚡" : "");
+            }
             text.setTextAlign(Paint.Align.RIGHT);
             text.setColor(batteryPct <= 20 ? 0xFFFF5252 : 0xFFD6E9FF);
             canvas.drawText(bat, hx + hw - pad, groupTop + 23f * s, text);

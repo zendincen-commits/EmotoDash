@@ -660,14 +660,8 @@ public class SettingsActivity extends Activity {
                 Prefs.musicRectTunnel(this),
                 on -> Prefs.setMusicRectTunnel(this, on)));
         card.addView(Ui.divider(this));
-        // v2.37 sonic-wave layer on every music page
-        card.addView(switchRow(Icons.BOLT, "音波特效",
-                "所有音乐页（大页+小卡片）：音波是规则的边框特效——与屏幕边框同形的圆角矩形框，敲鼓时像手机边框在振动，一道框波向内推进再渐渐消失，打几次鼓几道框；底衬光晕跟着音乐浮动，像屏幕外打手电的漫射光。独立一层，与海浪/山丘边框、长方形隧道共存不遮挡。鼓点来源见下一项（真实采样/不用录音）",
-                Prefs.musicSonicFx(this),
-                on -> Prefs.setMusicSonicFx(this, on)));
-        card.addView(Ui.divider(this));
         card.addView(segmentedRow("音波鼓点来源",
-                "真实采样：申请录音权限，用系统 Visualizer 分析输出音频的低频峰值做鼓点检测，打几次鼓几道波（仅本地分析，不录音、不保存、不上传）；不用录音：不申请权限，播放状态模拟节拍。拒绝录音权限会自动回退模拟节拍",
+                "边框特效选「音波」时生效。真实采样：申请录音权限，用系统 Visualizer 分析输出音频的低频峰值做鼓点检测，打几次鼓几道波（仅本地分析，不录音、不保存、不上传）；不用录音：不申请权限，播放状态模拟节拍。拒绝录音权限会自动回退模拟节拍",
                 new String[]{"真实采样", "不用录音"},
                 Prefs.musicSonicRealAudio(this) ? 0 : 1,
                 idx -> {
@@ -684,15 +678,15 @@ public class SettingsActivity extends Activity {
                 }));
         card.addView(Ui.divider(this));
         card.addView(segmentedRow("音乐边框特效",
-                "海浪（默认）：半透明波浪一层层叠在边缘，层距渐小、颜色渐淡；山丘：多层山峰层叠起伏，基线贴边、四周完整可见；或关",
-                new String[]{"海浪", "山丘", "关"},
-                Prefs.musicBorderEffect(this) == 4 ? 2
+                "四选一、不叠加。海浪（默认）：半透明波浪一层层叠在边缘，层距渐小、颜色渐淡；山丘：多层山峰层叠起伏，基线贴边、四周完整可见；音波：边框内侧一圈光晕跟着音乐浮动，打鼓时一道边框形状的音波向内波动、进到光晕最远处就消失不深入中心；或关",
+                new String[]{"海浪", "山丘", "音波", "关"},
+                Prefs.musicBorderEffect(this) == 4 ? 3
                         : Prefs.musicBorderEffect(this),
                 idx -> Prefs.setMusicBorderEffect(this,
-                        idx == 2 ? 4 : idx)));
+                        idx == 3 ? 4 : idx)));
         card.addView(Ui.divider(this));
         card.addView(segmentedRow("音乐波纹范围",
-                "边框特效的范围：绕四周一圈，或只要最下方一条",
+                "海浪/山丘的范围：绕四周一圈，或只要最下方一条（音波固定绕四周）",
                 new String[]{"四周", "仅下方"},
                 Prefs.musicWavePerimeter(this) ? 0 : 1,
                 idx -> Prefs.setMusicWavePerimeter(this, idx == 0)));

@@ -66,7 +66,7 @@ public class MusicFullView extends View {
     /** v2.31 rectangular perspective tunnel background. */
     public boolean rectTunnel = true;
     /** v2.37 sonic-wave layer: ambient base glow + beat rings. */
-    public boolean sonicFx = true;
+    public boolean sonicFx; // v2.39 derived: border==FX_SONIC
     /** v2.37 true while real Visualizer beats feed the rings
      *  (simulated rhythm off); false = simulated / 不用录音. */
     public boolean sonicRealActive;
@@ -120,6 +120,7 @@ public class MusicFullView extends View {
         waveTime += dt;
         tunnelPhase += dt * MusicState.musicTunnelRate(
                 playing, waveAmp, waveSens);
+        sonicFx = borderEffect == MusicFx.FX_SONIC;
         if (sonicFx) {
             sonic.update(dt, playing, waveAmp, waveSens,
                     !sonicRealActive);
@@ -239,12 +240,6 @@ public class MusicFullView extends View {
         if (rectTunnel)
             MusicFx.drawRectTunnel(cv, stroke, w, h, tunnelPhase,
                     s, waveColor, alpha, waveAmp);
-        // v2.37 sonic layer over tunnel, under content: small
-        // ambient base glow + beat rings rolling in and fading
-        if (sonicFx)
-            MusicFx.drawSonicWaves(cv, stroke, w, h, sonic,
-                    waveTime, waveAmp, s, waveColor, alpha,
-                    waveSens);
         // v2.35 edge wave drawn LAST (over content, translucent):
         // behind content it was压住/显示不全; band is thinner
         // than the content inset so text/buttons stay clear
@@ -484,7 +479,11 @@ public class MusicFullView extends View {
     private void drawEdgeWave(Canvas cv, int w, int h, float s,
                               float alpha) {
         if (borderEffect == MusicFx.FX_OFF) return;
-        if (borderEffect == MusicFx.FX_HILL) {
+        if (borderEffect == MusicFx.FX_SONIC) {
+            MusicFx.drawSonicWaves(cv, stroke, w, h, sonic,
+                    waveTime, waveAmp, s, waveColor, alpha,
+                    waveSens);
+        } else if (borderEffect == MusicFx.FX_HILL) {
             MusicFx.drawHillBorder(cv, fill, stroke, w, h, waveTime,
                     waveAmp, s, waveColor, alpha, wavePerimeter,
                     waveSens);

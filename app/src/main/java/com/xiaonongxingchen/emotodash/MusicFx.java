@@ -39,6 +39,7 @@ public final class MusicFx {
     // ids live in MusicState (pure, desktop-tested); aliases here
     public static final int FX_OCEAN = MusicState.FX_OCEAN,
             FX_HILL = MusicState.FX_HILL,
+            FX_SONIC = MusicState.FX_SONIC,
             FX_OFF = MusicState.FX_OFF;
     public static final int PROG_HILL = MusicState.PROG_HILL,
             PROG_STRAIGHT = MusicState.PROG_STRAIGHT;
@@ -107,50 +108,53 @@ public final class MusicFx {
     }
 
     /**
-     * v2.38 sonic BORDER effect （音波边框特效） for every
-     * music page: REGULAR rounded-rect frames the same shape
-     * as the screen border — on each drum hit the frame
-     * vibrates like the phone border itself （像手机边框在
-     * 敲鼓中振动）: one frame wave travels inward with
-     * damped vibration and fades, one frame per hit, queue
-     * in MusicState.SonicFx. Under it the base glow floats
-     * with the music like a flashlight shining from
-     * off-screen （屏幕外打手电漫射）. Independent layer,
-     * coexists with ocean/hill border + tunnel, drawn under
-     * content so text/buttons stay clear. Beats are real
-     * low-band peaks (Visualizer) when permitted, else
-     * simulated rhythm.
+     * v2.39 sonic as the THIRD music border effect
+     * （海浪/山丘/音波/关 四选一，不叠加）, per the user's
+     * sketch: the glow is a diffuse band hugging the inside
+     * of the border （黑色区域）, floating/breathing with
+     * the music; the sonic frame （红色示意， album colour)
+     * is a regular border-shaped rounded-rect that only
+     * waves in on drum hits and disappears when it reaches
+     * the glow zone's maximum reach — never deeper toward
+     * the centre, or it gets chaotic. Beats: real low-band
+     * peaks (Visualizer) when permitted, else simulated.
      */
     public static void drawSonicWaves(Canvas cv, Paint stroke,
             int w, int h, MusicState.SonicFx fx, float tSec,
             float amp, float s, int waveColor, float alpha,
             float sensScale) {
         if (fx == null || w <= 0 || h <= 0) return;
-        // ---- base glow: flashlight diffuse from off-screen,
-        // centre drifting outside, breathing with the music
-        float[] gl = MusicState.sonicGlow(tSec, amp, sensScale);
-        float gx = gl[0] * w, gy = gl[1] * h;
-        float gr = Math.max(w, h) * 0.52f * gl[2];
-        if (gr > 1f && gl[3] > 0.003f) {
-            stroke.setStyle(Paint.Style.FILL);
-            stroke.setShadowLayer(0f, 0f, 0f, 0);
-            stroke.setShader(new android.graphics.RadialGradient(
-                    gx, gy, gr,
-                    new int[]{a(waveColor, alpha * gl[3]),
-                            a(waveColor, alpha * gl[3] * 0.45f),
-                            a(waveColor, 0f)},
-                    new float[]{0f, 0.55f, 1f},
-                    android.graphics.Shader.TileMode.CLAMP));
-            cv.drawRect(0, 0, w, h, stroke);
-            stroke.setShader(null);
-        }
+        float half = Math.min(w, h) / 2f;
+        float baseCorner = Math.min(w, h) * 0.085f;
+        android.graphics.RectF rect = new android.graphics.RectF();
         stroke.setStyle(Paint.Style.STROKE);
         stroke.setStrokeCap(Paint.Cap.ROUND);
         stroke.setStrokeJoin(Paint.Join.ROUND);
-        float baseCorner = Math.min(w, h) * 0.085f;
-        android.graphics.RectF rect = new android.graphics.RectF();
-        // resident border frame: faint, small pulse （底衬边框）
+        stroke.setShader(null);
+        // ---- glow band: diffuse ring inside the border,
+        // depth floating with the music (sonicGlowDepth01),
+        // strongest at the edge, dissolving inward
+        float depth = MusicState.sonicGlowDepth01(tSec, amp,
+                sensScale) * half;
         float amb = MusicState.sonicAmbient(tSec, amp, sensScale);
+        int layers = 14;
+        for (int i = layers - 1; i >= 0; i--) {
+            float f = i / (float) layers; // 0 edge .. 1 inner
+            float inset = depth * f;
+            float fall = (1f - f) * (1f - f);
+            float la = alpha * (0.06f + amb * 1.0f) * fall;
+            if (la < 0.004f) continue;
+            rect.set(inset, inset, w - inset, h - inset);
+            if (rect.width() <= 4f || rect.height() <= 4f)
+                continue;
+            stroke.setShadowLayer(0f, 0f, 0f, 0);
+            stroke.setStrokeWidth(depth / layers * 2.2f + 1f);
+            stroke.setColor(a(waveColor, la));
+            float cr = Math.max(10f * s,
+                    baseCorner - inset * 0.55f);
+            cv.drawRoundRect(rect, cr, cr, stroke);
+        }
+        // resident border frame: faint small pulse on the edge
         if (amb > 0.004f) {
             float inset = 5f * s;
             rect.set(inset, inset, w - inset, h - inset);
@@ -163,10 +167,9 @@ public final class MusicFx {
             stroke.setColor(a(waveColor, alpha * amb * 1.1f));
             cv.drawRoundRect(rect, baseCorner, baseCorner, stroke);
         }
-        // ---- drum frames: regular border-shaped frames
-        // travelling inward, vibrating, fading; trailing
-        // echoes make the vibration read （打几次鼓几道框）
-        float half = Math.min(w, h) / 2f;
+        // ---- drum frames: only on hits, regular border
+        // shape, wave in to the glow max reach and vanish
+        // there (sonicFrameInset01 capped, alpha -> 0)
         for (int i = 0; i < MusicState.SONIC_MAX_RINGS; i++) {
             float prog = fx.ringProgress(i);
             if (prog < 0f) continue;
@@ -180,8 +183,6 @@ public final class MusicFx {
                 if (ra < 0.01f) continue;
                 float inset = MusicState.sonicFrameInset01(
                         ep, strength) * half;
-                // concentric with the border: corner radius
-                // shrinks as the frame moves in, same shape
                 float cornerR = Math.max(10f * s,
                         baseCorner - inset * 0.55f);
                 rect.set(inset, inset, w - inset, h - inset);
@@ -189,7 +190,6 @@ public final class MusicFx {
                     continue;
                 float vib = 1f + 0.45f * (1f - ep)
                         * (float) Math.abs(Math.sin(ep * 30.0));
-                // glow pass then bright core
                 stroke.setShadowLayer(14f * s, 0f, 0f,
                         a(waveColor, alpha * ra * 0.55f));
                 stroke.setStrokeWidth((5.5f + 3.5f * ep)

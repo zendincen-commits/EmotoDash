@@ -842,6 +842,34 @@ public final class MusicState {
     // Each beat spawns ONE independent ring in the queue; rings
     // advance inward and fade on their own clock.
     public static final float SONIC_RING_LIFE = 1.7f; // sec
+    /** v2.39 glow zone max reach (inset fraction of
+     *  min(w,h)/2): the diffuse halo band inside the border
+     *  floats with the music up to this depth, and a drum
+     *  frame wave travels in only to this boundary, fading
+     *  out there — never deeper toward the centre （进到光晕
+     *  最大能到的区域就消失，要不然太混乱）. */
+    public static final float SONIC_GLOW_MAX01 = 0.36f;
+
+    /** v2.39 halo depth (inset fraction of min(w,h)/2):
+     *  the diffuse glow band hugging the inside of the
+     *  border, floating/breathing with the music between
+     *  ~0.22 and SONIC_GLOW_MAX01. Paused: shallow faint
+     *  band; playing: deeper with amplitude. */
+    public static float sonicGlowDepth01(float tSec, float amp,
+            float sensScale) {
+        float t = Float.isNaN(tSec) || Float.isInfinite(tSec)
+                ? 0f : tSec;
+        float a = amp < 0f ? 0f : amp > 1f ? 1f : amp;
+        float sens = sensScale > 0.1f && sensScale < 4f
+                ? sensScale : 1f;
+        double breathe = 0.5 + 0.5 * Math.sin(t * 1.7)
+                * Math.sin(t * 0.63 + 0.8);
+        float d = 0.22f + 0.10f * a
+                + (float) breathe * 0.04f
+                * (0.55f + 0.45f * Math.min(1.6f, sens));
+        return d < 0.18f ? 0.18f
+                : Math.min(d, SONIC_GLOW_MAX01);
+    }
     public static final int SONIC_MAX_RINGS = 6;
     // simulated beat pattern (multipliers of the base interval):
     // steady hits with occasional double-time, like a drum groove
@@ -889,7 +917,11 @@ public final class MusicState {
         float e = 1f - (1f - p) * (1f - p);
         float vib = (float) Math.sin(p * 30.0)
                 * (1f - p) * (1f - p) * 0.014f * st;
-        return -0.012f + 0.60f * e + vib;
+        // v2.39: stop at the glow zone's max reach, fade
+        // out there; never travel deeper toward the centre
+        float inset = -0.012f
+                + (SONIC_GLOW_MAX01 + 0.012f) * e + vib;
+        return Math.min(inset, SONIC_GLOW_MAX01);
     }
 
     /** v2.38 base glow （底衬）: diffuse light floating with
@@ -1699,7 +1731,8 @@ public final class MusicState {
     // v2.26: bead-ring effect removed per user; ids compacted.
     // Stored ids stay stable: old beads 2/3 migrate to ocean
     // in Prefs; FX_OFF keeps its v2.25 id 4.
-    public static final int FX_OCEAN = 0, FX_HILL = 1, FX_OFF = 4;
+    public static final int FX_OCEAN = 0, FX_HILL = 1,
+            FX_SONIC = 2, FX_OFF = 4; // v2.39 sonic = 3rd border fx
     public static final int PROG_HILL = 0, PROG_STRAIGHT = 1;
 
     /** v2.26 音波灵敏度 slider 0..100 (default 75, lively) ->

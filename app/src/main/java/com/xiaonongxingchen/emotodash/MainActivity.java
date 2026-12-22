@@ -593,7 +593,7 @@ public class MainActivity extends Activity implements Engine.Listener, MapPane.H
     }
 
     /** v2.37 sonic beat source: real Visualizer drum detection
-     *  when 音波特效 on + 音波鼓点来源=真实采样 + RECORD_AUDIO
+     *  when 边框特效=音波 + 音波鼓点来源=真实采样 + RECORD_AUDIO
      *  granted (asked once on first music-page open; denial or
      *  不用录音 -> simulated rhythm, never nagged). Returns
      *  true while real beats are flowing. */
@@ -644,7 +644,6 @@ public class MainActivity extends Activity implements Engine.Listener, MapPane.H
         musicView.waveSens = MusicState.waveSensScale(
                 Prefs.musicWaveSens(this));
         musicView.rectTunnel = Prefs.musicRectTunnel(this); // v2.31
-        musicView.sonicFx = Prefs.musicSonicFx(this); // v2.37
         musicView.sonicRealActive = ensureSonicAudio();
         if (musicView.sonicRealActive)
             musicView.queueSonicBeats(sonicAudio.drainBeats(),
@@ -736,7 +735,6 @@ public class MainActivity extends Activity implements Engine.Listener, MapPane.H
         musicFullView.waveSens = MusicState.waveSensScale(
                 Prefs.musicWaveSens(this));
         musicFullView.rectTunnel = Prefs.musicRectTunnel(this);
-        musicFullView.sonicFx = Prefs.musicSonicFx(this); // v2.37
         musicFullView.sonicRealActive = ensureSonicAudio();
         if (musicFullView.sonicRealActive)
             musicFullView.queueSonicBeats(sonicAudio.drainBeats(),

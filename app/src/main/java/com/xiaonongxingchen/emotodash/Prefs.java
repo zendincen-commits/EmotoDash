@@ -211,17 +211,31 @@ public final class Prefs {
                 .apply();
     }
 
-    /** v2.26 music border effect: 0 = ocean layers (default),
-     *  1 = wave hills, 4 = off. Bead ring removed per user;
-     *  stored v2.25 bead values (2/3) migrate to ocean.
-     *  Range is musicWavePerimeter. */
+    /** Music border effect, ONE of （四选一不叠加）:
+     *  0 = ocean layers (default), 1 = wave hills,
+     *  2 = sonic frame+glow (v2.39 third effect), 4 = off.
+     *  Range musicWavePerimeter applies to ocean/hill.
+     *  Migration: v2.37/38 sonic was an independent layer
+     *  stacked on ocean/hill; if the user had explicitly
+     *  toggled that switch on (key present), border becomes
+     *  sonic-only and the old key is consumed. Untouched
+     *  default keeps the chosen ocean/hill/off. */
     public static int musicBorderEffect(Context c) {
-        int v = get(c).getInt("music_border_effect", 0);
-        return v == 1 || v == 4 ? v : 0;
+        android.content.SharedPreferences p = get(c);
+        int v = p.getInt("music_border_effect", 0);
+        if (v != 0 && v != 1 && v != 2 && v != 4) v = 0;
+        if (p.contains("music_sonic_fx")) {
+            boolean wasOn = p.getBoolean("music_sonic_fx", false);
+            p.edit().remove("music_sonic_fx")
+                    .putInt("music_border_effect",
+                            wasOn ? 2 : v).apply();
+            return wasOn ? 2 : v;
+        }
+        return v;
     }
     public static void setMusicBorderEffect(Context c, int v) {
         get(c).edit().putInt("music_border_effect",
-                v == 1 || v == 4 ? v : 0).apply();
+                v == 1 || v == 2 || v == 4 ? v : 0).apply();
     }
 
     /** v2.31 rectangular perspective tunnel ALSO on the
@@ -234,16 +248,10 @@ public final class Prefs {
         get(c).edit().putBoolean("music_rect_tunnel", on).apply();
     }
 
-    /** v2.37 sonic-wave layer on every music page (full page
-     *  + mini card): small ambient glow pulsing, plus a wave
-     *  ring rolling in from off-screen on each simulated beat
-     *  and fading. Playback-state animation, NOT real audio
-     *  sampling / drum detection. Default on. */
+    /** v2.39: sonic is border effect 2 (see above), no
+     *  longer an independent stacked layer. */
     public static boolean musicSonicFx(Context c) {
-        return get(c).getBoolean("music_sonic_fx", true);
-    }
-    public static void setMusicSonicFx(Context c, boolean on) {
-        get(c).edit().putBoolean("music_sonic_fx", on).apply();
+        return musicBorderEffect(c) == 2;
     }
 
     /** v2.37 sonic beat source: true = real drum detection
