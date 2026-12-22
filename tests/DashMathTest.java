@@ -58,18 +58,28 @@ public class DashMathTest {
         ok("巡航".equals(DashMath.driveModeLabel(40, 0)), "label cruise");
         ok("驻车".equals(DashMath.driveModeLabel(0, 0)), "label parked");
 
-        // moon binding: lean right -> right + dip + roll; invalid centred
+        // v2.20 moon floats in space: lean TRANSLATES it sideways
+        // (slight rise), pitch translates vertically, roll is a
+        // whisper (<=7deg) — no tabletop rolling; invalid centred
         float[] m0 = DashMath.moonOffset(0, 0, true);
         close(m0[0], 0, 0.001, "moon centred upright");
+        close(m0[1], 0, 0.001, "moon centred vertically");
         float[] mR = DashMath.moonOffset(45, 0, true);
-        ok(mR[0] > 0.02f && mR[2] > 15f, "confined moon slides right");
+        ok(mR[0] > 0.02f && mR[2] > 0f && mR[2] <= 7f,
+                "moon translates right, tiny roll");
+        ok(mR[1] < 0f && mR[1] > -0.012f, "lean gives slight rise");
         float[] mL = DashMath.moonOffset(-45, 0, true);
-        ok(mL[0] < -0.02f && mL[2] < -15f, "confined moon slides left");
+        ok(mL[0] < -0.02f && mL[2] < 0f && mL[2] >= -7f,
+                "moon translates left, tiny roll");
+        float[] mPitch = DashMath.moonOffset(0, 40, true);
+        ok(mPitch[1] > 0.02f && Math.abs(mPitch[0]) < 0.001f,
+                "pitch translates moon vertically");
+        float[] mPitchUp = DashMath.moonOffset(0, -40, true);
+        ok(mPitchUp[1] < -0.02f, "pitch up translates moon up");
         float[] mDemo = DashMath.moonOffset(34, 0, true);
-        // v2.3 gain ~2.2x v2.2 (was ~41px at demo lean): now ~88px
-        ok(mDemo[0] * 2048 > 75, "demo S-curve moon travel big px: "
+        ok(mDemo[0] * 2048 > 50, "demo S-curve moon travel px: "
                 + mDemo[0] * 2048);
-        ok(mDemo[2] > 28, "demo moon roll big: " + mDemo[2]);
+        ok(mDemo[2] <= 7f, "demo moon roll stays tiny: " + mDemo[2]);
         ok(DashMath.starParallax(34, true) < -28, "star parallax amplified");
         // view geometry at 2048x930: r~330, ring 1.16r, moon 0.82r;
         // demo travel fits inside the ring, max lean clamps to the room
@@ -78,7 +88,10 @@ public class DashMathTest {
         ok(mDemo[0] * 2048 <= room + 1, "demo moon travel inside ring room "
                 + (mDemo[0] * 2048) + " <= " + room);
         float[] mMax = DashMath.moonOffset(60, 40, true);
-        ok(mMax[0] * 2048 > room, "max lean saturates to ring clamp (view clamps)");
+        ok(mMax[0] * 2048 <= room + 1,
+                "max lean translation fits ring room " + mMax[0] * 2048);
+        ok(Math.hypot(mMax[0] * 2048, mMax[1] * 930) <= room + 30,
+                "max lean+pitch near ring room (view clamps)");
         ok(r2048 > 300, "v2.3 dial radius bigger: " + r2048);
         float[] mFlat = DashMath.moonOffset(45, 0, false);
         close(mFlat[0], 0, 0.001, "flat phone moon centred");
@@ -653,6 +666,63 @@ public class DashMathTest {
                                     && b[1] < a[3] - 0.5f),
                             (int) w + " cutout rect" + i + "/" + j);
                 }
+            }
+        }
+
+        // ---- v2.20 card text layout: label/value never overlap ----
+        for (float cardH : new float[]{36, 40, 44.7f, 50, 60, 80}) {
+            for (float s : new float[]{1.5f, 2f, 2.5f, 3f}) {
+                float[] ctl = DashMath.cardTextLayout(cardH * s, s);
+                float labelBottom = ctl[1] + 0.24f * ctl[0];
+                float valueTop = ctl[3] - 0.82f * ctl[2];
+                ok(valueTop >= labelBottom + 1.5f * s,
+                        "card label/value gap h=" + cardH + " s=" + s
+                                + " gap=" + (valueTop - labelBottom) / s);
+                ok(ctl[0] >= 10f * s && ctl[2] >= 12.4f * s,
+                        "card fonts readable h=" + cardH);
+                ok(ctl[3] + 0.24f * ctl[2] < ctl[4],
+                        "card value clears progress bar h=" + cardH);
+                ok(ctl[1] - 0.82f * ctl[0] >= 2f * s,
+                        "card label inside top h=" + cardH);
+            }
+        }
+        // ---- v2.20 pure-dash chrome: cards/compass/bottom clear ----
+        float[][] pureSizes = {{2048, 930}, {2400, 1080}, {1920, 1080},
+                {1600, 720}, {1280, 720}, {2048, 700}};
+        for (float[] wh : pureSizes) {
+            for (float menu = 0; menu <= 1.01f; menu += 0.5f) {
+                float[] lay = DashMath.dashLayout(wh[0], wh[1],
+                        0, 0, 0, 0, menu);
+                float s = lay[3], cx = lay[0], cy = lay[1], r = lay[2];
+                float[] col = DashMath.sideCardLayout(wh[1], s, menu,
+                        lay[6]);
+                float cardBottom = col[0] + 2 * col[1] + col[2];
+                String tag = (int) wh[0] + "x" + (int) wh[1]
+                        + " menu " + menu;
+                // style/battery pills end ~66s; cards start below
+                ok(col[0] >= 70 * s, tag + " cards below top pills");
+                // cards clear the bottom odometer strip (bottomY-15s)
+                ok(cardBottom <= lay[6] - 15 * s + 0.5f,
+                        tag + " cards clear bottom bar");
+                // compass backing (centre, bottom 52s) clears the
+                // arc-top tick label and the side cards horizontally
+                float strokeW = r * 0.14f;
+                float arcLabelY = cy - (r - strokeW * 2.45f);
+                ok(52 * s < arcLabelY - 8 * s,
+                        tag + " compass clears arc top label");
+                float cardRight = lay[4] + 152 * s;
+                ok(cardRight < cx - 64 * s || col[0] > 52 * s,
+                        tag + " compass clears left cards");
+                // legend baseline clamp clears bottom strip
+                float legendY = Math.min(cy + r * 0.86f, lay[6] - 25 * s);
+                ok(legendY + 3 * s < lay[6] - 15 * s,
+                        tag + " legend clears bottom bar");
+                // moon heading ticks (ring top) clear the 60 label
+                float tickTop = cy - r * 1.16f + 4 * s;
+                float moonLabelBottom = cy - (r + r * 0.105f * 2.05f)
+                        + 8 * s;
+                ok(moonLabelBottom < tickTop,
+                        tag + " moon 60 label clears heading ticks");
             }
         }
 

@@ -373,21 +373,56 @@ public final class DashMath {
     /** Max horizontal moon travel inside the ring, fraction of width
      *  (v2.3: ~1.9x the v2.2 gain, nonlinear so small leans already
      *  move the moon visibly; the view clamps it inside the ring). */
-    public static final float MOON_MAX_DX_FRAC = 0.068f;
+    public static final float MOON_MAX_DX_FRAC = 0.046f;
+    /** Max vertical moon travel, fraction of height (pitch-driven). */
+    public static final float MOON_MAX_DY_FRAC = 0.030f;
 
     /** Moon offset (in fractions of screen w/h) from lean/pitch.
-     *  Lean right -> the giant moon slides right along a pendulum arc
-     *  (dips as |lean| grows) and rolls; pitch moves it vertically a
-     *  little. Invalid lean (flat phone) -> centred.
-     *  Returns {dxFracOfWidth, dyFracOfHeight, rollDeg}. */
+     *  v2.20: the moon floats in outer space, so it TRANSLATES about
+     *  its own centre — lean drifts it sideways (and a touch up),
+     *  pitch drifts it up/down — with only a whisper of roll. The old
+     *  model rolled it ~1:1 with lean over a tilting horizon, which
+     *  read as a ball resting/rolling on a tabletop (user feedback).
+     *  Invalid lean (flat phone) -> centred (idle drift is added by
+     *  the view). Returns {dxFracOfWidth, dyFracOfHeight, rollDeg}. */
     public static float[] moonOffset(float leanDeg, float pitchDeg, boolean valid) {
         if (!valid) return new float[]{0f, 0f, 0f};
         float lean = clamp(leanDeg, -60f, 60f);
         float n = lean / 60f;
         float dx = Math.signum(n)
                 * (float) Math.pow(Math.abs(n), 0.78) * MOON_MAX_DX_FRAC;
-        float dy = n * n * 0.034f + clamp(pitchDeg, -40f, 40f) / 40f * 0.030f;
-        return new float[]{dx, dy, lean * 0.95f};
+        float dy = clamp(pitchDeg, -40f, 40f) / 40f * MOON_MAX_DY_FRAC
+                - Math.abs(n) * 0.008f;
+        return new float[]{dx, dy, clamp(lean * 0.12f, -7f, 7f)};
+    }
+
+    /** Side-card text layout (v2.20): label above value, guaranteed
+     *  non-overlapping at any card height. The old fixed label size +
+     *  bottom-anchored value overlapped when the Dock compressed the
+     *  cards (user screenshot: label pressed into the value).
+     *  Returns {labelSize, labelBaselineOff, valueSize,
+     *  valueBaselineOff, barYOff} in px relative to the card top.
+     *  Font boxes use ascent 0.82em / descent 0.24em. */
+    public static float[] cardTextLayout(float cardH, float s) {
+        float unit = Math.max(0.2f, finiteOr(s, 1f));
+        float h = Math.max(36f, finiteOr(cardH, 60f * unit) / unit);
+        float label = clamp(h * 0.27f, 11f, 13.5f);
+        float value = clamp(h * 0.44f, 15f, 24f);
+        // label box + gap + value box must fit above the progress bar
+        float budget = h - 15.5f;
+        if (1.06f * label + 0.82f * value > budget) {
+            value = Math.max(h < 42f ? 12.5f : 14f,
+                    (budget - 1.06f * label) / 0.82f);
+        }
+        if (1.06f * label + 0.82f * value > budget) {
+            label = Math.max(h < 42f ? 10f : 10.5f,
+                    (budget - 0.82f * value) / 1.06f);
+        }
+        float labelBase = 3.5f + 0.82f * label;
+        float packed = labelBase + 0.24f * label + 2.5f + 0.82f * value;
+        float valueBase = Math.min(h - 9.5f, packed);
+        return new float[]{label * unit, labelBase * unit,
+                value * unit, valueBase * unit, (h - 4.5f) * unit};
     }
 
     /** Star parallax shift (px at 360dp height scale) opposite the lean. */

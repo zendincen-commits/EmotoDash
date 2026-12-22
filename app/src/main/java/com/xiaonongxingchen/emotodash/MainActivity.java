@@ -1312,13 +1312,26 @@ public class MainActivity extends Activity implements Engine.Listener, MapPane.H
             speedPill.setLayoutParams(lp);
         }
         if (demoBanner != null) {
+            // v2.20: ONE demo hint app-wide (DashView's duplicate pill
+            // removed). Map page: chrome banner slot. Pure dashboard:
+            // top-centre capsule below the compass strip, clear of the
+            // arc-top tick labels.
             FrameLayout.LayoutParams lp =
                     (FrameLayout.LayoutParams) demoBanner.getLayoutParams();
-            float[] br = chrome.r[DashMath.CH_BANNER];
-            lp.width = Math.round(br[2] - br[0]);
-            lp.height = Math.round(br[3] - br[1]);
-            lp.leftMargin = Math.round(br[0]);
-            lp.topMargin = Math.round(br[1]);
+            if (mapMode) {
+                float[] br = chrome.r[DashMath.CH_BANNER];
+                lp.gravity = Gravity.TOP | Gravity.START;
+                lp.width = Math.round(br[2] - br[0]);
+                lp.height = Math.round(br[3] - br[1]);
+                lp.leftMargin = Math.round(br[0]);
+                lp.topMargin = Math.round(br[1]);
+            } else {
+                lp.gravity = Gravity.TOP | Gravity.CENTER_HORIZONTAL;
+                lp.width = FrameLayout.LayoutParams.WRAP_CONTENT;
+                lp.height = FrameLayout.LayoutParams.WRAP_CONTENT;
+                lp.leftMargin = 0;
+                lp.topMargin = safeT + Ui.dp(this, 54);
+            }
             demoBanner.setLayoutParams(lp);
         }
     }
