@@ -73,6 +73,24 @@ public final class Ui {
         return isDay;
     }
 
+    /** v2.38 real version from the installed package (no
+     *  hardcoded version strings in UI — they went stale). */
+    public static String versionLabel(Context c) {
+        try {
+            android.content.pm.PackageInfo pi = c.getPackageManager()
+                    .getPackageInfo(c.getPackageName(), 0);
+            return "v" + pi.versionName;
+        } catch (Throwable t) { return ""; }
+    }
+    public static long versionCode(Context c) {
+        try {
+            android.content.pm.PackageInfo pi = c.getPackageManager()
+                    .getPackageInfo(c.getPackageName(), 0);
+            return Build.VERSION.SDK_INT >= 28
+                    ? pi.getLongVersionCode() : pi.versionCode;
+        } catch (Throwable t) { return 0; }
+    }
+
     public static int dp(Context c, float v) {
         return Math.round(TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, v, c.getResources().getDisplayMetrics()));
     }

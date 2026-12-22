@@ -82,7 +82,7 @@ public class SettingsActivity extends Activity {
         LinearLayout.LayoutParams titleLp = new LinearLayout.LayoutParams(-1, -2);
         titleLp.topMargin = Ui.dp(this, 14);
         rail.addView(title, titleLp);
-        TextView sub = Ui.text(this, "电摩仪表 v2.30", 12, Ui.SUB, false);
+        TextView sub = Ui.text(this, "电摩仪表 " + Ui.versionLabel(this), 12, Ui.SUB, false);
         LinearLayout.LayoutParams subLp = new LinearLayout.LayoutParams(-1, -2);
         subLp.topMargin = Ui.dp(this, 3);
         subLp.bottomMargin = Ui.dp(this, 14);
@@ -662,7 +662,7 @@ public class SettingsActivity extends Activity {
         card.addView(Ui.divider(this));
         // v2.37 sonic-wave layer on every music page
         card.addView(switchRow(Icons.BOLT, "音波特效",
-                "所有音乐页（大页+小卡片）：先有一层小光晕小跳动做底衬，鼓点时一道波从屏幕外向内波动推进再渐渐消失，打几次鼓几道波，叠在底衬之上；与海浪/山丘边框、长方形隧道共存不遮挡。鼓点来源见下一项（真实采样/不用录音）",
+                "所有音乐页（大页+小卡片）：音波是规则的边框特效——与屏幕边框同形的圆角矩形框，敲鼓时像手机边框在振动，一道框波向内推进再渐渐消失，打几次鼓几道框；底衬光晕跟着音乐浮动，像屏幕外打手电的漫射光。独立一层，与海浪/山丘边框、长方形隧道共存不遮挡。鼓点来源见下一项（真实采样/不用录音）",
                 Prefs.musicSonicFx(this),
                 on -> Prefs.setMusicSonicFx(this, on)));
         card.addView(Ui.divider(this));
@@ -825,7 +825,7 @@ public class SettingsActivity extends Activity {
     // ---------------- 关于 ----------------
     private void buildAboutSection() {
         LinearLayout card = Ui.card(this);
-        card.addView(Ui.iconRow(this, Icons.INFO, "电摩仪表 EmotoDash v2.30",
+        card.addView(Ui.iconRow(this, Icons.INFO, "电摩仪表 EmotoDash " + Ui.versionLabel(this),
                 "速度/倾角/G 值由手机 GPS 与传感器估算，仅供参考，不能替代车辆法定仪表。骑行中请勿操作手机。",
                 null, null));
         card.addView(Ui.divider(this));

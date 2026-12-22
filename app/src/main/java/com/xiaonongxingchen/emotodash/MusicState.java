@@ -875,6 +875,50 @@ public final class MusicState {
                 * (p >= 1f ? 0f : 1f);
     }
 
+    /** v2.38 regular border-frame wave: inset fraction of
+     *  min(w,h)/2 for a rounded-rect frame the SAME shape as
+     *  the screen border. Starts on the border, travels
+     *  inward easing out, with a damped vibration jitter
+     *  (像手机边框在敲鼓中振动) that dies as it fades.
+     *  Perfectly regular — no undulation. */
+    public static float sonicFrameInset01(float progress,
+            float strength) {
+        float p = progress < 0f ? 0f : progress > 1f ? 1f : progress;
+        float st = strength < 0.3f ? 0.3f
+                : Math.min(strength, 1.4f);
+        float e = 1f - (1f - p) * (1f - p);
+        float vib = (float) Math.sin(p * 30.0)
+                * (1f - p) * (1f - p) * 0.014f * st;
+        return -0.012f + 0.60f * e + vib;
+    }
+
+    /** v2.38 base glow （底衬）: diffuse light floating with
+     *  the music, like a flashlight shining from OFF-screen
+     *  （屏幕外打手电）— centre drifts on an ellipse larger
+     *  than the screen so the glow washes in from outside,
+     *  radius/intensity breathe with amplitude. Returns
+     *  {x01, y01, radius01, intensity}; centre is often
+     *  outside 0..1. Small resident jumps, never harsh. */
+    public static float[] sonicGlow(float tSec, float amp,
+            float sensScale) {
+        float t = Float.isNaN(tSec) || Float.isInfinite(tSec)
+                ? 0f : tSec;
+        float a = amp < 0f ? 0f : amp > 1f ? 1f : amp;
+        float sens = sensScale > 0.1f && sensScale < 4f
+                ? sensScale : 1f;
+        double ang = t * 0.21 + 0.7 * Math.sin(t * 0.13 + 1.0);
+        float x = 0.5f + (float) Math.cos(ang) * 0.64f;
+        float y = 0.5f + (float) Math.sin(ang) * 0.72f;
+        double breathe = 0.5 + 0.5 * Math.sin(t * 1.7)
+                * Math.sin(t * 0.63 + 0.8);
+        float radius = 0.62f + 0.22f * a
+                + (float) breathe * 0.10f;
+        float inten = (0.05f + 0.10f * a)
+                * (0.65f + 0.35f * (float) breathe)
+                * (0.55f + 0.45f * Math.min(1.6f, sens));
+        return new float[]{x, y, radius, inten};
+    }
+
     /** Ambient base glow （底衬常驻层）: deliberately SMALL —
      *  low sensitivity, gentle small pulsing. It is the BASE
      *  layer under the beat rings: always present on the

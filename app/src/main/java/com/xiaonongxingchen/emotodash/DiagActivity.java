@@ -27,7 +27,7 @@ public class DiagActivity extends Activity {
 
     private String allLogText() {
         String e = ErrorLog.dump(), c = Diag.readCrash(this);
-        StringBuilder sb = new StringBuilder("电摩仪表日志 v2.37\n");
+        StringBuilder sb = new StringBuilder("电摩仪表日志 " + Ui.versionLabel(this) + "\n");
         sb.append("== 错误日志 ==\n").append(e.isEmpty() ? "（暂无）" : e);
         sb.append("\n\n== 崩溃日志 ==\n").append(c.isEmpty() ? "（暂无）" : c);
         return sb.toString();
@@ -117,7 +117,7 @@ public class DiagActivity extends Activity {
                 e.accuracyM, e.satsUsed, e.satsTotal, e.speedKmh);
 
         LinearLayout card = Ui.card(this);
-        addRow(card, Icons.INFO, "版本", "电摩仪表 EmotoDash v2.37 (versionCode 41)");
+        addRow(card, Icons.INFO, "版本", "电摩仪表 EmotoDash " + Ui.versionLabel(this) + " (versionCode " + Ui.versionCode(this) + ")");
         card.addView(Ui.divider(this));
         addRow(card, Icons.MAP, "地图模式",
                 Prefs.useGaode(this) ? "高德地图（已填 Key）"

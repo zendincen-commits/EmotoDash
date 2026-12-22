@@ -1256,6 +1256,51 @@ public class MusicStateTest {
         ok(fx2.ringCount() == 2 && fx2.spawnedTotal == 2,
                 "sonic real beats spawn one ring each");
 
+        // ---- v2.38 regular border frame + flashlight glow ----
+        ok(MusicState.sonicFrameInset01(0f, 1f) < 0.02f
+                && MusicState.sonicFrameInset01(0f, 1f) > -0.05f,
+                "sonic frame starts on the border");
+        ok(MusicState.sonicFrameInset01(0.6f, 1f)
+                > MusicState.sonicFrameInset01(0.2f, 1f)
+                && MusicState.sonicFrameInset01(1f, 1f)
+                > MusicState.sonicFrameInset01(0.6f, 1f),
+                "sonic frame travels inward");
+        // vibration: early inset oscillates around travel,
+        // late vibration damped to near zero
+        float vEarly = 0f, vLate = 0f;
+        for (float p = 0.02f; p < 0.3f; p += 0.01f) {
+            float e = 1f - (1f - p) * (1f - p);
+            vEarly = Math.max(vEarly, Math.abs(
+                    MusicState.sonicFrameInset01(p, 1.2f)
+                    - (-0.012f + 0.60f * e)));
+        }
+        for (float p = 0.8f; p < 1f; p += 0.01f) {
+            float e = 1f - (1f - p) * (1f - p);
+            vLate = Math.max(vLate, Math.abs(
+                    MusicState.sonicFrameInset01(p, 1.2f)
+                    - (-0.012f + 0.60f * e)));
+        }
+        ok(vEarly > 0.004f && vLate < vEarly * 0.35f,
+                "sonic frame vibration damped");
+        // flashlight glow: centre drifts (often off-screen),
+        // intensity small + follows amp, finite bad inputs
+        boolean offScreen = false, moved = false;
+        float[] g0 = MusicState.sonicGlow(0f, 1f, 1.59f);
+        for (float ts = 0; ts < 30f; ts += 0.25f) {
+            float[] g = MusicState.sonicGlow(ts, 1f, 1.59f);
+            if (g[0] < 0f || g[0] > 1f || g[1] < 0f || g[1] > 1f)
+                offScreen = true;
+            if (Math.abs(g[0] - g0[0]) + Math.abs(g[1] - g0[1])
+                    > 0.3f) moved = true;
+            ok(g[2] > 0.4f && g[3] > 0f && g[3] < 0.25f,
+                    "sonic glow small diffuse");
+        }
+        ok(offScreen && moved,
+                "sonic glow floats from off-screen");
+        float[] gBad = MusicState.sonicGlow(Float.NaN, 9f, 99f);
+        ok(!Float.isNaN(gBad[0]) && !Float.isNaN(gBad[3]),
+                "sonic glow finite bad inputs");
+
         System.out.println("MusicStateTest OK (" + checks + " checks)");
     }
 }
