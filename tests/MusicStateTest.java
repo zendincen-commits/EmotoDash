@@ -1601,7 +1601,9 @@ public class MusicStateTest {
         }
         ok(blobMove&&blobSlots
             &&MusicState.glowBlobRadius01(1.65f)>MusicState.glowBlobRadius01(0.05f)*1.7f
-            &&MusicState.glowBlobRadius01(0.05f)>0.40f
+            &&MusicState.glowBlobRadius01(0.05f)>0.28f
+            &&MusicState.glowBlobReach01(1.65f)<0.32f
+            &&MusicState.GLOW_BAND01<=0.30f
             &&MusicState.glowBlobAlpha01(1.65f,0.6f)>MusicState.glowBlobAlpha01(0.05f,0.6f)*2f
             &&MusicState.glowBlobAlpha01(0.05f,0.6f)>0.25f
             &&!Float.isNaN(MusicState.glowBlobT(3,Float.NaN)),

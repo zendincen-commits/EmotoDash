@@ -158,7 +158,7 @@ public class SettingsActivity extends Activity {
         LinearLayout card = Ui.card(this);
 
         TextView info = Ui.text(this,
-                "没有高德 Key 时主页用备用地图（可看位置/轨迹）；路况/天气/周边搜索需要你自己的高德 Android Key，填上后自动切换高德地图。申请：lbs.amap.com 控制台 → 创建应用 → 添加 Key → 平台选 Android → 填下面包名与 SHA1。",
+                "填高德 Key 后启用高德地图；无 Key 用备用地图。详细申请步骤见说明书/GitHub。",
                 13, Ui.SUB, false);
         info.setPadding(Ui.dp(this, 10), Ui.dp(this, 8), Ui.dp(this, 10), Ui.dp(this, 4));
         card.addView(info);
@@ -248,7 +248,7 @@ public class SettingsActivity extends Activity {
 
         // v2.6/v2.7 map-page layouts + visibility tiers
         card.addView(switchRow(Icons.LAYERS, "点按仪表舱分散数据",
-                "点右侧仪表舱，数据分散成左侧速度盘+右侧竖弧数据、地图居中；点速度盘或竖弧收回。关掉则点仪表舱保持原样",
+                "点仪表舱分散数据，点速度盘/竖弧收回。",
                 Prefs.scatterTap(this),
                 on -> Prefs.setScatterTap(this, on)));
         card.addView(Ui.divider(this));
@@ -256,7 +256,7 @@ public class SettingsActivity extends Activity {
         // incl. zoom +/- and the green 回到我/路况/夜间 buttons;
         // text/icons stay opaque)
         card.addView(sliderRow(Icons.EYE, "模块透明度",
-                "地图上各模块底框的透明程度：越大框越淡，缩放＋/－、回到我、路况/夜间等绿色按钮也一起变淡，文字和图标不变。0 = 原来的实框，100 = 底框几乎看不见，默认 45",
+                "越大底框越淡，文字不变；默认 45。",
                 0, 100, 5, Prefs.moduleTransparency(this), "",
                 v -> Prefs.setModuleTransparency(this, v)));
         card.addView(Ui.divider(this));
@@ -273,7 +273,7 @@ public class SettingsActivity extends Activity {
                 }));
         card.addView(Ui.divider(this));
         TextView layoutInfo = Ui.text(this,
-                "地图页操作：点仪表舱（开关开时）数据分散成左侧速度盘+右侧竖弧数据，地图中心回到屏幕正中央，竖弧填充随车速向上满、加速上冲；点速度盘或竖弧收回成仪表舱。点地图空白循环三档显隐：全显（全部模块）→ 精简（舱式只留仪表舱、分散式只留速度盘+竖弧，红绿灯卡片照常）→ 全隐（只剩地图和位置标识）。默认进入地图页是精简档；菜单是图标导航栏，左缘右滑/点左缘唤出，精简档双击空白也可临时弹出（含设置/更多），长按速度盘/仪表舱/竖弧直接进演示（留在精简界面）。长按某个次要模块（路况/卫星/夜间、跟随、缩放、航向、时间、电量等）可单独隐藏它，上面一键恢复。",
+                "点空白循环全显→精简→全隐；长按模块隐藏。详细手势见说明书/GitHub。",
                 12.5f, Ui.SUB, false);
         layoutInfo.setPadding(Ui.dp(this, 10), Ui.dp(this, 6),
                 Ui.dp(this, 10), Ui.dp(this, 8));
@@ -290,7 +290,7 @@ public class SettingsActivity extends Activity {
         TextView notiVal = Ui.valueText(this,
                 notificationAccessGranted() ? "已开启" : "未开启");
         card.addView(Ui.iconRow(this, Icons.EYE, "开启通知使用权",
-                "红绿灯读高德导航通知；音乐页读正在播放的音乐信息。不看其他应用、不保存",
+                "红绿灯与音乐页需要；不保存其他应用内容。",
                 notiVal, v -> {
                     try {
                         startActivity(new Intent(
@@ -301,7 +301,7 @@ public class SettingsActivity extends Activity {
                     }
                 }));
         TextView tlInfo = Ui.text(this,
-                "红绿灯说明：高德公开 SDK 不提供实时灯色倒计时，所以这里接的是高德 App 本身的数据——需先在高德 App 里开始导航，并开启上面的通知使用权；当高德导航通知里带倒计时（如「红灯 23秒」）时，地图页和纯仪表顶部会出现红绿灯卡片，逐秒递减，数据停更约 5 秒自动隐藏。不是所有路口/通知都带倒计时，没有时卡片不出现，属正常。",
+                "需高德 App 导航中且通知带倒计时才显示，无数据不显示。",
                 12.5f, Ui.SUB, false);
         tlInfo.setPadding(Ui.dp(this, 10), Ui.dp(this, 6),
                 Ui.dp(this, 10), Ui.dp(this, 8));
@@ -450,7 +450,7 @@ public class SettingsActivity extends Activity {
                 Ui.dp(this, 10), Ui.dp(this, 2));
         card.addView(modLab);
         TextView modSub = Ui.text(this,
-                "关掉不想要的，剩下的自动居中对齐；纯仪表左列与地图数据同步增减，默认全开",
+                "关掉的隐藏，剩下的自动居中。",
                 12, Ui.SUB, false);
         modSub.setPadding(Ui.dp(this, 10), 0, Ui.dp(this, 10),
                 Ui.dp(this, 6));
@@ -488,7 +488,7 @@ public class SettingsActivity extends Activity {
                     && Prefs.fxSensitivity(this) == Sensitivity.PRESETS[i])
                 presetSel = i;
         card.addView(segmentedRow("灵敏度预设",
-                "稳定 = 数字稳、动效柔和；均衡 = 默认，明显快于旧版；灵敏 = 近乎跟手。点预设同时设置下面两个滑杆",
+                "点预设同时设置下面两个滑杆。",
                 Sensitivity.PRESET_NAMES, presetSel, idx -> {
                     int v = Sensitivity.PRESETS[idx];
                     Prefs.setSpeedSensitivity(this, v);
@@ -501,21 +501,21 @@ public class SettingsActivity extends Activity {
                 }));
         card.addView(Ui.divider(this));
         LinearLayout speedSensRow = sliderRow(Icons.GAUGE, "速度灵敏度",
-                "越高速度数字跟得越紧、起步确认越快；太高时数字可能轻微跳动。静止仍稳稳为 0",
+                "越高数字跟得越紧，静止仍为 0。",
                 0, 100, 5, Prefs.speedSensitivity(this), "",
                 v -> Prefs.setSpeedSensitivity(this, v));
         sensBars[0] = findSeekBar(speedSensRow);
         card.addView(speedSensRow);
         card.addView(Ui.divider(this));
         LinearLayout fxSensRow = sliderRow(Icons.BOLT, "动效灵敏度",
-                "粒子/隧道光圈/竖弧填充/波形/月球摆动的响应速度：越高加速冲得越快、减速退得越快",
+                "越高动效响应越快。",
                 0, 100, 5, Prefs.fxSensitivity(this), "",
                 v -> Prefs.setFxSensitivity(this, v));
         sensBars[1] = findSeekBar(fxSensRow);
         card.addView(fxSensRow);
         card.addView(Ui.divider(this));
         card.addView(switchRow(Icons.MOON, "外太空背景",
-                "月球风格全屏深空：星云、满天繁星、远处行星，背景随倾角小幅视差",
+                "月球风格的深空背景。",
                 Prefs.spaceBg(this), on -> Prefs.setSpaceBg(this, on)));
         card.addView(Ui.divider(this));
         card.addView(switchRow(Icons.GAUGE, "陨石带",
@@ -527,11 +527,11 @@ public class SettingsActivity extends Activity {
                 Prefs.meteors(this), on -> Prefs.setMeteors(this, on)));
         card.addView(Ui.divider(this));
         card.addView(switchRow(Icons.EYE, "隧道光圈",
-                "经典/极速隧道扩散：停车缓慢前进，加速快速前进，朝屏幕外迎面而来",
+                "经典/极速的隧道扩散效果。",
                 Prefs.tunnelRings(this), on -> Prefs.setTunnelRings(this, on)));
         card.addView(Ui.divider(this));
         card.addView(segmentedRow("隧道形态",
-                "只影响经典风格。长方形（默认）：长方形框从大到小一层层向中心收，像进长方形隧道；圆形：原来的同心光圈。极速/月球不带方框",
+                "只影响经典风格。",
                 new String[]{"长方形隧道", "圆形隧道"},
                 Prefs.tunnelShape(this),
                 idx -> Prefs.setTunnelShape(this, idx)));
@@ -650,18 +650,18 @@ public class SettingsActivity extends Activity {
         LinearLayout card = Ui.card(this);
         // v2.11 music mini-page
         card.addView(switchRow(Icons.BELL, "音乐小页",
-                "在速度卡片/速度盘上向左滑打开音乐页（专辑图、歌词、切歌），向右滑返回；需开启下方通知使用权。关掉则左滑不触发",
+                "左滑打开音乐页，需通知使用权。",
                 Prefs.musicPage(this),
                 on -> Prefs.setMusicPage(this, on)));
         card.addView(Ui.divider(this));
         // v2.25 music border effect + range + progress style
         card.addView(switchRow(Icons.EYE, "长方形隧道",
-                "音乐页背景：长方形框从大到小一层层向中心收，像进长方形透视隧道，暂停缓慢前进、播放律动前进，颜色跟音乐波一样采样专辑图；与海浪/山丘边框共存，画在内容之下不遮挡",
+                "音乐页背景的长方形透视隧道。",
                 Prefs.musicRectTunnel(this),
                 on -> Prefs.setMusicRectTunnel(this, on)));
         card.addView(Ui.divider(this));
         card.addView(segmentedRow("音波鼓点来源",
-                "边框特效选「音波」时生效。真实采样：申请录音权限，用系统 Visualizer 分析输出音频的低频峰值做鼓点检测，敲一次鼓放一道音波框（每道放完、最多四道同时推进，新鼓点不打断上一道）（仅本地分析，不录音、不保存、不上传）；不用录音：不申请权限，播放状态模拟节拍。拒绝录音权限会自动回退模拟节拍",
+                "真实采样仅本地分析不录音；不用录音则模拟节拍。",
                 new String[]{"真实采样", "不用录音"},
                 Prefs.musicSonicRealAudio(this) ? 0 : 1,
                 idx -> {
@@ -683,20 +683,20 @@ public class SettingsActivity extends Activity {
         LinearLayout sonicSub = new LinearLayout(this);
         sonicSub.setOrientation(LinearLayout.VERTICAL);
         sonicSub.addView(segmentedRow("音波样式",
-                "镜面反射：视频里金色分层镜面（同心框线一层层向内间距渐窄渐淡，音波框向内波动消失）；光晕律动：一个个独立光晕光团沿边缘会动、不连成一块，相遇时像两个手电光重叠融合连在一块，分开又独立，分频驱动（那段频率起来对应光团涨），鼓的音波一样向内波动消失。v2.47 光晕律动光团放大更明显、休息时也有底光持续可见不再消失（分频涨落/相遇融合保留，镜面反射不动）。v2.46 镜面恢复金色分层、光晕改独立光团相遇融合。v2.44 光晕改真漫射、边框一条干净线、鼓波与隧道同心同形对齐；v2.45 光晕一块块起伏+多色渐变：光晕律动分段起伏加大（各段深度/亮度独立涨落、休息段近乎消失），颜色由采样色派生五色渐变沿周长流动、向内再变色，不再单色一整块；整体降饱和降透明更通透（颜色不重）；真模糊融合段界、动画平滑插值，细看无一层层叠加条纹；镜面反射恢复原样不动、不加新光晕（本次改造只动光晕律动）。",
+                "镜面反射：金色分层镜面；光晕律动：独立光团贴边涨落、相遇融合，不挡按钮。",
                 new String[]{"镜面反射", "光晕律动"},
                 Prefs.musicSonicStyle(this),
                 idx -> Prefs.setMusicSonicStyle(this, idx)));
         sonicSub.addView(Ui.divider(this));
         sonicSub.addView(switchRow(Icons.EYE, "音波时隧道向里收缩",
-                "选音波时，所有音乐界面（大页+小卡片）的长方形隧道改成向里收缩，跟鼓的音波同一个方向；关 = 隧道照常向外扩散",
+                "选音波时隧道向里收缩，与鼓波同向。",
                 Prefs.musicSonicTunnelInward(this),
                 on -> Prefs.setMusicSonicTunnelInward(this, on)));
         sonicSub.setVisibility(
                 Prefs.musicBorderEffect(this) == 2
                         ? View.VISIBLE : View.GONE);
         card.addView(segmentedRow("音乐边框特效",
-                "四选一、不叠加。海浪（默认）：半透明波浪一层层叠在边缘，层距渐小、颜色渐淡；山丘：多层山峰层叠起伏，基线贴边、四周完整可见；音波：边框内侧一圈光晕单独跟着音乐浮动，打鼓时边框形状的音波向内波动（每道放完、最多四道同时）、进到光晕最远处就消失不深入中心，光晕像原子岛那样贴边漫射明显可见；或关。选音波后下面会出现音波样式（镜面反射/光晕律动）和隧道方向选项",
+                "四选一不叠加；选音波后出现样式与隧道方向选项。",
                 new String[]{"海浪", "山丘", "音波", "关"},
                 Prefs.musicBorderEffect(this) == 4 ? 3
                         : Prefs.musicBorderEffect(this),
@@ -720,18 +720,18 @@ public class SettingsActivity extends Activity {
                 v -> Prefs.setMusicWaveSens(this, v)));
         card.addView(Ui.divider(this));
         card.addView(sliderRow(Icons.BOLT, "音波移动速度",
-                "边框特效选「音波」时，音波框向内移动的速度，越大越快（每道放完、最多四道同时）",
+                "音波框向内移动的速度，越大越快。",
                 0, 100, 5, Prefs.musicSonicSpeed(this), "",
                 v -> Prefs.setMusicSonicSpeed(this, v)));
         card.addView(Ui.divider(this));
         card.addView(segmentedRow("音乐进度条",
-                "波浪山丘：半透明山丘一层层叠、整条均匀起伏（默认）；普通直条：原来的直进度条",
+                "波浪山丘（默认）或普通直条。",
                 new String[]{"波浪山丘", "普通直条"},
                 Prefs.musicProgressStyle(this),
                 idx -> Prefs.setMusicProgressStyle(this, idx)));
         card.addView(Ui.divider(this));
         TextView musicInfo = Ui.text(this,
-                "音乐页：地图页在速度卡片/速度盘上左滑打开音乐小卡片（音波绕卡片一圈），纯仪表上滑打开音乐大页（音波绕屏幕四周）。边框特效、范围、灵敏度、进度条样式两处共用同一套设置。歌词只显示音乐 App 实际给出的当前句，没有就显示暂无歌词。需开启「地图 → 开启通知使用权」。",
+                "歌词只显示音乐 App 给出的当前句；需通知使用权。详细说明见说明书/GitHub。",
                 12.5f, Ui.SUB, false);
         musicInfo.setPadding(Ui.dp(this, 10), Ui.dp(this, 6),
                 Ui.dp(this, 10), Ui.dp(this, 8));
@@ -793,7 +793,7 @@ public class SettingsActivity extends Activity {
     private void buildDisplaySection() {
         LinearLayout card = Ui.card(this);
         card.addView(switchRow(Icons.EYE, "点按显示菜单",
-                "全屏沉浸：图标导航栏平时完全隐藏，从最左边缘右滑/点左缘唤出（地图页也可双击空白），约 3.5 秒自动收起；关 = 图标栏常驻",
+                "左缘唤出导航栏，自动收起；关=常驻。",
                 Prefs.tapMenu(this), on -> Prefs.setTapMenu(this, on)));
         card.addView(Ui.divider(this));
         TextView themeVal = Ui.valueText(this,
@@ -819,7 +819,7 @@ public class SettingsActivity extends Activity {
     private void buildDataSection() {
         LinearLayout card = Ui.card(this);
         card.addView(switchRow(Icons.TIMER, "重进自动清零本次行程",
-                "每次打开应用，本次里程/平均/最高/骑行时长从零开始；总里程与历史记录保留。关 = 跨次累计，手动重置",
+                "打开应用时本次行程清零，总里程保留。",
                 Prefs.resetTripOnLaunch(this),
                 on -> Prefs.setResetTripOnLaunch(this, on)));
         card.addView(Ui.divider(this));
@@ -848,15 +848,19 @@ public class SettingsActivity extends Activity {
     private void buildAboutSection() {
         LinearLayout card = Ui.card(this);
         card.addView(Ui.iconRow(this, Icons.INFO, "电摩仪表 EmotoDash " + Ui.versionLabel(this),
-                "速度/倾角/G 值由手机 GPS 与传感器估算，仅供参考，不能替代车辆法定仪表。骑行中请勿操作手机。",
+                "仅供参考，不能替代法定仪表；骑行中勿操作手机。",
                 null, null));
         card.addView(Ui.divider(this));
         card.addView(Ui.iconRow(this, Icons.BOOK, "使用说明书",
-                "快速开始、填 Key、手势、音乐/红绿灯/记录、常见问题与安全隐私",
+                "详细说明见说明书或 GitHub。",
                 null, v -> safeStart(new android.content.Intent(this, ManualActivity.class))));
         card.addView(Ui.divider(this));
+        card.addView(Ui.iconRow(this, Icons.INFO, "GitHub 详细说明",
+                "设置里只留简短说明，详细看 GitHub README。",
+                null, v -> openUrl("https://github.com/zendincen-commits/EmotoDash")));
+        card.addView(Ui.divider(this));
         card.addView(Ui.iconRow(this, Icons.SHIELD, "隐私",
-                "轨迹与设置保存在本机；高德服务会向高德发送位置请求；备用地图瓦片请求会向所选图源暴露大致区域与 IP。",
+                "数据保存在本机；地图请求会发送位置/大致区域。",
                 null, null));
         col.addView(card);
     }

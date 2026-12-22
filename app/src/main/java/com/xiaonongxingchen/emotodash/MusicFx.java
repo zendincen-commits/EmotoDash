@@ -336,8 +336,10 @@ public final class MusicFx {
                     // perimeter normal (b[2],b[3]) so the
                     // spot hugs the edge like a flashlight
                     // outside the screen shining in
-                    float ox = b[0] + b[2] * radius * 0.16f;
-                    float oy = b[1] + b[3] * radius * 0.16f;
+                    float ox = b[0] + b[2] * radius
+                            * MusicState.GLOW_BLOB_OUTWARD;
+                    float oy = b[1] + b[3] * radius
+                            * MusicState.GLOW_BLOB_OUTWARD;
                     int col = MusicState.glowPaletteAt(
                             palette, MusicState.glowPalettePos(
                                     t01, gt));
@@ -354,7 +356,23 @@ public final class MusicFx {
                                     .TileMode.CLAMP));
                     g.drawCircle(ox, oy, radius, p);
                 }
+                // v2.48 限制范围: soft-erase the interior so
+                // glow stays in an edge band, never over
+                // buttons/content （按钮都挡住了）
                 p.setShader(null);
+                p.setXfermode(new android.graphics
+                        .PorterDuffXfermode(android.graphics
+                        .PorterDuff.Mode.DST_OUT));
+                float band = MusicState.GLOW_BAND01 * half;
+                p.setMaskFilter(new android.graphics
+                        .BlurMaskFilter(band * 0.45f,
+                        android.graphics.BlurMaskFilter
+                                .Blur.NORMAL));
+                p.setColor(0xFFFFFFFF);
+                g.drawRoundRect(new android.graphics.RectF(
+                        band, band, w - band, h - band),
+                        fs[2], fs[2], p);
+                p.setMaskFilter(null);
                 p.setXfermode(null);
             }
         } else {

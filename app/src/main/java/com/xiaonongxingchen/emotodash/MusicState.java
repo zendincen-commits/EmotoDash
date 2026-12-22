@@ -2554,9 +2554,21 @@ public final class MusicState {
     public static float glowBlobRadius01(float gain) {
         float g = Float.isNaN(gain) ? 0f
                 : Math.max(0f, Math.min(1.65f, gain));
-        // v2.47 放大点: resting blob already big
-        return 0.42f + 0.40f * (g / 1.65f);
+        // v2.48 限制范围: smaller than v2.47 so blobs stay
+        // in an edge band and never wash over buttons/content
+        return 0.30f + 0.24f * (g / 1.65f);
     }
+    /** Blob centre pushed outward by this fraction of its
+     *  radius, so inward reach stays inside the edge band. */
+    public static final float GLOW_BLOB_OUTWARD = 0.42f;
+    /** Inward reach (fraction of min(w,h)/2) of a blob. */
+    public static float glowBlobReach01(float gain) {
+        return glowBlobRadius01(gain)
+                * (1f - GLOW_BLOB_OUTWARD);
+    }
+    /** Edge-band depth (fraction of min(w,h)/2): glow is
+     *  clipped inside this band, buttons/content stay clear. */
+    public static final float GLOW_BAND01 = 0.30f;
     /** Blob peak alpha 0..~0.75: resting near-invisible so
      *  gaps stay dark between blobs. */
     public static float glowBlobAlpha01(float gain,
