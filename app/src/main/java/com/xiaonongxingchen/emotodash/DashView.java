@@ -516,10 +516,9 @@ public class DashView extends View {
             float age = ringPhase + i / (float) rings;
             age = age - (float) Math.floor(age);
             float[] proj = DashMath.tunnelProjection(age);
-            // v2.33: born one ring outside the speed ring,
-            // not at the vanishing point under the digit
-            float startR = dialR * DashMath.TUNNEL_START_RING_FRAC;
-            float rr = startR + (maxR * 1.04f - startR) * proj[0];
+            // v2.34: centred on the digit/dial centre (screen
+            // centre), rings expand from the vanishing point
+            float rr = maxR * 1.04f * proj[0];
             if (rr < 4f) continue;
             float alpha = (float) Math.sin(Math.min(1f, age * 1.04f) * Math.PI)
                     * (1f - age * 0.22f)
@@ -537,7 +536,9 @@ public class DashView extends View {
      *  slowly, accelerating fast, braking slows — rate from
      *  tunnelRingParams (speed/envelope bound). v2.31: kept
      *  on the pure dashboard (default, settings can switch
-     *  to circular) AND added to the music page background. */
+     *  to circular) AND added to the music page background.
+     *  v2.34: restored to the original centre vanishing point
+     *  (frames born small at the centre) on both pages. */
     private void drawRectTunnel(Canvas canvas, float s, float cx,
                                 float cy, int w, int h, float dialR,
                                 int col) {
@@ -552,17 +553,14 @@ public class DashView extends View {
         stroke.setStrokeCap(Paint.Cap.ROUND);
         stroke.setStrokeJoin(Paint.Join.ROUND);
         int frames = 10;
-        // perspective corner lines: from the birth frame's
-        // corners (just outside the speed ring, v2.33 — no
-        // longer from the centre under the digit) to the
-        // four screen corners, faint gradient segments
-        float startR = dialR * DashMath.TUNNEL_START_RING_FRAC;
+        // v2.34: restored to the original — perspective corner
+        // lines from the centre vanishing point (digit/dial
+        // centre = screen centre) to the four screen corners,
+        // faint gradient segments
         float[][] corners = {{0, 0}, {w, 0}, {w, h}, {0, h}};
-        float[][] births = {
-                {cx - startR, cy - startR}, {cx + startR, cy - startR},
-                {cx + startR, cy + startR}, {cx - startR, cy + startR}};
         for (int ci = 0; ci < 4; ci++) {
-            float[] cn = corners[ci], b0 = births[ci];
+            float[] cn = corners[ci];
+            float[] b0 = {cx, cy};
             for (int seg = 0; seg < 12; seg++) {
                 float t0 = seg / 12f, t1 = (seg + 1) / 12f;
                 float a = (14f + 60f * rp[1]) * t0 * t0;
@@ -580,7 +578,7 @@ public class DashView extends View {
         for (int i = frames - 1; i >= 0; i--) {
             float age = ringPhase + i / (float) frames;
             age = age - (float) Math.floor(age);
-            float[] f = DashMath.rectTunnelFrame(age, w, h, startR);
+            float[] f = DashMath.rectTunnelFrame(age, w, h);
             float alpha = f[2] * (34f + 126f * rp[1]);
             if (alpha < 3f) continue;
             // far frames paler （层层渐淡）, near frames saturated
@@ -603,9 +601,9 @@ public class DashView extends View {
     }
 
     /** Classic circular tunnel (v2.32): same scale/depth as
-     *  the rectangular tunnel — 10 perspective rings born one
-     *  ring outside the speed ring (v2.33), expanding past
-     *  the screen corners
+     *  the rectangular tunnel — 10 perspective rings centred
+     *  on the digit (v2.34: dial/tunnel concentric, whole at
+     *  screen centre), expanding past the screen corners
      *  toward the viewer, fading out late at the edge. Parked
      *  slow advance, accelerating fast, braking slows; colour
      *  like the music wave (album colour while playing). */
@@ -621,8 +619,7 @@ public class DashView extends View {
         for (int i = rings - 1; i >= 0; i--) {
             float age = ringPhase + i / (float) rings;
             age = age - (float) Math.floor(age);
-            float[] f = DashMath.circleTunnelFrame(age, w, h,
-                    dialR * DashMath.TUNNEL_START_RING_FRAC);
+            float[] f = DashMath.circleTunnelFrame(age, w, h);
             float alpha = f[1] * (34f + 126f * rp[1]);
             if (alpha < 3f || f[0] < 3f) continue;
             int layer = (int) ((1f - age) * 3.99f);

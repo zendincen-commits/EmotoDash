@@ -1016,15 +1016,17 @@ public class MusicStateTest {
                 && !MusicState.stampNearPosition(11000, 30000)
                 && !MusicState.stampNearPosition(11000, 5000),
                 "stamped line only near its stamp");
-        // deep scan: stamped static line rejected once the song
-        // has moved on, accepted near its stamp, demoted below
-        // an unstamped sentence
+        // deep scan (v2.34): stamped line demoted below an
+        // unstamped sentence, but as the ONLY source it must
+        // still show (stamp stripped) even far from its stamp
+        // — v2.33 rejected it and the user got 暂无歌词 looping
         String stamped = "The way you felt in my arms [00:11]";
-        ok(MusicState.pickLyricFromCandidatesRaw(
+        eq(MusicState.pickLyricFromCandidatesRaw(
                 java.util.Arrays.asList(stamped),
                 "The Way You Felt", "Alec Benjamin", null,
-                30000) == null,
-                "deep: stamped line at 0:30 rejected (moved on)");
+                30000)[0],
+                "The way you felt in my arms",
+                "deep: only-source stamped line at 0:30 still shows");
         eq(MusicState.pickLyricFromCandidatesRaw(
                 java.util.Arrays.asList(stamped),
                 "The Way You Felt", "Alec Benjamin", null,
@@ -1050,16 +1052,18 @@ public class MusicStateTest {
                 24000)[0],
                 "third line singing now",
                 "deep LRC: line at position, not first line");
-        ok(MusicState.pickLyricFromCandidatesRaw(
+        eq(MusicState.pickLyricFromCandidatesRaw(
                 java.util.Arrays.asList(lrc233),
                 "The Way You Felt", "Alec Benjamin", null,
-                5000) == null,
-                "deep LRC: before first stamp, no line");
-        ok(MusicState.pickLyricFromCandidatesRaw(
+                5000)[0],
+                "first line of the song",
+                "deep LRC: intro shows nearest (first) line");
+        eq(MusicState.pickLyricFromCandidatesRaw(
                 java.util.Arrays.asList(lrc233),
                 "The Way You Felt", "Alec Benjamin", null,
-                60000) == null,
-                "deep LRC: long gap after last line, no stale line");
+                60000)[0],
+                "third line singing now",
+                "deep LRC: long gap keeps last line, not nothing");
         // keeper: deep-scan line cannot cover title-field line
         MusicState.LyricKeeper k3 = new MusicState.LyricKeeper();
         eq(k3.update("com.luna.music", "The Way You Felt",
@@ -1079,31 +1083,39 @@ public class MusicStateTest {
                 "标题字段歌词句", 24000, true, 104000),
                 "next title line arrives",
                 "title line still updates after deep block");
-        // keeper stale: same line >15s of playing position
+        // keeper stale (v2.34): only-source deep line is NEVER
+        // cleared into 暂无歌词 — user log loop was candidate
+        // -> disappears -> stale-clear -> no lyric -> repeat
         MusicState.LyricKeeper k4 = new MusicState.LyricKeeper();
         eq(k4.update("com.luna.music", "Song", "Singer",
                 "pinned static line", "字段深挖（通知+元数据+会话）",
                 11000, true, 0),
-                "pinned static line", "stale: line first shown");
+                "pinned static line", "only-source: line first shown");
         eq(k4.update("com.luna.music", "Song", "Singer",
                 "pinned static line", "字段深挖（通知+元数据+会话）",
                 20000, true, 9000),
-                "pinned static line", "stale: 9s in, still shown");
+                "pinned static line", "only-source: 9s in, still shown");
+        eq(k4.update("com.luna.music", "Song", "Singer",
+                null, "", 27000, true, 16000),
+                "pinned static line",
+                "only-source: candidate gone + stale, still shown");
+        ok(k4.consumeEvent() != null, "stale-kept event logged");
         eq(k4.update("com.luna.music", "Song", "Singer",
                 "pinned static line", "字段深挖（通知+元数据+会话）",
-                27000, true, 16000),
-                null, "stale: >15s same line cleared");
-        ok(k4.consumeEvent() != null, "stale clear event");
+                60000, true, 49000),
+                "pinned static line",
+                "only-source: same text re-fed long after, shown");
         eq(k4.update("com.luna.music", "Song", "Singer",
-                "pinned static line", "字段深挖（通知+元数据+会话）",
-                29000, true, 18000),
-                null, "stale: same text re-fed stays cleared");
+                null, "", 120000, true, 109000),
+                "pinned static line",
+                "only-source: never cleared without replacement");
         eq(k4.update("com.luna.music", "Song", "Singer",
                 "a genuinely new line", "标题字段歌词句",
-                30000, true, 19000),
+                121000, true, 110000),
                 "a genuinely new line",
-                "stale: new text accepted after clear");
-        // seek back unbans; paused never goes stale
+                "only-source: new candidate replaces stale line");
+        // stale title line yields to a different deep candidate;
+        // paused never stale; song change still clears
         MusicState.LyricKeeper k5 = new MusicState.LyricKeeper();
         k5.update("com.luna.music", "Song", "Singer",
                 "held line", "标题字段歌词句", 10000, true, 0);
@@ -1111,11 +1123,17 @@ public class MusicStateTest {
                 "held line", "标题字段歌词句", 10000, false, 60000),
                 "held line", "paused line never stale");
         eq(k5.update("com.luna.music", "Song", "Singer",
-                "held line", "标题字段歌词句", 26000, true, 70000),
-                null, "playing past 15s clears held line");
+                null, "", 26000, true, 70000),
+                "held line", "stale title line kept, no replacement");
         eq(k5.update("com.luna.music", "Song", "Singer",
-                "held line", "标题字段歌词句", 9000, true, 80000),
-                "held line", "seek back unbans the line");
+                "deep replacement line", "字段深挖（通知+元数据+会话）",
+                27000, true, 71000),
+                "deep replacement line",
+                "stale title line replaced by deep candidate");
+        eq(k5.update("com.luna.music", "Other Song", "Singer",
+                "next song line", "标题字段歌词句",
+                3000, true, 72000),
+                "next song line", "song change takes new line");
 
         System.out.println("MusicStateTest OK (" + checks + " checks)");
     }

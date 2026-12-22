@@ -368,52 +368,6 @@ public final class DashMath {
                 Math.min(w, h) * 0.06f * scale};
     }
 
-    /** v2.33 tunnel birth radius as a multiple of the dial
-     *  radius: just outside the speed ring (arc outer edge
-     *  ~1.05r, tick ring ~1.15r, lean arc 1.20r), so rings /
-     *  frames appear one ring outside the speed ring instead
-     *  of spawning at the vanishing point under the digit. */
-    public static final float TUNNEL_START_RING_FRAC = 1.26f;
-
-    /** Born-visible alpha for start-outside frames: quick
-     *  fade-in at the birth ring, late fade-out at the edge. */
-    private static float tunnelBirthAlpha(float a) {
-        return clamp(Math.min(1f, a * 4f)
-                * (1f - 0.9f * a * a * a), 0f, 1f);
-    }
-
-    /** v2.33 circular tunnel born at startRadiusPx (outside
-     *  the speed ring) expanding past the screen corners. */
-    public static float[] circleTunnelFrame(float age, float w,
-                                            float h,
-                                            float startRadiusPx) {
-        float a = clamp(finiteOr(age, 0f), 0f, 1f);
-        float start = Math.max(0f, finiteOr(startRadiusPx, 0f));
-        float end = (float) Math.hypot(w, h) * 0.5f * 1.205f;
-        float radius = start + Math.max(0f, end - start)
-                * (float) Math.pow(a, 2.3f);
-        return new float[]{radius, tunnelBirthAlpha(a)};
-    }
-
-    /** v2.33 rectangular tunnel born as a square frame just
-     *  outside the speed ring (half-extent startRadiusPx),
-     *  morphing to screen aspect as it expands outward. */
-    public static float[] rectTunnelFrame(float age, float w,
-                                          float h,
-                                          float startRadiusPx) {
-        float a = clamp(finiteOr(age, 0f), 0f, 1f);
-        float start = Math.max(0f, finiteOr(startRadiusPx, 0f));
-        float p = (float) Math.pow(a, 2.3f);
-        float halfW = start + Math.max(0f, w * 0.5f * 1.205f
-                - start) * p;
-        float halfH = start + Math.max(0f, h * 0.5f * 1.205f
-                - start) * p;
-        float cornerR = Math.min(w, h) * 0.06f
-                * (halfH / Math.max(1f, h * 0.5f));
-        return new float[]{halfW, halfH, tunnelBirthAlpha(a),
-                cornerR};
-    }
-
     // ================= v2.4 average-speed sanity =================
     /** Plausible moving average (km/h) from distance + moving time.
      *  Denominator floor caps the result at 160 km/h even if the
@@ -910,8 +864,8 @@ public final class DashMath {
      * v2.23 pure-dashboard geometry: NO visible handle (the icon
      * nav rail is fully hidden until an edge swipe/tap summons
      * it), a slim guide-line gutter at the far left whose bent
-     * tech lines drag the left data column, central dial in the
-     * remaining space, and on the right only a speed-curve
+     * tech lines drag the left data column, dial centred on
+     * the screen (v2.34), and on the right only a speed-curve
      * baseline band (vertical middle, big empty areas above and
      * below for the dial/background). Rects are guaranteed
      * disjoint: dial arc extent (1.32r incl. moon ring/labels)
@@ -941,9 +895,14 @@ public final class DashMath {
         float curveL = curveR - curveW;
         float regionL = dataR + 10f * s;
         float regionR = curveL - 10f * s;
-        float cx = (regionL + regionR) / 2f;
-        float cy = st + ah * 0.515f;
-        float r = Math.min(ah * 0.355f, (regionR - regionL) / 2f / 1.32f);
+        // v2.34 (user): digit + speed dial + tunnel centre are
+        // concentric and the whole sits at the screen centre
+        // (safe-area centre with a cutout), not offset toward
+        // the wider side gap.
+        float cx = sl + aw / 2f;
+        float cy = st + ah / 2f;
+        float r = Math.min(ah * 0.355f,
+                Math.min(cx - regionL, regionR - cx) / 1.32f);
         r = Math.min(r, (cy - st - 54f * s) / 1.06f);
         float bottomY = st + ah - 16f * s;
         r = Math.min(r, (bottomY - 10f * s - cy) / 0.92f);

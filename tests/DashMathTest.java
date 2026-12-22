@@ -1085,45 +1085,35 @@ public class DashMathTest {
                 - DashMath.circleTunnelFrame(0.85f, 2048, 930)[0];
         ok(cgNear > cgFar * 3f, "circle perspective spacing compressed far");
 
-        // ---- v2.33 tunnels born outside the speed ring ----
-        float dialR = 930 * 0.355f;
-        float startR = dialR * DashMath.TUNNEL_START_RING_FRAC;
-        ok(DashMath.TUNNEL_START_RING_FRAC > 1.20f
-                && DashMath.TUNNEL_START_RING_FRAC < 1.35f,
-                "birth ring just outside speed ring/ticks/lean arc");
-        float[] cs0 = DashMath.circleTunnelFrame(0f, 2048, 930, startR);
-        float[] cs1 = DashMath.circleTunnelFrame(1f, 2048, 930, startR);
-        ok(Math.abs(cs0[0] - startR) < 0.01f && cs0[0] > dialR,
-                "circle tunnel born at speed-ring outer edge");
-        ok(cs1[0] > 2048 * 0.55f,
-                "circle tunnel still expands past corners");
-        ok(DashMath.circleTunnelFrame(0.25f, 2048, 930, startR)[1] > 0.8f
-                && DashMath.circleTunnelFrame(1f, 2048, 930, startR)[1] < 0.2f,
-                "born visible at birth ring, faded at edge");
-        float prevCr = -1;
-        for (int i = 0; i <= 10; i++) {
-            float[] cf = DashMath.circleTunnelFrame(
-                    i / 10f, 2048, 930, startR);
-            ok(cf[0] > prevCr && cf[0] >= startR,
-                    "circle rings never inside speed ring");
-            prevCr = cf[0];
+        // ---- v2.34 tunnels restored / centred ----
+        // rect tunnel original: born small at centre vanishing
+        // point (asserted above: age0 halfW < 10% of width);
+        // circle tunnel centred on the digit: born small at
+        // the same centre, expanding past the corners
+        ok(DashMath.circleTunnelFrame(0f, 2048, 930)[0]
+                        < 930 * 0.15f
+                && DashMath.rectTunnelFrame(0f, 2048, 930)[0]
+                        < 2048 * 0.1f,
+                "rect+circle tunnels born small at centre");
+        // pure layout: digit/dial/tunnel centre = screen centre
+        for (float[] sz : v222Sizes) {
+            float[] pl = DashMath.pureLayout(sz[0], sz[1], 0, 0, 0, 0);
+            String tag = (int) sz[0] + "x" + (int) sz[1];
+            ok(Math.abs(pl[DashMath.PL_CX] - sz[0] / 2f) < 0.6f
+                    && Math.abs(pl[DashMath.PL_CY] - sz[1] / 2f) < 0.6f,
+                    tag + " dial centre at screen centre");
+            ok(pl[DashMath.PL_CX] - pl[DashMath.PL_R] * 1.32f
+                            >= pl[DashMath.PL_DATA_R]
+                    && pl[DashMath.PL_CX] + pl[DashMath.PL_R] * 1.32f
+                            <= pl[DashMath.PL_CURVE_L],
+                    tag + " centred dial still clears data/curves");
         }
-        float[] rs0 = DashMath.rectTunnelFrame(0f, 2048, 930, startR);
-        float[] rs1 = DashMath.rectTunnelFrame(1f, 2048, 930, startR);
-        ok(Math.abs(rs0[0] - startR) < 0.01f
-                && Math.abs(rs0[1] - startR) < 0.01f,
-                "rect tunnel born square just outside speed ring");
-        ok(rs1[0] > 2048 * 0.5f && rs1[1] > 930 * 0.5f,
-                "rect tunnel still expands past screen");
-        float prevRw = -1, prevRh = -1;
-        for (int i = 0; i <= 10; i++) {
-            float[] rf2 = DashMath.rectTunnelFrame(
-                    i / 10f, 2048, 930, startR);
-            ok(rf2[0] > prevRw && rf2[1] > prevRh
-                    && rf2[0] >= startR && rf2[1] >= startR,
-                    "rect frames never inside speed ring");
-            prevRw = rf2[0]; prevRh = rf2[1];
-        }
+        // cutout: centre of the safe area, still disjoint
+        float[] plc2 = DashMath.pureLayout(2048, 930, 90, 0, 0, 0);
+        ok(Math.abs(plc2[DashMath.PL_CX] - (90 + (2048 - 90) / 2f)) < 0.6f
+                && plc2[DashMath.PL_CX] - plc2[DashMath.PL_R] * 1.32f
+                        >= plc2[DashMath.PL_DATA_R],
+                "cutout: dial at safe-area centre, clears data");
 
         System.out.println("DashMathTest OK (" + checks + " checks)");
     }

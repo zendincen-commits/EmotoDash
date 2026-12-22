@@ -392,7 +392,9 @@ public final class MusicState {
         // v2.25: scored, not first-wins — an ID/echo fragment
         // early in the list must not beat a real lyric sentence
         String best = null, bestRaw = null;
-        int bestScore = -1;
+        // v2.34: heavily demoted fallback lines score below 0
+        // and must still win when they are the only candidate
+        int bestScore = Integer.MIN_VALUE;
         for (String c : candidates) {
             if (c == null) continue;
             String v;
@@ -400,28 +402,40 @@ public final class MusicState {
             if (c.indexOf('\n') >= 0 && hasLyricStamp(c)) {
                 // full LRC text parked in some field: only the
                 // line at the play position is current
-                if (positionMs < 0) continue;
                 String[] lines = parseLyricLines(c, songTitle,
                         artist);
                 long[] times = parseLyricTimes(c, songTitle,
                         artist);
-                int idx = lyricIndexAt(times, positionMs);
-                if (idx < 0 || idx >= lines.length) continue;
-                if (positionMs - times[idx] > 15000)
-                    continue; // long gap: not current anymore
+                if (lines.length == 0) continue;
+                int idx = positionMs >= 0
+                        ? lyricIndexAt(times, positionMs) : -1;
+                // v2.34: before the first stamp / long gap after
+                // a line still yields the nearest line (demoted)
+                // — showing the deep-scan line beats 暂无歌词
+                // when it is the only source (user log: the
+                // stamped candidate vanished, then stale-clear
+                // left no lyric at all, looping).
+                boolean atPos = idx >= 0 && idx < lines.length
+                        && positionMs - times[idx] <= 15000;
+                if (idx < 0) idx = 0;
+                if (idx >= lines.length) idx = lines.length - 1;
                 v = lines[idx];
-                sc = lyricScore(v) + 25;
+                sc = lyricScore(v) + (atPos ? 25 : -30);
             } else {
                 v = cleanLyric(c, songTitle, artist, album);
                 if (v == null) continue;
                 sc = lyricScore(v);
                 long stamp = lyricStampMs(c);
                 if (stamp >= 0) {
-                    if (positionMs >= 0
-                            && !stampNearPosition(stamp,
-                                    positionMs))
-                        continue; // static LRC line, song moved on
-                    sc -= 30; // stamped: below any unstamped line
+                    // v2.34: a stamped line is demoted, never
+                    // rejected for stamp distance — near its
+                    // stamp it is likely current (-30, still
+                    // below any unstamped line); far from it,
+                    // it is the last-resort fallback (-80) so
+                    // the only source still shows, stamp
+                    // stripped, instead of 暂无歌词.
+                    sc -= stampNearPosition(stamp, positionMs)
+                            ? 30 : 80;
                 }
                 // a very long single-line field is a description /
                 // promo blurb, not a lyric line (cleanLyric caps
@@ -867,10 +881,11 @@ public final class MusicState {
         private String lyric, source = "";
         private int emptyUpdates;
         private String status = "暂无歌词（尚未收到）";
-        // v2.33 stale-line guard
+        // v2.33 stale-line guard; v2.34: stale alone never
+        // clears (see update)
         private long lyricSincePos = -1, lyricSinceWall = -1;
         private long lastPos = -1;
-        private String bannedText;
+        private boolean staleNotified;
         private String event;
 
         /** Feed one parse result; returns the line to display. */
@@ -886,11 +901,15 @@ public final class MusicState {
          *    came from the title field (the changing current
          *    line): source flip-flopping in the log meant the
          *    static deep-scan line kept winning the gaps.
-         *  - Stale detection: the same line while playing and
-         *    the position advances >15s past where it appeared
-         *    is cleared and banned (same text re-fed by the
-         *    deep scan must not pin itself again) until the
-         *    text changes, the song changes, or a seek back. */
+         *  - Stale handling (v2.34, user log): the deep-scan
+         *    stamped line was the ONLY source; v2.33 cleared
+         *    it as stale and banned re-feeds, leaving 暂无歌词
+         *    in a loop. Now a stale line is only replaced
+         *    when a different candidate actually arrives (or
+         *    the song/app changes) — with no replacement it
+         *    stays on screen: showing the deep-scan line
+         *    beats no lyric, and the same text being re-fed
+         *    means it IS the current line. */
         public String update(String pkg, String title,
                              String artist, String candidate,
                              String candidateSource,
@@ -913,7 +932,7 @@ public final class MusicState {
             if (songChanged) {
                 lyric = null; source = ""; emptyUpdates = 0;
                 lyricSincePos = lyricSinceWall = -1;
-                bannedText = null;
+                staleNotified = false;
             }
             if (!p.isEmpty()) this.pkg = p;
             // only learn title/artist from updates that carry a
@@ -922,23 +941,18 @@ public final class MusicState {
                     || this.title.isEmpty() || ti.equals(this.title)))
                 this.title = ti;
             if (!ar.isEmpty()) this.artist = ar;
-            // seek back / replay: the line may legitimately
-            // come round again
+            // seek back / replay: re-arm the stale clock
             if (positionMs >= 0 && lastPos >= 0
                     && positionMs < lastPos - 3000) {
-                bannedText = null;
+                staleNotified = false;
                 if (lyric != null) lyricSincePos = positionMs;
             }
             boolean suppressed = false;
-            if (cand != null && cand.equals(bannedText)) {
-                cand = null; // stale line re-fed: stay cleared
-                suppressed = true;
-                status = "僵死歌词已清除，等待新句";
-            }
             if (cand != null && lyric != null
                     && !cand.equals(lyric)
                     && candSrc.contains("深挖")
                     && source.contains("标题字段")
+                    && !staleNotified
                     && !isStale(positionMs, playing, nowMs)) {
                 // deep-scan static line must not cover the
                 // title-field current line
@@ -952,6 +966,7 @@ public final class MusicState {
                 if (!cand.equals(lyric)) {
                     lyricSincePos = positionMs;
                     lyricSinceWall = nowMs;
+                    staleNotified = false;
                 } else if (lyricSincePos < 0) {
                     lyricSincePos = positionMs;
                     lyricSinceWall = nowMs;
@@ -972,11 +987,18 @@ public final class MusicState {
             }
             if (lyric != null
                     && isStale(positionMs, playing, nowMs)) {
-                bannedText = lyric;
-                lyric = null; source = "";
-                lyricSincePos = lyricSinceWall = -1;
-                event = "歌词僵死清除（同句播放超15秒未变）";
-                status = "僵死歌词已清除，等待新句";
+                // v2.34: no replacement candidate arrived, so
+                // keep showing this line (only source) and
+                // re-arm; a different candidate or a song
+                // change is what replaces/clears it.
+                if (!staleNotified) {
+                    staleNotified = true;
+                    event = "歌词同句久未更新但无替代，保留显示";
+                }
+                status = "有歌词 · 来源 " + source
+                        + "（同句久未更新，无替代保留）";
+                lyricSincePos = positionMs;
+                lyricSinceWall = nowMs;
             }
             if (positionMs >= 0) lastPos = positionMs;
             return lyric;
@@ -996,7 +1018,7 @@ public final class MusicState {
         public String source() { return source; }
         public String status() { return status; }
         public int emptyUpdates() { return emptyUpdates; }
-        /** One-shot diagnostic event (stale clear / deep-scan
+        /** One-shot diagnostic event (stale-kept / deep-scan
          *  blocked); null when nothing happened. No content. */
         public String consumeEvent() {
             String e = event; event = null; return e;

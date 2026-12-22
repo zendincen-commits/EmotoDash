@@ -94,8 +94,8 @@ public final class MusicController {
     private final MusicState.LyricKeeper lyricKeeper =
             new MusicState.LyricKeeper();
     // v2.33: while playing, re-check the lyric every 2s even
-    // when no metadata/state update arrives, so a pinned
-    // static line hits the keeper's stale detection
+    // when no metadata/state update arrives (position-based
+    // LRC line selection stays current)
     private boolean lyricTickScheduled;
     private final Runnable lyricTick = new Runnable() {
         @Override public void run() {
@@ -526,23 +526,23 @@ public final class MusicController {
         }
         if (cand == null && rawMetaLyric != null) {
             if (newLines.length > 0) {
+                // v2.34: nearest line by position; intro / long
+                // gap still shows that line rather than nothing
                 int idx = MusicState.lyricIndexAt(lyricTimes, posMs);
-                if (idx >= 0 && idx < lyricLines.length
-                        && posMs - lyricTimes[idx] <= 15000) {
-                    cand = lyricLines[idx];
-                    src = "元数据歌词字段（LRC按时间）";
-                    candRaw = rawMetaLyric;
-                }
+                if (idx < 0) idx = 0;
+                if (idx >= lyricLines.length)
+                    idx = lyricLines.length - 1;
+                cand = lyricLines[idx];
+                src = "元数据歌词字段（LRC按时间）";
+                candRaw = rawMetaLyric;
             } else {
-                long stamp = MusicState.lyricStampMs(rawMetaLyric);
-                if (stamp < 0 || MusicState.stampNearPosition(
-                        stamp, posMs)) {
-                    cand = MusicState.cleanLyric(rawMetaLyric,
-                            title, artist, album);
-                    if (cand != null) {
-                        src = "元数据歌词字段";
-                        candRaw = rawMetaLyric;
-                    }
+                // v2.34: stamped single line still shows (stamp
+                // stripped by cleanLyric) — only-source fallback
+                cand = MusicState.cleanLyric(rawMetaLyric,
+                        title, artist, album);
+                if (cand != null) {
+                    src = "元数据歌词字段";
+                    candRaw = rawMetaLyric;
                 }
             }
         }
