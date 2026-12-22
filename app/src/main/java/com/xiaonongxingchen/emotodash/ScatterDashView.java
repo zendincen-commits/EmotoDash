@@ -27,7 +27,7 @@ import java.util.Set;
  * the arc's fill/glow height is bound
  * to speed (surges up under acceleration, settles on braking via the
  * shared envelope, low breathing glow when parked). Secondary
- * modules （航向/时间/电量/地址 capsules) only draw in the full
+ * modules （航向/时间/电量 capsules) only draw in the full
  * visibility tier and can be long-press hidden individually; in the
  * minimal tier time + battery fold into the arc module instead.
  * No particle effects in this layout; arc sweep, dynamic number,
@@ -49,8 +49,9 @@ public class ScatterDashView extends View {
     public int batteryPct = -1;
     public boolean charging;
     public String clockText = "--:--", dateText = "", gpsText = "GPS 搜星中";
-    public String addressText = "", weatherText = "", statusText = "";
-    public int recState;
+    // v2.29: no address/weather capsule in this layout any more
+    // (user request); address · weather still shows as the cabin's
+    // bottom line (MapDashView), so the data is not lost.
     public boolean tunnelRings = true;
     public int fxSens = Sensitivity.DEFAULT_FX; // v2.17
     public int moduleMask = DashMath.MODULE_ALL; // v2.24
@@ -88,13 +89,17 @@ public class ScatterDashView extends View {
     private final Path fillPath = new Path();
     private final PathMeasure arcMeasure = new PathMeasure();
     private final float[] posTan = new float[4];
-    private final RectF[] modules = new RectF[6];
+    private final RectF[] modules = new RectF[5];
+    /** v2.29 模块透明度， refreshed from Prefs every frame so a
+     *  Settings change applies on return with no wiring. */
+    private int moduleTransparency =
+            DashMath.MODULE_TRANSPARENCY_DEFAULT;
     private final RectF[] arcItems = new RectF[8];
     private float unit = 2.6f;
     private float arcTop, arcBottom, arcRightBase, arcItemH;
 
     private static final int M_SPEED = 0, M_HEAD = 1, M_TIME = 2,
-            M_BATT = 3, M_ARC = 4, M_ADDR = 5;
+            M_BATT = 3, M_ARC = 4; // v2.29: M_ADDR removed
 
     public ScatterDashView(Context c) {
         super(c);
@@ -119,9 +124,8 @@ public class ScatterDashView extends View {
         maxSpeedKmh = m.maxSpeedKmh; elapsedMs = m.elapsedMs;
         batteryPct = m.batteryPct; charging = m.charging;
         clockText = m.clockText; dateText = m.dateText;
-        gpsText = m.gpsText; addressText = m.addressText;
-        weatherText = m.weatherText; statusText = m.statusText;
-        recState = m.recState; tunnelRings = m.tunnelRings; fxSens = m.fxSens;
+        gpsText = m.gpsText;
+        tunnelRings = m.tunnelRings; fxSens = m.fxSens;
         moduleMask = m.moduleMask;
     }
 
@@ -212,7 +216,7 @@ public class ScatterDashView extends View {
         float s = unit = Math.max(1.6f, h / 360f);
         // v2.13: single-source chrome geometry (DashMath) — control
         // column at the far right edge, arc module left of it with a
-        // clear gap, top band / heading / follow / address all in
+        // clear gap, top band / heading / follow all in
         // their own zones. Full and minimal geometries lerp with
         // chromeT so tier switches still slide smoothly.
         float ctlRight = w - safeR - 8f * density;
@@ -228,7 +232,6 @@ public class ScatterDashView extends View {
         copyRect(modules[M_HEAD], full.r[DashMath.CH_HEADING]);
         copyRect(modules[M_TIME], full.r[DashMath.CH_TIME]);
         copyRect(modules[M_BATT], full.r[DashMath.CH_BATT]);
-        copyRect(modules[M_ADDR], full.r[DashMath.CH_ADDRESS]);
         lerpRect(modules[M_ARC], min.r[DashMath.CH_ARC],
                 full.r[DashMath.CH_ARC], t);
         arcTop = min.arcTop + (full.arcTop - min.arcTop) * t;
@@ -312,8 +315,7 @@ public class ScatterDashView extends View {
         layoutModules(getWidth(), getHeight());
         int[][] map = {{M_HEAD, MapLayoutState.MOD_HEADING},
                 {M_TIME, MapLayoutState.MOD_TIME},
-                {M_BATT, MapLayoutState.MOD_BATTERY},
-                {M_ADDR, MapLayoutState.MOD_ADDRESS}};
+                {M_BATT, MapLayoutState.MOD_BATTERY}};
         float grow = 6f * unit;
         for (int[] pair : map) {
             if (hiddenModules != null && hiddenModules.contains(pair[1]))
@@ -356,11 +358,23 @@ public class ScatterDashView extends View {
         return Ui.withAlpha(color, (int) (base * DashMath.clamp(alpha01, 0f, 1f)));
     }
 
+    /** v2.29 box-background colour: like {@link #a} (entry/exit
+     *  animation alpha) plus the 模块透明度 scaling. Text, icons,
+     *  tray/arc lines and data fills keep using {@link #a} so
+     *  they stay fully opaque at any transparency setting. */
+    private int aBox(int color, float alpha01) {
+        int base = (color >>> 24) & 0xFF;
+        int box = DashMath.moduleBoxAlpha(base, moduleTransparency);
+        return Ui.withAlpha(color,
+                Math.round(box * DashMath.clamp(alpha01, 0f, 1f)));
+    }
+
     @Override
     protected void onDraw(Canvas cv) {
         super.onDraw(cv);
         int w = getWidth(), h = getHeight();
         if (w == 0 || h == 0 || animT <= 0.01f) return;
+        moduleTransparency = Prefs.moduleTransparency(getContext());
         layoutModules(w, h);
         float t = DashMath.clamp(animT, 0f, 1f);
         float e = 1f - (float) Math.pow(1f - t, 3); // easeOutCubic
@@ -372,8 +386,6 @@ public class ScatterDashView extends View {
             if (i == M_TIME && !secondaryShown(MapLayoutState.MOD_TIME))
                 continue;
             if (i == M_BATT && !secondaryShown(MapLayoutState.MOD_BATTERY))
-                continue;
-            if (i == M_ADDR && !secondaryShown(MapLayoutState.MOD_ADDRESS))
                 continue;
             float modAlpha = e;
             if (i != M_SPEED && i != M_ARC) modAlpha = e * chromeT;
@@ -393,15 +405,17 @@ public class ScatterDashView extends View {
     }
 
     /** Transparent glass (v2.7: noticeably see-through over satellite
-     *  imagery; text carries its own shadow for readability). */
+     *  imagery; text carries its own shadow for readability).
+     *  v2.29: fill + edge follow 模块透明度 (aBox); the text drawn
+     *  over it does not. */
     private void glassRect(Canvas cv, RectF r, float radius, float alpha,
                            int acc) {
         float s = unit;
         fill.setStyle(Paint.Style.FILL);
         fill.setShader(null);
-        fill.setColor(a(Ui.day ? 0xB3EDF4F9 : 0x8C0A1424, alpha));
+        fill.setColor(aBox(Ui.day ? 0xB3EDF4F9 : 0x8C0A1424, alpha));
         cv.drawRoundRect(r, radius, radius, fill);
-        stroke.setColor(a(Ui.withAlpha(acc, 0x66), alpha));
+        stroke.setColor(aBox(Ui.withAlpha(acc, 0x66), alpha));
         stroke.setStrokeWidth(Math.max(1f, 1.2f * s));
         cv.drawRoundRect(r, radius, radius, stroke);
     }
@@ -455,7 +469,6 @@ public class ScatterDashView extends View {
             case M_TIME: drawTime(cv, r, alpha); break;
             case M_BATT: drawBattery(cv, r, alpha); break;
             case M_ARC: drawArcModule(cv, alpha); break;
-            case M_ADDR: drawAddress(cv, r, alpha); break;
         }
     }
 
@@ -482,12 +495,12 @@ public class ScatterDashView extends View {
                 cv.drawCircle(cx, cy, rr, stroke);
             }
         }
-        // transparent glass disc
+        // transparent glass disc (v2.29: backing follows 模块透明度)
         fill.setStyle(Paint.Style.FILL);
         fill.setShader(null);
-        fill.setColor(a(Ui.day ? 0xB3EDF4F9 : 0x8C0A1424, alpha));
+        fill.setColor(aBox(Ui.day ? 0xB3EDF4F9 : 0x8C0A1424, alpha));
         cv.drawCircle(cx, r.centerY(), r.width() / 2f, fill);
-        stroke.setColor(a(Ui.withAlpha(acc, 0x66), alpha));
+        stroke.setColor(aBox(Ui.withAlpha(acc, 0x66), alpha));
         stroke.setStrokeWidth(Math.max(1f, 1.2f * s));
         cv.drawCircle(cx, r.centerY(), r.width() / 2f, stroke);
         // v2.14: the moon-style offset crescent circles that used
@@ -533,7 +546,7 @@ public class ScatterDashView extends View {
         // through the transparent disc never fight the digits
         fill.setStyle(Paint.Style.FILL);
         fill.setShader(null);
-        fill.setColor(a(Ui.day ? 0x59EDF4F9 : 0x59040A14, alpha));
+        fill.setColor(aBox(Ui.day ? 0x59EDF4F9 : 0x59040A14, alpha));
         cv.drawCircle(cx, cy + 2f * s, dialR * 0.58f, fill);
         // heading small line above the number — minimal tier only;
         // in full tier the heading capsule already shows it (v2.7
@@ -685,8 +698,9 @@ public class ScatterDashView extends View {
             fill.setStyle(Paint.Style.FILL);
             fill.setShader(null);
             // v2.24 tray style: faint backing only for map
-            // readability, the tray line carries the numbers
-            fill.setColor(a(Ui.day ? 0x99EDF4F9 : 0x730A1424, alpha));
+            // readability, the tray line carries the numbers;
+            // v2.29 backing follows 模块透明度, tray/text do not
+            fill.setColor(aBox(Ui.day ? 0x99EDF4F9 : 0x730A1424, alpha));
             cv.drawRoundRect(r, 12f * s, 12f * s, fill);
             trayLine(cv, r, alpha, acc);
             float cy = r.centerY() - 3f * s;
@@ -758,27 +772,5 @@ public class ScatterDashView extends View {
         fill.setColor(a(gpsReady ? 0xFF22E6A8 : 0xFFFFB020, alpha));
         cv.drawCircle(r.right - 14f * s - gw - 9f * s, r.centerY(),
                 3.6f * s, fill);
-    }
-
-    private void drawAddress(Canvas cv, RectF r, float alpha) {
-        float s = unit;
-        String line;
-        if (statusText != null && !statusText.isEmpty()) line = statusText;
-        else if (!addressText.isEmpty()
-                && weatherText != null && !weatherText.isEmpty())
-            line = addressText + " · " + weatherText;
-        else line = addressText;
-        if (line == null || line.isEmpty()) return;
-        glassRect(cv, r, r.height() / 2f, alpha, accent());
-        fitText(cv, line, r.centerX(), r.centerY() + 5f * s,
-                13f * s, r.width() - 36f * s,
-                a(recState != 0 ? Ui.DANGER : Ui.SUB, alpha),
-                recState != 0, Paint.Align.CENTER);
-        if (recState != 0) {
-            fill.setStyle(Paint.Style.FILL);
-            fill.setShader(null);
-            fill.setColor(a(recState == 1 ? 0xFFFF5252 : 0xFFFFB020, alpha));
-            cv.drawCircle(r.right - 16f * s, r.centerY(), 4.5f * s, fill);
-        }
     }
 }

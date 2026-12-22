@@ -9,6 +9,8 @@ import android.graphics.Path;
 import android.graphics.RectF;
 import android.graphics.Shader;
 import android.graphics.Typeface;
+import android.text.TextPaint;
+import android.text.TextUtils;
 import android.view.MotionEvent;
 import android.view.View;
 
@@ -55,6 +57,8 @@ public class MusicView extends View {
     private int waveColor = MusicState.WAVE_FALLBACK;
 
     private final Paint fill = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final TextPaint ellipPaint =
+            new TextPaint(Paint.ANTI_ALIAS_FLAG);
     private final Paint stroke = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint text = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint artPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -104,8 +108,9 @@ public class MusicView extends View {
                     : Math.max(bt, bigT - dt / 0.32f);
     }
 
-    /** v2.28 mini-panel border (bottom): ocean filled layers /
-     *  single-line hill with off-screen baseline / off. */
+    /** Mini-panel border (bottom): ocean filled bands rolling
+     *  inward / layered filled hill mounds on an off-screen
+     *  baseline (v2.29) / off. */
     void drawBorderFx(Canvas cv, int w, int h, float pad, float s,
                       float alpha) {
         if (borderEffect == MusicFx.FX_OFF) return;
@@ -138,6 +143,25 @@ public class MusicView extends View {
         cv.drawText(str, x, y, text);
         text.setShadowLayer(0f, 0f, 0f, 0);
         return tw;
+    }
+
+    /** v2.29 centred title/artist with a hard width cap:
+     *  over-long names ellipsize at full size instead of
+     *  shrinking and spilling past the panel edges. */
+    private void ellipsizeText(Canvas cv, String str, float x,
+                               float y, float size, float maxW,
+                               int color, boolean bold) {
+        ellipPaint.setTypeface(bold ? Typeface.DEFAULT_BOLD
+                : Typeface.DEFAULT);
+        ellipPaint.setTextAlign(Paint.Align.CENTER);
+        ellipPaint.setTextSize(size);
+        ellipPaint.setColor(color);
+        CharSequence shown = TextUtils.ellipsize(str, ellipPaint,
+                Math.max(0f, maxW), TextUtils.TruncateAt.END);
+        ellipPaint.setShadowLayer(2f * unit, 0f, 1f * unit,
+                0xB3000000);
+        cv.drawText(shown, 0, shown.length(), x, y, ellipPaint);
+        ellipPaint.setShadowLayer(0f, 0f, 0f, 0);
     }
 
     @Override
@@ -242,13 +266,15 @@ public class MusicView extends View {
         stroke.setColor(a(0xFFFFFFFF, 0.35f * alpha));
         cv.drawCircle(cx, artCy, artR, stroke);
         float y = artCy + artR + 28f * s;
-        fitText(cv, title == null || title.isEmpty() ? "未知歌曲" : title,
+        ellipsizeText(cv,
+                title == null || title.isEmpty() ? "未知歌曲" : title,
                 cx, y, 19f * s, w - 2 * pad,
-                a(Ui.TEXT, alpha), true, Paint.Align.CENTER);
+                a(Ui.TEXT, alpha), true);
         y += 22f * s;
-        fitText(cv, artist == null || artist.isEmpty() ? "未知歌手" : artist,
+        ellipsizeText(cv,
+                artist == null || artist.isEmpty() ? "未知歌手" : artist,
                 cx, y, 13f * s, w - 2 * pad,
-                a(Ui.SUB, alpha), false, Paint.Align.CENTER);
+                a(Ui.SUB, alpha), false);
 
         // lyric line (real text only; fade on change)
         y += 24f * s;
@@ -391,16 +417,17 @@ public class MusicView extends View {
         cv.restore();
 
         float y = artTop + side + 30f * s;
-        fitText(cv, title == null || title.isEmpty() ? "未知歌曲" : title,
+        ellipsizeText(cv,
+                title == null || title.isEmpty() ? "未知歌曲" : title,
                 cx, y, 20f * s, w - 2 * pad,
-                a(Ui.TEXT, a01), true, Paint.Align.CENTER);
+                a(Ui.TEXT, a01), true);
         y += 23f * s;
         String sub = (artist == null || artist.isEmpty()
                 ? "未知歌手" : artist)
                 + (lyric != null ? "  ·  " + lyric : "");
-        fitText(cv, sub, cx, y, 13.5f * s, w - 2 * pad,
+        ellipsizeText(cv, sub, cx, y, 13.5f * s, w - 2 * pad,
                 a(lyric != null ? accent : Ui.SUB, a01),
-                lyric != null, Paint.Align.CENTER);
+                lyric != null);
 
         // progress + controls stay at the panel bottom
         float progY = h - 102f * s;

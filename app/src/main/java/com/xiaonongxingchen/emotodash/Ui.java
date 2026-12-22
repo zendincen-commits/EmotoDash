@@ -95,6 +95,24 @@ public final class Ui {
         return d;
     }
 
+    /** v2.29 glass whose fill/edge alpha follows the module
+     *  transparency setting (0 = original solid, 100 = invisible). */
+    public static GradientDrawable glassAlpha(Context c, float radiusDp,
+                                              int transparency) {
+        GradientDrawable d = new GradientDrawable(
+                GradientDrawable.Orientation.TOP_BOTTOM,
+                new int[]{
+                        withAlpha(GLASS_TOP, DashMath.moduleBoxAlpha(
+                                android.graphics.Color.alpha(GLASS_TOP), transparency)),
+                        withAlpha(GLASS_BOTTOM, DashMath.moduleBoxAlpha(
+                                android.graphics.Color.alpha(GLASS_BOTTOM), transparency))});
+        d.setCornerRadius(dp(c, radiusDp));
+        d.setStroke(Math.max(1, dp(c, 1)),
+                withAlpha(GLASS_EDGE, DashMath.moduleBoxAlpha(
+                        android.graphics.Color.alpha(GLASS_EDGE), transparency)));
+        return d;
+    }
+
     public static GradientDrawable glassAccent(Context c, float radiusDp, int accent) {
         GradientDrawable d = new GradientDrawable(
                 GradientDrawable.Orientation.TOP_BOTTOM,

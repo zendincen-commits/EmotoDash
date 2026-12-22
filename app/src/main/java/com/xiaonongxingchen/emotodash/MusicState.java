@@ -142,53 +142,111 @@ public final class MusicState {
     private static String pad(long v) { return v < 10 ? "0" + v : "" + v; }
 
     // ---------- lyric extraction (real text only) ----------
-    /** v2.25: true for texts that can never be a lyric line —
-     *  pure-digit / long numeric IDs (the v2.24 deep scan showed
-     *  a 19-digit media id as "lyrics"), hex/UUID ids, URLs,
-     *  package-name-shaped strings, bare timestamps, and any
-     *  text with no letters at all (CJK counts as letters). */
-    public static boolean isNonLyricText(String s) {
-        if (s == null) return true;
+    // v2.29 reject-reason categories for the diagnostic log:
+    // counts + field names only, never candidate content.
+    public static final String REJECT_EMPTY = "空",
+            REJECT_SHORT = "太短", REJECT_ID = "数字ID",
+            REJECT_NO_LETTER = "无字母", REJECT_URL_PKG = "URL/包名",
+            REJECT_ECHO = "回声", REJECT_COMBO = "组合元数据",
+            REJECT_BANNER = "横幅/时间";
+
+    /** v2.25/v2.29: why a text can never be a lyric line, or
+     *  null when it could be one — pure-digit / long numeric
+     *  IDs (the v2.24 deep scan showed a 19-digit media id as
+     *  "lyrics"), hex/UUID ids, URLs, package-name-shaped
+     *  strings, bare timestamps, and any text with no letters
+     *  at all (CJK counts as letters). v2.29: a long spaceless
+     *  token is only ID-like when it carries digits, an
+     *  underscore or mixed case — a plain long English word
+     *  ("unforgettable…") is no longer rejected outright. */
+    static String nonLyricReason(String s) {
+        if (s == null || s.trim().isEmpty()) return REJECT_EMPTY;
         String t = s.trim();
-        if (t.length() < 2) return true;
-        if (t.contains("://") || t.startsWith("www.")) return true;
+        if (t.length() < 2) return REJECT_SHORT;
+        if (t.contains("://") || t.startsWith("www."))
+            return REJECT_URL_PKG;
         if (t.matches("^[A-Za-z][A-Za-z0-9_]*(\\.[A-Za-z][A-Za-z0-9_]*)+$"))
-            return true; // package-name shaped
-        if (t.matches("^\\d{1,2}:\\d{2}(:\\d{2})?$")) return true;
+            return REJECT_URL_PKG; // package-name shaped
+        if (t.matches("^\\d{1,2}:\\d{2}(:\\d{2})?$"))
+            return REJECT_BANNER;
         int letters = 0, digits = 0, spaces = 0;
+        boolean lower = false, upper = false;
         for (int i = 0; i < t.length(); i++) {
             char c = t.charAt(i);
-            if (Character.isLetter(c)) letters++;
-            else if (Character.isDigit(c)) digits++;
+            if (Character.isLetter(c)) {
+                letters++;
+                if (c >= 'a' && c <= 'z') lower = true;
+                if (c >= 'A' && c <= 'Z') upper = true;
+            } else if (Character.isDigit(c)) digits++;
             else if (Character.isWhitespace(c)) spaces++;
         }
-        if (letters == 0) return true;          // digits/punct only
-        if (digits >= 6 && digits > letters * 2) return true;
+        if (letters == 0)
+            return digits > 0 ? REJECT_ID : REJECT_NO_LETTER;
+        if (digits >= 6 && digits > letters * 2) return REJECT_ID;
         // long spaceless id-ish token (hex / base-ish / media id)
         if (spaces == 0 && t.length() >= 14
-                && t.matches("^[A-Za-z0-9_\\-]+$")) return true;
-        return false;
+                && t.matches("^[A-Za-z0-9_\\-]+$")
+                && (digits > 0 || t.indexOf('_') >= 0
+                        || (lower && upper)))
+            return REJECT_ID;
+        return null;
     }
 
-    /** v2.25 candidate score: real lyric sentences (CJK or spaced
-     *  words, punctuation, sane length) beat metadata fragments.
-     *  -1 = rejected outright. */
+    public static boolean isNonLyricText(String s) {
+        return nonLyricReason(s) != null;
+    }
+
+    /** Banner / app-name texts that are never a lyric line. */
+    static boolean isBannerText(String t) {
+        if (t == null) return true;
+        String s = t.trim();
+        if (s.contains("正在播放") || s.contains("正在为您播放"))
+            return true;
+        switch (s) {
+            case "汽水音乐": case "网易云音乐": case "QQ音乐":
+            case "酷狗音乐": case "酷我音乐": case "小米音乐":
+            case "Spotify": case "音乐":
+                return true;
+            default:
+                return s.matches("^\\d{1,2}:\\d{2}(:\\d{2})?$");
+        }
+    }
+
+    /** v2.25/v2.29 candidate score: real lyric sentences (CJK
+     *  or spaced words, punctuation, sane length) beat metadata
+     *  fragments. -1 = rejected outright. v2.29 rebalance: CJK
+     *  used to score 4/char ON TOP of the letter count, so a
+     *  12-char Chinese fragment (~72) outscored a full English
+     *  lyric sentence (~57) and English lines lost the deep-scan
+     *  contest; now a Chinese sentence and an English sentence
+     *  of comparable length score comparably, and spaced-word
+     *  structure (words/spaces) counts for English. */
     public static int lyricScore(String s) {
         if (isNonLyricText(s)) return -1;
         String t = s.trim();
-        int score = 0, cjk = 0, letters = 0, digits = 0, spaces = 0;
+        int cjk = 0, letters = 0, digits = 0, spaces = 0;
+        int punct = 0, words = 0;
+        boolean inWord = false;
         for (int i = 0; i < t.length(); i++) {
             char c = t.charAt(i);
-            if (c >= 0x4E00 && c <= 0x9FFF) { cjk++; letters++; }
-            else if (Character.isLetter(c)) letters++;
-            else if (Character.isDigit(c)) digits++;
-            else if (Character.isWhitespace(c)) spaces++;
-            else if ("，。！？、；：,.!?;:'\"".indexOf(c) >= 0) score += 6;
+            if (c >= 0x4E00 && c <= 0x9FFF) {
+                cjk++; letters++; inWord = false;
+            } else if (Character.isLetter(c)) {
+                letters++;
+                if (!inWord) { words++; inWord = true; }
+            } else if (Character.isDigit(c)) { digits++; inWord = false; }
+            else if (Character.isWhitespace(c)) { spaces++; inWord = false; }
+            else {
+                if ("，。！？、；：,.!?;:'\"’".indexOf(c) >= 0) punct++;
+                if (c != '\'' && c != '’') inWord = false;
+            }
         }
-        score += Math.min(cjk, 20) * 4;
-        score += Math.min(spaces, 8) * 5;
-        score += Math.min(letters, 40);
-        if (t.length() >= 4 && t.length() <= 48) score += 12;
+        int score = Math.min(letters, 36)
+                + Math.min(cjk, 18) * 2
+                + Math.min(spaces, 10) * 2
+                + Math.min(words, 8)
+                + Math.min(punct, 4) * 4;
+        if (t.length() >= 4 && t.length() <= 60) score += 12;
         if (t.length() > 60) score -= 15;
         score -= digits * 3;
         return score;
@@ -221,12 +279,23 @@ public final class MusicState {
         String fromMeta = cleanLyric(metadataLyric, songTitle,
                 artist, album);
         if (fromMeta != null) return fromMeta;
+        // v2.29: scored, not first-wins — a metadata fragment in
+        // the notification text must not beat a real (e.g.
+        // English) lyric sentence riding the title/sub-text.
+        // Small priority bonus keeps text > sub-text > title on
+        // near-ties, as before.
         String[] candidates = {notiText, notiSubText, notiTitle};
-        for (String c : candidates) {
-            String v = cleanLyric(c, songTitle, artist, album);
-            if (v != null) return v;
+        int[] bonus = {6, 3, 0};
+        String best = null;
+        int bestScore = -1;
+        for (int i = 0; i < candidates.length; i++) {
+            String v = cleanLyric(candidates[i], songTitle,
+                    artist, album);
+            if (v == null) continue;
+            int sc = lyricScore(v) + bonus[i];
+            if (sc > bestScore) { bestScore = sc; best = v; }
         }
-        return null;
+        return best;
     }
 
     /** Display name for the playing app: known packages map to
@@ -269,6 +338,11 @@ public final class MusicState {
             String v = cleanLyric(c, songTitle, artist, album);
             if (v == null) continue;
             int sc = lyricScore(v);
+            // a very long single-line field is a description /
+            // promo blurb, not a lyric line (cleanLyric caps the
+            // line at 60, hiding the length from lyricScore)
+            if (c != null && c.trim().length() > 80
+                    && c.indexOf('\n') < 0) sc -= 20;
             if (sc > bestScore) { bestScore = sc; best = v; }
         }
         return best;
@@ -288,11 +362,26 @@ public final class MusicState {
         return sb.toString();
     }
 
-    /** True when candidate merely echoes one of the given names:
-     *  equal after normalising, contained in a "song — artist"
-     *  combo, or a combo containing the name. Short names (<2
-     *  normalised chars) only match exactly, so a lyric line that
-     *  happens to contain a one-letter artist is not rejected. */
+    /** Title with version suffixes removed: "Song（降调版）" ->
+     *  "Song", "Song (Live)" -> "Song". Used so the bare song
+     *  name still counts as an echo of the suffixed title,
+     *  while a chorus line that merely shares words with the
+     *  title does not. */
+    static String stripVersionSuffix(String name) {
+        if (name == null) return "";
+        return name.replaceAll(
+                "[（(\\[【][^）)\\]】]*[）)\\]】]", " ").trim();
+    }
+
+    /** True when candidate merely echoes one of the given names.
+     *  v2.29: containment only rejects when NEAR-equal (<=1
+     *  normalised char of difference) — before, ANY candidate
+     *  contained in a long English title was rejected, so a
+     *  chorus fragment / title-phrase lyric line of an
+     *  English-titled song could never show. Exact match, the
+     *  version-stripped title, and a title+artist concatenation
+     *  (either order) still reject, so the song name itself
+     *  never poses as a lyric. */
     static boolean isEcho(String candidate, String... names) {
         String nc = normEcho(candidate);
         if (nc.isEmpty()) return true;
@@ -301,12 +390,38 @@ public final class MusicState {
             String nn = normEcho(name);
             if (nn.isEmpty()) continue;
             if (nc.equals(nn)) return true;
-            // v2.23: only near-echo containment rejects — a real
-            // lyric line that merely mentions the song/artist
-            // inside a longer sentence must survive
-            if (nn.length() >= 2 && nc.contains(nn)
-                    && nc.length() <= nn.length() + 2) return true;
-            if (nc.length() >= 2 && nn.contains(nc)) return true;
+            String ns = normEcho(stripVersionSuffix(name));
+            if (!ns.isEmpty() && nc.equals(ns)) return true;
+            if (nn.length() >= 3 && nc.contains(nn)
+                    && nc.length() <= nn.length() + 1) return true;
+            if (nc.length() >= 3 && nn.contains(nc)
+                    && nn.length() <= nc.length() + 1) return true;
+            if (ns.length() >= 3 && nc.contains(ns)
+                    && nc.length() <= ns.length() + 1) return true;
+        }
+        // "SongArtist" / "ArtistSong" with no separator is still
+        // metadata, not a lyric
+        for (int i = 0; i < names.length; i++) {
+            for (int j = 0; j < names.length; j++) {
+                if (i == j || names[i] == null || names[j] == null)
+                    continue;
+                String a = normEcho(stripVersionSuffix(names[i]));
+                String b = normEcho(names[j]);
+                if (a.length() >= 2 && b.length() >= 2
+                        && nc.equals(a + b)) return true;
+            }
+        }
+        return false;
+    }
+
+    /** Sentence-like fragment: spaced words with lowercase —
+     *  an English lyric half ("I don't wanna"), as opposed to
+     *  a song/artist name in a "Song — Artist" combo. */
+    static boolean isSentenceFragment(String s) {
+        if (s == null || s.indexOf(' ') < 0) return false;
+        for (int i = 0; i < s.length(); i++) {
+            char c = s.charAt(i);
+            if (c >= 'a' && c <= 'z') return true;
         }
         return false;
     }
@@ -369,9 +484,26 @@ public final class MusicState {
         String[] combo = null;
         String[] comboSrc = {displaySubtitle, notiTitle, notiText,
                 plainArtist, albumArtist};
-        for (String src : comboSrc) {
-            combo = splitCombo(src);
-            if (combo != null) break;
+        for (int i = 0; i < comboSrc.length; i++) {
+            combo = splitCombo(comboSrc[i]);
+            if (combo == null) continue;
+            // v2.29: an English lyric line with " - " in the
+            // notification title/text ("I don't wanna - see u
+            // anymore") is not a "Song — Artist" combo when
+            // neither half echoes the known title/artist and
+            // both halves read as sentence fragments; it stays
+            // available as a lyric candidate below instead of
+            // hijacking the song title.
+            if ((i == 1 || i == 2)
+                    && (titleField != null || plainArtist != null)
+                    && isSentenceFragment(combo[0])
+                    && isSentenceFragment(combo[1])
+                    && !isEcho(combo[0], titleField, plainArtist)
+                    && !isEcho(combo[1], titleField, plainArtist)) {
+                combo = null;
+                continue;
+            }
+            break;
         }
         String lyricCand = null;
         String title, singer;
@@ -414,9 +546,19 @@ public final class MusicState {
         // v2.23 extra lyric candidates from unused fields
         if (lyricCand == null) {
             String[] fields = {displaySubtitle, notiTitle, notiText};
-            for (String f : fields) {
+            for (int fi = 0; fi < fields.length; fi++) {
+                String f = fields[fi];
                 if (f == null || f.trim().length() < 2) continue;
-                if (splitCombo(f) != null) continue;
+                String[] fc = splitCombo(f);
+                if (fc != null) {
+                    // combo metadata blocks the field, except a
+                    // dash-bearing lyric line in the notification
+                    // fields whose halves echo neither name
+                    boolean dashLyric = fi > 0
+                            && !isEcho(fc[0], title, singer)
+                            && !isEcho(fc[1], title, singer);
+                    if (!dashLyric) continue;
+                }
                 if (isEcho(f, title, singer)) continue;
                 // a field serving as the singer fallback is the
                 // artist, not a lyric — unless a real artist
@@ -490,6 +632,82 @@ public final class MusicState {
                 && !(dpPx > 0 && dyPx >= 90f * dpPx);
     }
 
+    // ---------- v2.29 分频跳 band gains (state-driven) ----------
+    /** Spectrum-style bands across any wave strip: each of the
+     *  BAND_COUNT segments oscillates at its OWN frequency,
+     *  phase and amplitude (low bands slow+big, high bands
+     *  fast+small, order shuffled so neighbours always differ),
+     *  so the wave never jumps as one piece — segments rise and
+     *  fall independently like frequency bands. Pure function
+     *  of (x, t, amp); playback-state animation, no audio. */
+    public static final int BAND_COUNT = 8;
+    // {freqHz, phaseRad, ampScale} per band
+    private static final float[][] BAND_PARAMS = {
+            {0.9f, 0.0f, 1.00f}, {2.6f, 1.7f, 0.72f},
+            {1.5f, 3.9f, 0.90f}, {3.4f, 0.8f, 0.60f},
+            {1.1f, 2.6f, 0.95f}, {2.9f, 5.1f, 0.66f},
+            {1.8f, 4.4f, 0.82f}, {3.9f, 2.2f, 0.52f}};
+
+    /** {freqHz, phaseRad, ampScale} of one band (index wraps). */
+    public static float[] bandParams(int band) {
+        int b = ((band % BAND_COUNT) + BAND_COUNT) % BAND_COUNT;
+        return BAND_PARAMS[b].clone();
+    }
+
+    private static double bandOsc(int band, float tSec) {
+        float[] bp = BAND_PARAMS[((band % BAND_COUNT)
+                + BAND_COUNT) % BAND_COUNT];
+        return bp[2] * (0.72 * Math.sin(
+                        2 * Math.PI * bp[0] * tSec + bp[1])
+                + 0.28 * Math.sin(2 * Math.PI * bp[0] * 1.73f
+                        * tSec + bp[1] * 1.31f + 0.9f));
+    }
+
+    /** Band gain at x01 (0..1 across a strip): ~0.46..1.34
+     *  while playing (amp 1), a calm uniform 0.90 when paused
+     *  (amp 0, every segment rests the same). Cosine-blended
+     *  between band centres so the strip stays smooth. */
+    public static float bandGain(float x01, float tSec, float amp) {
+        return bandGainImpl(x01, tSec, amp, false);
+    }
+
+    /** Cyclic variant for the perimeter: band 7 blends back
+     *  into band 0, so the wrap point is continuous. */
+    public static float bandGainCyclic(float t01, float tSec,
+                                       float amp) {
+        return bandGainImpl(t01, tSec, amp, true);
+    }
+
+    private static float bandGainImpl(float x01, float tSec,
+                                      float amp, boolean wrap) {
+        float a01 = Math.max(0f, Math.min(1f, amp));
+        double osc;
+        if (wrap) {
+            double x = x01 - Math.floor(x01);
+            double u = x * BAND_COUNT - 0.5;
+            int i = (int) Math.floor(u);
+            double frac = u - i;
+            double w = 0.5 - 0.5 * Math.cos(Math.PI * frac);
+            osc = bandOsc(i, tSec) * (1 - w)
+                    + bandOsc(i + 1, tSec) * w;
+        } else {
+            float x = x01 < 0f ? 0f : x01 > 1f ? 1f : x01;
+            double u = x * BAND_COUNT - 0.5;
+            if (u <= 0) {
+                osc = bandOsc(0, tSec);
+            } else if (u >= BAND_COUNT - 1) {
+                osc = bandOsc(BAND_COUNT - 1, tSec);
+            } else {
+                int i = (int) Math.floor(u);
+                double frac = u - i;
+                double w = 0.5 - 0.5 * Math.cos(Math.PI * frac);
+                osc = bandOsc(i, tSec) * (1 - w)
+                        + bandOsc(i + 1, tSec) * w;
+            }
+        }
+        return (float) (0.90 + 0.44 * a01 * osc);
+    }
+
     // ---------- v2.14 waveform envelope (state-driven, not audio) --
     /** Wave amplitude envelope: rises smoothly while playing,
      *  decays to a calm flat line when paused. This is a playback
@@ -523,7 +741,9 @@ public final class MusicState {
                 + 0.30 * Math.sin(tSec * 5.1 + i * 0.55)
                 + 0.22 * Math.sin(tSec * 8.7 - i * 0.31)
                 + 0.14 * Math.sin(tSec * 13.3 + i * 1.13);
-        float h = (float) v * profile * amp;
+        // v2.29 分频跳： each bar rides its band's own rhythm
+        float h = (float) v * profile * amp
+                * bandGain(x, tSec, amp);
         return h < 0.04f ? 0.04f : h > 1f ? 1f : h;
     }
 
@@ -608,7 +828,7 @@ public final class MusicState {
             if (t.length() < 2) continue;
             if (isNonLyricText(t)) continue;
             if (isEcho(t, title, artist)) continue;
-            if (t.contains("正在播放")) continue;
+            if (isBannerText(t)) continue;
             out.add(t.length() > 80 ? t.substring(0, 80) : t);
             if (out.size() >= 400) break;
         }
@@ -647,7 +867,7 @@ public final class MusicState {
             if (text.length() < 2) continue;
             if (isNonLyricText(text)) continue;
             if (isEcho(text, title, artist)) continue;
-            if (text.contains("正在播放")) continue;
+            if (isBannerText(text)) continue;
             out.add(ms);
             if (out.size() >= 400) break;
         }
@@ -669,10 +889,33 @@ public final class MusicState {
         return idx;
     }
 
-    /** Clean one candidate: first non-empty line, trimmed, length
-     *  capped; rejects title/artist/album echoes (equal, combo,
-     *  or contained — v2.15) and obvious non-lyrics (app names,
-     *  "正在播放" banners, bare timestamps). */
+    /** Why one already-trimmed line is rejected, or null when
+     *  it is a usable lyric line. Categories are the REJECT_*
+     *  constants (diagnostic counts only, no content logged). */
+    static String lineRejectReason(String line, String songTitle,
+                                   String artist, String album) {
+        String r = nonLyricReason(line); // v2.25 ID/URL guard
+        if (r != null) return r;
+        // a "Song — Artist" combo line is metadata, not a lyric
+        // (checked before echo so diagnostics classify it as
+        // combo, not plain echo)
+        String[] combo = splitCombo(line);
+        if (combo != null && (isEcho(combo[0], songTitle, artist)
+                || isEcho(combo[1], songTitle, artist)))
+            return REJECT_COMBO;
+        if (isEcho(line, songTitle, artist, album))
+            return REJECT_ECHO;
+        if (isBannerText(line)) return REJECT_BANNER;
+        return null;
+    }
+
+    /** Clean one candidate: first USABLE line (v2.29: echo / ID /
+     *  banner lines are skipped instead of rejecting the whole
+     *  multi-line field — a big-text field holding
+     *  "Song（降调版）\\n<lyric line>" used to lose the lyric),
+     *  trimmed, length capped; rejects title/artist/album
+     *  echoes and obvious non-lyrics (app names, "正在播放"
+     *  banners, bare timestamps). Never fabricates. */
     public static String cleanLyric(String raw, String songTitle,
                                     String artist) {
         return cleanLyric(raw, songTitle, artist, null);
@@ -680,33 +923,115 @@ public final class MusicState {
 
     public static String cleanLyric(String raw, String songTitle,
                                     String artist, String album) {
-        if (raw == null) return null;
-        String line = null;
+        return firstLyricLine(raw, songTitle, artist, album, null);
+    }
+
+    /** Shared scan behind cleanLyric / lyricRejectReason.
+     *  reasonOut (nullable) receives the first reject category
+     *  seen when no usable line exists. */
+    private static String firstLyricLine(String raw,
+            String songTitle, String artist, String album,
+            StringBuilder reasonOut) {
+        if (raw == null) {
+            if (reasonOut != null) reasonOut.append(REJECT_EMPTY);
+            return null;
+        }
+        String firstReason = null;
         for (String part : raw.split("\\r?\\n")) {
             String t = part.trim();
             if (t.isEmpty()) continue;
             // skip LRC header tags ([ti:..] [ar:..] [offset:..])
             if (t.matches("^\\[(ti|ar|al|by|offset|length):.*\\]$"))
                 continue;
-            line = t;
-            break;
+            // strip leading [mm:ss.xx] LRC timestamps if present
+            t = t.replaceFirst(
+                    "^(\\[\\d{1,2}:\\d{2}(\\.\\d{1,3})?\\]\\s*)+", "");
+            if (t.length() < 2) {
+                if (firstReason == null) firstReason = REJECT_SHORT;
+                continue;
+            }
+            String r = lineRejectReason(t, songTitle, artist, album);
+            if (r != null) {
+                if (firstReason == null) firstReason = r;
+                continue;
+            }
+            return t.length() > 60 ? t.substring(0, 60) : t;
         }
-        if (line == null || line.length() < 2) return null;
-        // strip a leading [mm:ss.xx] LRC timestamp if present
-        line = line.replaceFirst("^\\[\\d{1,2}:\\d{2}(\\.\\d{1,3})?\\]\\s*", "");
-        if (line.length() < 2) return null;
-        if (isNonLyricText(line)) return null; // v2.25 ID/URL guard
-        if (isEcho(line, songTitle, artist, album)) return null;
-        // a "Song — Artist" combo line is metadata, not a lyric
-        String[] combo = splitCombo(line);
-        if (combo != null && (isEcho(combo[0], songTitle, artist)
-                || isEcho(combo[1], songTitle, artist)))
-            return null;
-        if (line.contains("正在播放") || line.contains("正在为您播放")
-                || line.matches("^\\d{1,2}:\\d{2}(:\\d{2})?$"))
-            return null;
-        if (line.length() > 60) line = line.substring(0, 60);
-        return line;
+        if (reasonOut != null)
+            reasonOut.append(firstReason != null
+                    ? firstReason : REJECT_EMPTY);
+        return null;
+    }
+
+    /** v2.29 diagnostic: reject category for a candidate, or
+     *  null when cleanLyric would accept it. Category only —
+     *  callers log counts, never the candidate text. */
+    public static String lyricRejectReason(String candidate,
+            String songTitle, String artist, String album) {
+        StringBuilder reason = new StringBuilder();
+        String v = firstLyricLine(candidate, songTitle, artist,
+                album, reason);
+        return v != null ? null : reason.toString();
+    }
+
+    /** v2.29 diagnostic summary over a candidate set: field
+     *  NAMES (as supplied, never values), candidate/usable
+     *  counts, best score and reject-category counts, e.g.
+     *  "字段[android.media.metadata.TITLE …] 候选12 可用1
+     *  最高分59 被拒：回声4 数字ID2 太短1". No lyric content. */
+    public static String lyricDiagSummary(
+            java.util.List<String> fieldNames,
+            java.util.List<String> candidates, String songTitle,
+            String artist, String album) {
+        String[] cats = {REJECT_ECHO, REJECT_ID, REJECT_SHORT,
+                REJECT_NO_LETTER, REJECT_URL_PKG, REJECT_COMBO,
+                REJECT_BANNER, REJECT_EMPTY};
+        int[] counts = new int[cats.length];
+        int total = 0, usable = 0, best = -1;
+        if (candidates != null) {
+            for (String c : candidates) {
+                if (c == null || c.trim().isEmpty()) continue;
+                total++;
+                String r = lyricRejectReason(c, songTitle,
+                        artist, album);
+                if (r == null) {
+                    usable++;
+                    String v = cleanLyric(c, songTitle, artist,
+                            album);
+                    if (v != null) best = Math.max(best,
+                            lyricScore(v));
+                } else {
+                    for (int i = 0; i < cats.length; i++)
+                        if (cats[i].equals(r)) { counts[i]++; break; }
+                }
+            }
+        }
+        StringBuilder sb = new StringBuilder();
+        if (fieldNames != null && !fieldNames.isEmpty()) {
+            sb.append("字段[");
+            int len = 0;
+            for (String f : fieldNames) {
+                if (f == null) continue;
+                if (len > 0) sb.append(' ');
+                sb.append(f);
+                len += f.length() + 1;
+                if (len > 260) { sb.append(" …"); break; }
+            }
+            sb.append("] ");
+        }
+        sb.append("候选").append(total)
+                .append(" 可用").append(usable)
+                .append(" 最高分").append(best)
+                .append(" 被拒：");
+        boolean any = false;
+        for (int i = 0; i < cats.length; i++) {
+            if (counts[i] == 0) continue;
+            if (any) sb.append(' ');
+            sb.append(cats[i]).append(counts[i]);
+            any = true;
+        }
+        if (!any) sb.append("无");
+        return sb.toString();
     }
 
     // ---------- v2.15 glowing wave line (state-driven) ----------
@@ -727,12 +1052,15 @@ public final class MusicState {
         if (amp <= 0f) return 0f;
         float x = x01 < 0f ? 0f : x01 > 1f ? 1f : x01;
         double taper = Math.pow(Math.sin(Math.PI * x), 0.65);
-        double beat = 0.38 + 0.62 * waveBeat(tSec);
+        // v2.29: gentler global beat — the per-band gains below
+        // carry the rhythm so segments don't jump together
+        double beat = 0.55 + 0.45 * waveBeat(tSec);
         double v = 0.55 * Math.sin(x * 9.4 - tSec * 4.6)
                 + 0.30 * Math.sin(x * 17.3 + tSec * 7.1)
                 + 0.18 * Math.sin(x * 29.0 - tSec * 11.3)
                 + 0.22 * Math.sin(x * 4.2 - tSec * 2.3);
-        double o = v * taper * beat * amp;
+        double o = v * taper * beat * amp
+                * bandGain(x, tSec, amp); // v2.29 分频跳
         return (float) (o < -1 ? -1 : o > 1 ? 1 : o);
     }
 
@@ -747,12 +1075,14 @@ public final class MusicState {
                                             float amp) {
         if (amp <= 0f) return 0f;
         double t = t01 - Math.floor(t01);
-        double beat = 0.38 + 0.62 * waveBeat(tSec);
+        double beat = 0.55 + 0.45 * waveBeat(tSec);
         double v = 0.52 * Math.sin(2 * Math.PI * (9 * t) - tSec * 4.6)
                 + 0.28 * Math.sin(2 * Math.PI * (17 * t) + tSec * 7.1)
                 + 0.16 * Math.sin(2 * Math.PI * (29 * t) - tSec * 11.3)
                 + 0.20 * Math.sin(2 * Math.PI * (4 * t) - tSec * 2.3);
-        double o = v * beat * amp;
+        // v2.29 分频跳 around the perimeter (cyclic bands)
+        double o = v * beat * amp
+                * bandGainCyclic((float) t, tSec, amp);
         return (float) (o < -1 ? -1 : o > 1 ? 1 : o);
     }
 
@@ -933,9 +1263,41 @@ public final class MusicState {
     /** v2.28 edge-border insets (view units s): HILL baseline
      *  sits just OUTSIDE the screen edge (negative inset — user:
      *  边界正好在屏幕外）, only the crests探进屏内； OCEAN
-     *  outermost crest starts just inside, layers stack inward. */
+     *  outermost crest starts just inside, layers stack inward.
+     *  v2.29: the hill border is no longer a single line — it
+     *  uses the SAME layered filled mounds as the hill progress
+     *  bar (hillLayerParams), all sharing the off-screen
+     *  baseline: tallest/faintest behind, shorter/stronger in
+     *  front. Ocean stays distinct: filled bands inset from
+     *  the edge, crests rolling inward, paler inward. */
     public static final float HILL_EDGE_INSET_S = -14f;
     public static final float OCEAN_EDGE_INSET_S = 10f;
+
+    /** v2.29 layered hill mounds, shared by progress + border. */
+    public static final int HILL_LAYERS = 4;
+
+    /** Layer parameters {heightScale, fillAlphaFar,
+     *  fillAlphaNear, phaseLagSec}: layer 0 tallest/faintest,
+     *  front layers shorter but stronger, phase-lagged so the
+     *  mounds undulate through each other. Progress uses
+     *  far=unplayed / near=played alpha; the border uses
+     *  hillBorderFillAlpha. */
+    public static float[] hillLayerParams(int layer) {
+        int l = layer < 0 ? 0 : Math.min(layer, HILL_LAYERS - 1);
+        return new float[][]{
+                {1.00f, 0.08f, 0.32f, 0.00f},
+                {0.78f, 0.12f, 0.42f, 0.28f},
+                {0.56f, 0.17f, 0.54f, 0.56f},
+                {0.36f, 0.23f, 0.66f, 0.84f}}[l].clone();
+    }
+
+    /** Border fill alpha per hill layer: stacked same-baseline
+     *  mounds accumulate toward the edge, front layer strongest
+     *  (unlike ocean, whose bands fade inward). */
+    public static float hillBorderFillAlpha(int layer) {
+        int l = layer < 0 ? 0 : Math.min(layer, HILL_LAYERS - 1);
+        return new float[]{0.18f, 0.22f, 0.27f, 0.33f}[l];
+    }
 
     /**
      * Hill height 0..1 at x01 along the progress bar (video
@@ -973,7 +1335,9 @@ public final class MusicState {
                         2 * Math.PI * 17 * x - tSec * 3.6));
         // no playhead linkage: frac deliberately unused (f kept
         // for API compatibility with the border variant)
-        double v = h * a * beat * (0.70 + 0.13 * sens);
+        // v2.29 分频跳： progress hills rise/fall per band
+        double v = h * a * beat * (0.70 + 0.13 * sens)
+                * bandGain(x, tSec, a01);
         // soft cap: crests round off well below the top instead
         // of clipping flat against it
         v = 0.88 * (1.0 - Math.exp(-v / 0.88));
@@ -988,14 +1352,43 @@ public final class MusicState {
     public static float perimeterHillHeight(float t01, float tSec,
                                             float amp) {
         double t = t01 - Math.floor(t01);
-        double a = 0.18 + 0.82 * Math.max(0f, Math.min(1f, amp));
+        float amp01 = Math.max(0f, Math.min(1f, amp));
+        double a = 0.18 + 0.82 * amp01;
         double beat = 0.75 + 0.25 * waveBeat(tSec);
         double h = 0.62 * Math.pow(0.5 + 0.5 * Math.sin(
                         2 * Math.PI * (11 * t) - tSec * 1.1), 2.2)
                 + 0.38 * Math.pow(0.5 + 0.5 * Math.sin(
                         2 * Math.PI * (19 * t) + tSec * 1.7 + 1.3), 2.6);
-        double v = h * a * beat;
+        // v2.29 分频跳 around the border (cyclic bands)
+        double v = h * a * beat
+                * bandGainCyclic((float) t, tSec, amp01);
         return (float) (v < 0 ? 0 : v > 1 ? 1 : v);
+    }
+
+    // ---------- v2.29 full music page title layout ----------
+    /** Geometry of the full music page left column, shared by
+     *  MusicFullView and the desktop tests: {pad, leftW, artCx,
+     *  rx, titleMaxW} in px for view width w and unit s.
+     *  titleMaxW caps the centred title/artist width so a long
+     *  song name ellipsizes instead of running under the
+     *  volume- button, whose left edge sits at rx (v2.28
+     *  screenshot: "I don't wanna see u anymore（降调版）"
+     *  covered the − button). Left side keeps a 24s margin
+     *  clear of the edge waves; right side keeps 10s clear of
+     *  the volume button. */
+    public static float[] fullMusicLayout(float w, float s) {
+        float pad = 50f * s;
+        float leftW = w * 0.42f;
+        float artCx = pad + leftW / 2f - 6f * s;
+        float rx = w * 0.46f;
+        float half = Math.min(artCx - 24f * s, rx - 10f * s - artCx);
+        float titleMaxW = Math.max(0f, 2f * half);
+        return new float[]{pad, leftW, artCx, rx, titleMaxW};
+    }
+
+    /** Title/artist max width on the full music page (px). */
+    public static float fullTitleMaxWidth(float w, float s) {
+        return fullMusicLayout(w, s)[4];
     }
 
     // ---------- v2.15 album-art dominant colour ----------

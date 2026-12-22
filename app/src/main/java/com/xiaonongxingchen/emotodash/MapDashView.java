@@ -38,6 +38,9 @@ public class MapDashView extends View {
     public int fxSens = Sensitivity.DEFAULT_FX; // v2.17
     public int moduleMask = DashMath.MODULE_ALL; // v2.24
 
+    /** v2.29 模块透明度， refreshed from Prefs every frame. */
+    private int moduleTransparency =
+            DashMath.MODULE_TRANSPARENCY_DEFAULT;
     private float phase, wavePhase, intensity, brake;
     private float jitterPhase, pulse;
     private long lastNs;
@@ -130,21 +133,32 @@ public class MapDashView extends View {
         return tw;
     }
 
+    /** v2.29 box-background colour: alpha scaled by 模块透明度.
+     *  Text, icons, arc/tray lines and the moon/particle artwork
+     *  never go through this, so they stay fully opaque. */
+    private int boxColor(int color) {
+        return Ui.withAlpha(color, DashMath.moduleBoxAlpha(
+                (color >>> 24) & 0xFF, moduleTransparency));
+    }
+
     @Override
     protected void onDraw(Canvas cv) {
         super.onDraw(cv);
         int w = getWidth(), h = getHeight();
         if (w == 0 || h == 0) return;
+        moduleTransparency = Prefs.moduleTransparency(getContext());
         float s = Math.min(h / 360f, w / 336f);
         float pad = 18f * s;
         float cx = w / 2f;
         int acc = accent();
 
-        // near-opaque cabin backing (v2.5): satellite labels must not
-        // bleed through and fight the readouts
+        // cabin backing: near-opaque in v2.5 so satellite labels
+        // would not bleed through; v2.29 it follows 模块透明度
+        // (default 45 -> alpha 242 * 0.55 = 133), text/artwork
+        // over it unchanged
         fill.setStyle(Paint.Style.FILL);
         fill.setShader(null);
-        fill.setColor(Ui.day ? 0xF2EDF4F9 : 0xF20A1220);
+        fill.setColor(boxColor(Ui.day ? 0xF2EDF4F9 : 0xF20A1220));
         oval.set(0, 0, w, h);
         cv.drawRoundRect(oval, 24f * s, 24f * s, fill);
         float u = h / 360f;
@@ -284,13 +298,15 @@ public class MapDashView extends View {
                 cv.drawCircle(x - crad * 0.3f, y - crad * 0.3f, crad * 0.75f, fill);
             }
             cv.restore();
+            // number-readability scrim = backing, follows 模块透明度
             RadialGradient sc = new RadialGradient(cx, cy, r * 1.1f,
-                    new int[]{0x8C08101E, 0x4D08101E, 0x0008101E},
+                    new int[]{boxColor(0x8C08101E), boxColor(0x4D08101E),
+                            0x0008101E},
                     new float[]{0f, 0.7f, 1f}, Shader.TileMode.CLAMP);
             fill.setShader(sc);
             cv.drawCircle(cx, cy, r * 1.1f, fill);
             fill.setShader(null);
-            fill.setColor(0x4008101E);
+            fill.setColor(boxColor(0x4008101E));
             cv.drawCircle(cx, cy, ringR, fill);
             cv.restore();
             // ring boundary + lean highlight
@@ -318,7 +334,8 @@ public class MapDashView extends View {
         fill.setShader(null);
         fill.setAlpha(255);
         if (style == DashMath.STYLE_SPEED) {
-            fill.setColor(0x8C060503);
+            // dial scrim = backing, follows 模块透明度
+            fill.setColor(boxColor(0x8C060503));
             cv.drawCircle(cx, cy, r * 0.98f, fill);
         }
     }
@@ -611,7 +628,10 @@ public class MapDashView extends View {
     }
 
     private void drawBottomLines(Canvas cv, int w, int h, float s, float pad, int acc) {
-        // one quiet status line: recording > address · weather
+        // one quiet status line: recording > address · weather.
+        // v2.29: this cabin line (no box) is where address/weather
+        // live now that the scattered layout's bottom capsule is
+        // removed — the data is retained, just not boxed there.
         String line;
         if (statusText != null && !statusText.isEmpty()) line = statusText;
         else if (!addressText.isEmpty() && weatherText != null && !weatherText.isEmpty())

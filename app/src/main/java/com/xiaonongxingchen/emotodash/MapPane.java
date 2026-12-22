@@ -94,11 +94,21 @@ public class MapPane implements LocationSource, AMapLocationListener {
     private String lastAdCode;
     private long lastWeatherMs;
     private Button followBtn, trafficBtn, satBtn, nightBtn;
+    private Button gaodeRecenterBtn, osmRecenterBtn;
+    /** Every overlay button, for v2.29 module-transparency
+     *  refresh when returning from Settings. */
+    private final java.util.List<Button> overlayBtns =
+            new java.util.ArrayList<>();
     private OsmMapView osmView;
     private Button osmFollowBtn, osmNightBtn, bannerBtn, sourceBtn;
     private LinearLayout bannerRow;
     private LinearLayout gaodeTopRow, gaodeRightCol, osmRightCol;
     private int safeL, safeT, safeR, safeB;
+    // v2.29 ErrorLog de-dup state (status/accuracy tier only —
+    // never coordinates, address or the Gaode Key)
+    private int lastLocErrorCode = -999;
+    private String lastAccTier = "";
+    private boolean mapLoadFailLogged, locPermLogged;
     private int bottomReservePx; // dock height + gaps: follow/loading clear it
     public final boolean mapActive;    // Gaode map
     public final boolean osmFallback;  // OSM fallback map (consent, no key)
@@ -118,6 +128,7 @@ public class MapPane implements LocationSource, AMapLocationListener {
         mapActive = Prefs.useGaode(ctx);
         osmFallback = Prefs.useFallback(ctx);
         if (mapActive) {
+            ErrorLog.log("map", "mode=gaode");
             App.applyGaodePrivacyAndKey(ctx);
             mapView = new MapView(ctx);
             root.addView(mapView, new FrameLayout.LayoutParams(-1, -1));
@@ -127,7 +138,13 @@ public class MapPane implements LocationSource, AMapLocationListener {
             osmView.setVisibleFrac(visibleFrac);
             root.addView(osmView, new FrameLayout.LayoutParams(-1, -1));
             buildOsmControls();
+            ErrorLog.log("map", "mode=osm-fallback tileSource="
+                    + TileMath.SOURCE_NAMES[osmView.getSource()]);
         } else {
+            ErrorLog.log("map", "mode=guide (map not loaded) consent="
+                    + Prefs.privacyConsent(ctx) + " sourceMode="
+                    + Prefs.mapSourceMode(ctx) + " hasKey="
+                    + Prefs.hasKey(ctx));
             FrameLayout.LayoutParams guideLp = new FrameLayout.LayoutParams(-1, -1);
             guideLp.rightMargin = rightInsetPx;
             guideLp.setMargins(Ui.dp(ctx, 10), Ui.dp(ctx, 10),
@@ -314,26 +331,85 @@ public class MapPane implements LocationSource, AMapLocationListener {
     }
 
     // ---------- map controls ----------
+    /** v2.29: colour with its alpha scaled by the 模块透明度
+     *  setting. Only button/box backgrounds go through this;
+     *  button text colours are never faded. */
+    private int boxColor(int color) {
+        return Ui.withAlpha(color, DashMath.moduleBoxAlpha(
+                (color >>> 24) & 0xFF, Prefs.moduleTransparency(ctx)));
+    }
+
+    /** Glass box background at the current module transparency
+     *  (same gradient/edge as Ui.glass, alpha-scaled). */
+    private android.graphics.drawable.GradientDrawable glassBox(
+            float radiusDp) {
+        android.graphics.drawable.GradientDrawable d =
+                new android.graphics.drawable.GradientDrawable(
+                        android.graphics.drawable.GradientDrawable
+                                .Orientation.TOP_BOTTOM,
+                        new int[]{boxColor(Ui.GLASS_TOP),
+                                boxColor(Ui.GLASS_BOTTOM)});
+        d.setCornerRadius(Ui.dp(ctx, radiusDp));
+        d.setStroke(Math.max(1, Ui.dp(ctx, 1)), boxColor(Ui.GLASS_EDGE));
+        return d;
+    }
+
+    private void styleOverlay(Button b, float radiusDp) {
+        b.setBackground(Ui.pressable(ctx, radiusDp, glassBox(radiusDp)));
+        b.setTextColor(Ui.BTN_TEXT);
+    }
+
     private Button overlayBtn(String text) {
         Button b = Ui.button(ctx, text, 13.5f);
         b.setMinHeight(Ui.dp(ctx, 38));
         b.setMinimumHeight(Ui.dp(ctx, 38));
         b.setPadding(Ui.dp(ctx, 8), 0, Ui.dp(ctx, 8), 0);
+        styleOverlay(b, 14);
+        overlayBtns.add(b);
         return b;
     }
 
     private void styleToggle(Button b, boolean on) {
+        if (b == null) return;
         if (on) {
+            // solid-green state （回到我/路况/夜间/夜暗/跟随）: the
+            // green background fades with 模块透明度 too, the
+            // dark text on it stays fully opaque
             android.graphics.drawable.GradientDrawable d =
                     new android.graphics.drawable.GradientDrawable(
                             android.graphics.drawable.GradientDrawable.Orientation.TOP_BOTTOM,
-                            new int[]{Ui.lighten(Ui.ACCENT, 0.18f), Ui.ACCENT});
+                            new int[]{boxColor(Ui.lighten(Ui.ACCENT, 0.18f)),
+                                    boxColor(Ui.ACCENT)});
             d.setCornerRadius(Ui.dp(ctx, 18));
             b.setBackground(Ui.pressable(ctx, 18, d));
             b.setTextColor(Color.parseColor("#06231A"));
         } else {
-            b.setBackground(Ui.pressable(ctx, 18, Ui.glass(ctx, 18)));
+            b.setBackground(Ui.pressable(ctx, 18, glassBox(18)));
             b.setTextColor(Ui.BTN_TEXT);
+        }
+    }
+
+    /** Re-apply the module-transparency setting to every map
+     *  overlay button (chips, zoom +/-, 回到我, follow, banner,
+     *  source, night). Called on resume so a change made in
+     *  Settings takes effect on return; toggle states are
+     *  re-derived from prefs, text colours unchanged. */
+    public void refreshModuleAlpha() {
+        for (Button b : overlayBtns) styleOverlay(b, 14);
+        styleToggle(trafficBtn, Prefs.traffic(ctx));
+        styleToggle(satBtn, Prefs.satellite(ctx));
+        styleToggle(nightBtn,
+                Prefs.mapNight(ctx) && !Prefs.satellite(ctx));
+        styleToggle(gaodeRecenterBtn, true);
+        styleToggle(osmRecenterBtn, true);
+        updateOsmNightBtn();
+        updateOsmFollowBtn();
+        // 定位弱 pill background follows too (its text stays
+        // opaque); drop the cached bitmap so it redraws faded
+        weakLabelIcon = null;
+        if (weakLabelMarker != null) {
+            try { weakLabelMarker.setIcon(weakLabelIcon()); }
+            catch (Throwable ignored) {}
         }
     }
 
@@ -380,6 +456,7 @@ public class MapPane implements LocationSource, AMapLocationListener {
         Button zoomIn = overlayBtn("＋");
         Button zoomOut = overlayBtn("－");
         Button recenter = overlayBtn("◎ 回到我");
+        gaodeRecenterBtn = recenter;
         zoomIn.setTextSize(18); zoomOut.setTextSize(18); recenter.setTextSize(13.5f);
         styleToggle(recenter, true);
         zoomIn.setOnClickListener(v -> { if (aMap != null) aMap.animateCamera(CameraUpdateFactory.zoomIn()); });
@@ -493,6 +570,7 @@ public class MapPane implements LocationSource, AMapLocationListener {
         Button zoomIn = overlayBtn("\uff0b");
         Button zoomOut = overlayBtn("\uff0d");
         Button recenter = overlayBtn("\u25ce 回到我");
+        osmRecenterBtn = recenter;
         zoomIn.setTextSize(18); zoomOut.setTextSize(18); recenter.setTextSize(13.5f);
         styleToggle(recenter, true);
         zoomIn.setOnClickListener(v -> osmView.zoomBy(1));
@@ -524,6 +602,11 @@ public class MapPane implements LocationSource, AMapLocationListener {
         osmView.setListener(new OsmMapView.Listener() {
             @Override public void onFollowModeChanged(int mode) { updateOsmFollowBtn(); }
             @Override public void onSourceChanged(int source, boolean automatic) {
+                // source NAME only — never the custom tile URL
+                ErrorLog.log("tile", (automatic
+                        ? "auto-failover (previous source failed) -> "
+                        : "manual switch -> ")
+                        + TileMath.SOURCE_NAMES[source]);
                 updateSourceBtn();
                 if (automatic) {
                     Toast.makeText(ctx, "原图源加载失败，已自动切换到 "
@@ -577,7 +660,20 @@ public class MapPane implements LocationSource, AMapLocationListener {
     private void initMap() {
         if (mapView == null || aMap != null) return;
         aMap = mapView.getMap();
-        if (aMap == null) return;
+        if (aMap == null) {
+            if (!mapLoadFailLogged) {
+                mapLoadFailLogged = true;
+                ErrorLog.log("map", "gaode map init failed: getMap()=null");
+            }
+            return;
+        }
+        ErrorLog.log("map", "gaode map init ok");
+        try {
+            aMap.setOnMapLoadedListener(() ->
+                    ErrorLog.log("map", "gaode map loaded"));
+        } catch (Throwable t) {
+            ErrorLog.logError("map", t);
+        }
         aMap.getUiSettings().setCompassEnabled(true);
         aMap.getUiSettings().setScaleControlsEnabled(true);
         aMap.getUiSettings().setZoomControlsEnabled(false);
@@ -601,12 +697,13 @@ public class MapPane implements LocationSource, AMapLocationListener {
     // ---------- lifecycle ----------
     public void onCreate(Bundle b) {
         try { if (mapView != null) mapView.onCreate(b); initMap(); }
-        catch (Throwable ignored) {}
+        catch (Throwable t) { ErrorLog.logError("map", t); }
     }
     public void onResume() {
         if (mapView != null) mapView.onResume();
         if (osmView != null) osmView.setActive(true);
         initMap();
+        refreshModuleAlpha(); // v2.29: pick up 设置->地图 changes
         startAmapLocation();
     }
     public void onPause() {
@@ -628,7 +725,14 @@ public class MapPane implements LocationSource, AMapLocationListener {
     // ---------- Gaode location (address / weather / GCJ-02 position) ----------
     private void startAmapLocation() {
         if (!mapActive || locClient != null) return;
-        if (!Engine.get(ctx).hasLocationPermission()) return;
+        if (!Engine.get(ctx).hasLocationPermission()) {
+            if (!locPermLogged) {
+                locPermLogged = true;
+                ErrorLog.log("location",
+                        "amap location not started: no permission");
+            }
+            return;
+        }
         try {
             locClient = new AMapLocationClient(ctx);
             AMapLocationClientOption opt = new AMapLocationClientOption();
@@ -639,7 +743,9 @@ public class MapPane implements LocationSource, AMapLocationListener {
             locClient.setLocationOption(opt);
             locClient.setLocationListener(this);
             locClient.startLocation();
+            ErrorLog.log("location", "amap location started");
         } catch (Exception e) {
+            ErrorLog.logError("location", e);
             locClient = null;
         }
     }
@@ -651,9 +757,37 @@ public class MapPane implements LocationSource, AMapLocationListener {
         }
     }
 
+    /** Accuracy tier label for logging (never the position). */
+    private static String accTier(float accM) {
+        if (accM <= 0) return "unknown";
+        if (accM <= 20f) return "good(<=20m)";
+        if (accM <= 50f) return "fair(<=50m)";
+        return "weak(>50m)";
+    }
+
     @Override
     public void onLocationChanged(AMapLocation loc) {
-        if (loc == null || loc.getErrorCode() != 0) return;
+        if (loc == null || loc.getErrorCode() != 0) {
+            int code = loc == null ? -1 : loc.getErrorCode();
+            if (code != lastLocErrorCode) {
+                lastLocErrorCode = code;
+                ErrorLog.log("location",
+                        "amap location error code=" + code);
+            }
+            return;
+        }
+        if (lastLocErrorCode != 0) {
+            lastLocErrorCode = 0;
+            ErrorLog.log("location", "amap location ok accTier="
+                    + accTier(loc.getAccuracy()));
+        }
+        String tier = accTier(loc.getAccuracy());
+        if (!tier.equals(lastAccTier)) {
+            if (!lastAccTier.isEmpty())
+                ErrorLog.log("location",
+                        "accuracy tier " + lastAccTier + " -> " + tier);
+            lastAccTier = tier;
+        }
         realLatLng = new LatLng(loc.getLatitude(), loc.getLongitude());
         if (!demoActive) lastLatLng = realLatLng;
         if (loc.getBearing() > 0) lastHeading = loc.getBearing();
@@ -692,6 +826,9 @@ public class MapPane implements LocationSource, AMapLocationListener {
             search.setOnWeatherSearchListener(new WeatherSearch.OnWeatherSearchListener() {
                 @Override
                 public void onWeatherLiveSearched(com.amap.api.services.weather.LocalWeatherLiveResult result, int code) {
+                    if (code != 1000)
+                        ErrorLog.log("weather",
+                                "weather search failed code=" + code);
                     if (code == 1000 && result != null && result.getLiveResult() != null) {
                         LocalWeatherLive w = result.getLiveResult();
                         lastWeatherMs = System.currentTimeMillis();
@@ -704,7 +841,7 @@ public class MapPane implements LocationSource, AMapLocationListener {
                 public void onWeatherForecastSearched(com.amap.api.services.weather.LocalWeatherForecastResult result, int code) {}
             });
             search.searchWeatherAsyn();
-        } catch (Exception ignored) {}
+        } catch (Exception e) { ErrorLog.logError("weather", e); }
     }
 
     // ---------- GPS fallback + camera + track ----------
@@ -747,6 +884,7 @@ public class MapPane implements LocationSource, AMapLocationListener {
     public void setLocationWeak(boolean weak) {
         if (weak != locationWeak) {
             locationWeak = weak;
+            ErrorLog.log("location", "locationWeak=" + weak);
             if (!demoActive && realLatLng != null && mapActive)
                 updateSelfMarker(realLatLng, effectiveHeading(), -1f, weak);
             if (osmView != null) osmView.setLocationWeak(weak);
@@ -879,7 +1017,8 @@ public class MapPane implements LocationSource, AMapLocationListener {
         RectF pill = new RectF(cx - tw / 2 - Ui.dp(ctx, 7),
                 cy + Ui.dp(ctx, 17), cx + tw / 2 + Ui.dp(ctx, 7),
                 cy + Ui.dp(ctx, 36));
-        p.setColor(Color.argb(215, 40, 48, 58));
+        // v2.29: pill background fades with 模块透明度, text not
+        p.setColor(boxColor(Color.argb(215, 40, 48, 58)));
         cv.drawRoundRect(pill, Ui.dp(ctx, 9), Ui.dp(ctx, 9), p);
         p.setColor(Color.WHITE);
         cv.drawText(label, cx, cy + Ui.dp(ctx, 31), p);

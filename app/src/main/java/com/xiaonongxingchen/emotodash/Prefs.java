@@ -160,6 +160,20 @@ public final class Prefs {
         get(c).edit().putString("hidden_modules", s == null ? "" : s).apply();
     }
 
+    /** v2.29 map module-box transparency 0..100, default 45
+     *  (boxes at 55% of their original alpha; text/icons stay
+     *  opaque). 0 = original solid boxes, 100 = no box
+     *  background. See DashMath.moduleBoxAlpha. */
+    public static int moduleTransparency(Context c) {
+        return DashMath.clampModuleTransparency(get(c).getInt(
+                "module_transparency",
+                DashMath.MODULE_TRANSPARENCY_DEFAULT));
+    }
+    public static void setModuleTransparency(Context c, int v) {
+        get(c).edit().putInt("module_transparency",
+                DashMath.clampModuleTransparency(v)).apply();
+    }
+
     /** v2.11: music mini-page — swipe left on the speed card/disc
      *  opens music controls (MediaSession, needs notification
      *  access), swipe right returns. Default on. */

@@ -15,6 +15,37 @@ public final class DashMath {
     public static int clampStyle(int s) { return Math.max(0, Math.min(2, s)); }
     public static int clampMode(int m) { return Math.max(0, Math.min(1, m)); } // 0 map 1 pure
 
+    // ================= v2.29 map module transparency =================
+    /** Map module-box transparency 0..100 (Settings -> 地图
+     *  「模块透明度」): 0 = the original solid boxes, 100 = box
+     *  backgrounds fully gone. Default 45: every box background
+     *  drops to 55% of its original alpha (opaque green buttons
+     *  255 -> 140, glass buttons ~245 -> ~135, top capsules
+     *  140 -> 77, arc capsules 115 -> 63, cabin backing
+     *  242 -> 133) — clearly fainter over the map, still enough
+     *  backing for the (unchanged) text to read against. */
+    public static final int MODULE_TRANSPARENCY_DEFAULT = 45;
+    public static int clampModuleTransparency(int v) {
+        return Math.max(0, Math.min(100, v));
+    }
+    /** Fraction of a box background's original alpha that remains
+     *  at this transparency: 1 at 0, 0 at 100, monotonic. */
+    public static float moduleBoxAlphaFactor(int transparency) {
+        return (100 - clampModuleTransparency(transparency)) / 100f;
+    }
+    /** Box-background alpha for a colour whose original alpha is
+     *  baseAlpha (0..255), scaled by the transparency setting. */
+    public static int moduleBoxAlpha(int baseAlpha, int transparency) {
+        int base = Math.max(0, Math.min(255, baseAlpha));
+        return Math.round(base * moduleBoxAlphaFactor(transparency));
+    }
+    /** Text/icon alpha never follows the transparency setting:
+     *  only box backgrounds fade, readouts stay fully opaque
+     *  (entry/exit animation fades are applied separately). */
+    public static int moduleTextAlpha(int transparency) {
+        return 255;
+    }
+
     public static float clamp(float v, float lo, float hi) {
         if (Float.isNaN(v)) return lo;
         return Math.max(lo, Math.min(hi, v));
@@ -1259,7 +1290,9 @@ public final class DashMath {
             CH_CONTROL = 7, CH_FOLLOW = 8, CH_ADDRESS = 9, CH_DOCK = 10,
             CH_TRAFFIC = 11, CH_BANNER = 12, CH_CABIN = 13,
             CH_SOURCE = 14, CH_OSMBANNER = 15, CH_NIGHT = 16,
-            CH_COUNT = 17; // v2.27: 纯仪表 pill slot removed
+            CH_COUNT = 17; // v2.27: 纯仪表 pill slot removed;
+            // v2.29: CH_ADDRESS slot kept for index stability but
+            // never assigned (bottom address/weather capsule gone)
 
     /** One computed map-page chrome layout: every module rect plus
      *  the vertical-arc parameters the scatter view draws from. */
@@ -1286,7 +1319,8 @@ public final class DashMath {
      * non-overlap inside the safe area at common landscape sizes.
      *
      * Scattered-full zones: top information band, speed disc
-     * left below the band, follow + address on their own row,
+     * left below the band, follow on its own bottom-left row
+     * (v2.29: no bottom address/weather capsule any more),
      * and (v2.28, rider's request) the vertical-arc block whole
      * at the FAR RIGHT edge with the zoom/回到我 column swapped
      * to its left. The arc keeps its v2.9 ")" inward opening.
@@ -1386,7 +1420,9 @@ public final class DashMath {
         // ---- scatter full ----
         topBand(c, marginL, marginR, top, bandH, gap, dp, s, gaode, true);
 
-        // follow + address share their own row above the dock
+        // follow on its own bottom-left row (v2.29: the address
+        // capsule that shared this row is removed; the freed
+        // middle-bottom space simply shows the map)
         float folW = 118f * dp, folH = 40f * dp;
         float rowBottom = dockTop;
         float folX2 = marginL;
@@ -1410,17 +1446,6 @@ public final class DashMath {
         float ctlRightScatter = c.r[CH_ARC][0] - 12f * s;
         setRect(c, CH_CONTROL, ctlRightScatter - ctlW, ctlTop,
                 ctlRightScatter, ctlTop + ctlH);
-
-        // address · weather between disc and arc, same row as follow
-        float addrH = 36f * s;
-        float addrLeft = Math.max(marginL + d, folX2 + folW) + 16f * s;
-        float addrRight = c.r[CH_CONTROL][0] - 16f * s;
-        // narrow screens: capsule shrinks (text ellipsises inside),
-        // never forced wider into the arc module (v2.24)
-        if (addrRight < addrLeft + 40f * s)
-            addrLeft = Math.max(marginL, addrRight - 40f * s);
-        setRect(c, CH_ADDRESS, addrLeft, rowBottom - addrH,
-                addrRight, rowBottom);
 
         trafficRects(c, marginL + d, c.r[CH_CONTROL][0],
                 bandBottom + 10f * s, dp, s);

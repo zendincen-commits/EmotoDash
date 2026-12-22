@@ -11,7 +11,9 @@ public class App extends Application {
     @Override
     public void onCreate() {
         super.onCreate();
+        try { ErrorLog.init(getApplicationContext()); } catch (Throwable ignored) {}
         try { Diag.installCrashHandler(getApplicationContext()); } catch (Throwable ignored) {}
+        ErrorLog.log("app", "应用启动");
         // Purge v1.1 tile cache (may contain CARTO placeholder tiles).
         new Thread(() -> {
             try { OsmMapView.purgeLegacyCache(getApplicationContext()); } catch (Throwable ignored) {}

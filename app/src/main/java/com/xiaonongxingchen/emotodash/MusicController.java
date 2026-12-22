@@ -8,6 +8,7 @@ import android.media.MediaMetadata;
 import android.media.session.MediaController;
 import android.media.session.MediaSessionManager;
 import android.media.session.PlaybackState;
+import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.SystemClock;
@@ -70,6 +71,22 @@ public final class MusicController {
             new MusicState.LyricKeeper();
     private final java.util.List<String> metaTextCandidates =
             new java.util.ArrayList<>();
+    // v2.29 lyric diagnostics: field NAMES only (never values)
+    // from metadata / notification / session+state extras, plus
+    // transition tracking for the intermittent-lyric hunt
+    // （歌词间歇出现）: presence flips, candidate-source flips,
+    // field-set changes and retention entry/recovery are logged
+    // via ErrorLog with source + reject-category counts only.
+    private final java.util.List<String> metaFieldNames =
+            new java.util.ArrayList<>();
+    private final java.util.List<String> stateTextCandidates =
+            new java.util.ArrayList<>();
+    private final java.util.List<String> stateFieldNames =
+            new java.util.ArrayList<>();
+    private Boolean lastLyricPresent;
+    private Boolean lastCandPresent;
+    private String lastLyricSource = "";
+    private java.util.Set<String> lastFieldSet;
 
     private final MediaSessionManager.OnActiveSessionsChangedListener
             sessionsListener = controllers -> attach(controllers);
@@ -85,6 +102,7 @@ public final class MusicController {
                     notifyChanged();
                 }
                 @Override public void onSessionDestroyed() {
+                    ErrorLog.log("music", "媒体会话被销毁，重新查询");
                     refresh();
                 }
             };
@@ -116,11 +134,17 @@ public final class MusicController {
                 sessionManager.addOnActiveSessionsChangedListener(
                         sessionsListener, listenerComponent, handler);
             }
-        } catch (Throwable ignored) {}
+        } catch (Throwable t) {
+            ErrorLog.logError("music", t);
+        }
         refresh();
     }
 
     public void stop() {
+        if (started)
+            ErrorLog.log("music", "媒体会话监听停止 pkg="
+                    + (controller != null
+                            ? controller.getPackageName() : "无"));
         started = false;
         NaviNotificationListener.musicPing = null;
         try {
@@ -144,8 +168,13 @@ public final class MusicController {
                 list = sessionManager.getActiveSessions(listenerComponent);
             accessGranted = true;
         } catch (SecurityException se) {
+            if (accessGranted)
+                ErrorLog.log("music",
+                        "媒体会话无通知使用权（getActiveSessions 被拒）");
             accessGranted = false;
-        } catch (Throwable ignored) {}
+        } catch (Throwable t) {
+            ErrorLog.logError("music", t);
+        }
         attach(list);
     }
 
@@ -158,11 +187,20 @@ public final class MusicController {
             notifyChanged();
             return;
         }
+        String oldPkg = controller != null
+                ? controller.getPackageName() : null;
         detach();
         controller = best;
         if (controller != null) {
+            ErrorLog.log("music", "媒体会话连接 pkg="
+                    + controller.getPackageName()
+                    + (oldPkg != null && !oldPkg.equals(
+                            controller.getPackageName())
+                            ? "（原 " + oldPkg + "）" : ""));
             try { controller.registerCallback(callback, handler); }
-            catch (Throwable ignored) {}
+            catch (Throwable t) { ErrorLog.logError("music", t); }
+        } else if (oldPkg != null) {
+            ErrorLog.log("music", "媒体会话断开 pkg=" + oldPkg);
         }
         readAll();
         notifyChanged();
@@ -192,9 +230,10 @@ public final class MusicController {
         // lyric; the keeper clears only on a real song/app
         // change when the next parse lands.
         metaTextCandidates.clear();
+        metaFieldNames.clear();
         if (controller != null) {
             try { controller.unregisterCallback(callback); }
-            catch (Throwable ignored) {}
+            catch (Throwable t) { ErrorLog.logError("music", t); }
             controller = null;
         }
     }
@@ -210,6 +249,9 @@ public final class MusicController {
             playing = false; durationMs = -1;
             basePosMs = 0; playSpeed = 0; appLabel = "";
             metaTextCandidates.clear();
+            metaFieldNames.clear();
+            stateTextCandidates.clear();
+            stateFieldNames.clear();
             rawTitle = rawDisplayTitle = rawArtist = null;
             rawAlbumArtist = rawDisplaySubtitle = rawMetaLyric = null;
             return;
@@ -232,6 +274,7 @@ public final class MusicController {
             // transient null metadata: keep lyric/lines (v2.28)
             art = null;
             metaTextCandidates.clear();
+            metaFieldNames.clear();
             rawTitle = rawDisplayTitle = rawArtist = null;
             rawAlbumArtist = rawDisplaySubtitle = rawMetaLyric = null;
             durationMs = -1;
@@ -247,23 +290,29 @@ public final class MusicController {
                 m.getString(MediaMetadata.METADATA_KEY_DISPLAY_SUBTITLE);
         // some players expose lyrics under this key
         rawMetaLyric = m.getString("android.media.metadata.LYRICS");
-        // v2.24: collect EVERY string metadata value as a lyric
+        // v2.24: collect EVERY text metadata value as a lyric
         // candidate (private keys included); field names only to
-        // Diag, values never logged/stored
+        // Diag/ErrorLog, values never logged/stored. v2.29:
+        // getText (CharSequence) instead of getString — values
+        // stored as CharSequence were invisible to getString and
+        // a lyric parked that way never reached the parser.
         metaTextCandidates.clear();
+        metaFieldNames.clear();
         try {
-            StringBuilder names = new StringBuilder();
             for (String k : m.keySet()) {
-                if (names.length() < 400) names.append(k).append(' ');
+                metaFieldNames.add(k);
                 String v = null;
-                try { v = m.getString(k); } catch (Throwable ignored) {}
+                try {
+                    CharSequence cs = m.getText(k);
+                    if (cs != null) v = cs.toString();
+                } catch (Throwable ignored) {}
                 if (v != null && !v.trim().isEmpty()
                         && !metaTextCandidates.contains(v))
                     metaTextCandidates.add(v);
             }
-            Diag.lyricFieldNames = "meta: " + names.toString().trim()
-                    + " | " + Diag.lyricFieldNames;
-        } catch (Throwable ignored) {}
+        } catch (Throwable t) {
+            ErrorLog.logError("lyric", t);
+        }
         album = firstNonEmpty(
                 m.getString(MediaMetadata.METADATA_KEY_ALBUM), "");
         durationMs = m.getLong(MediaMetadata.METADATA_KEY_DURATION);
@@ -309,12 +358,60 @@ public final class MusicController {
         playSpeed = playing ? s.getPlaybackSpeed() : 0f;
         if (playSpeed <= 0 && playing) playSpeed = 1f;
         baseAtMs = SystemClock.elapsedRealtime();
+        // v2.29: PlaybackState extras can park a lyric line /
+        // custom text under private keys — collect as candidates
+        // (field names only ever logged)
+        stateTextCandidates.clear();
+        stateFieldNames.clear();
+        try {
+            collectExtras(s.getExtras(), "state:",
+                    stateTextCandidates, stateFieldNames);
+        } catch (Throwable t) {
+            ErrorLog.logError("lyric", t);
+        }
         // lyric line often rides the notification; re-check on
         // state changes (cheap, same-package only)
         readLyric();
     }
 
+    /** Collect text values + field names from a Bundle
+     *  (session / playback-state extras). Values become lyric
+     *  candidates in memory only; names may be logged. */
+    private static void collectExtras(Bundle b, String prefix,
+            java.util.List<String> outCandidates,
+            java.util.List<String> outNames) {
+        if (b == null) return;
+        for (String k : b.keySet()) {
+            outNames.add(prefix + k);
+            Object v = null;
+            try { v = b.get(k); } catch (Throwable ignored) {}
+            if (v instanceof CharSequence) {
+                String s = v.toString();
+                if (!s.trim().isEmpty()
+                        && !outCandidates.contains(s))
+                    outCandidates.add(s);
+            } else if (v instanceof CharSequence[]) {
+                for (CharSequence cs : (CharSequence[]) v) {
+                    if (cs == null) continue;
+                    String s = cs.toString();
+                    if (!s.trim().isEmpty()
+                            && !outCandidates.contains(s))
+                        outCandidates.add(s);
+                }
+            }
+        }
+    }
+
     private void readLyric() {
+        try {
+            readLyricInner();
+        } catch (Throwable t) {
+            // parse failure must never blank a kept lyric line
+            ErrorLog.logError("lyric", t);
+        }
+    }
+
+    private void readLyricInner() {
         String[] noti = controller != null
                 ? NaviNotificationListener.notificationTextFor(
                         controller.getPackageName())
@@ -363,26 +460,132 @@ public final class MusicController {
                     title, artist, album);
             src = "通知当前句";
         }
+        // v2.29: always gather the deep-scan candidate pool +
+        // field names (notification extras, metadata text,
+        // session extras, playback-state extras) so diagnostics
+        // and field-set change logging see every update, and
+        // the scored deep scan judges all sources together — a
+        // fragment in one source no longer beats a real English
+        // lyric sentence in another.
+        String pkg = controller != null
+                ? controller.getPackageName() : "";
+        java.util.List<String> notiAll =
+                NaviNotificationListener.notificationAllTextFor(
+                        controller != null ? pkg : null);
+        java.util.List<String> notiFieldNames =
+                new java.util.ArrayList<>();
+        // notificationAllTextFor publishes field NAMES to Diag
+        String diagNames = Diag.lyricFieldNames;
+        if (diagNames != null && diagNames.startsWith("noti:")) {
+            for (String tok : diagNames.substring(5)
+                    .trim().split("\\s+"))
+                if (!tok.isEmpty()) notiFieldNames.add(tok);
+        }
+        java.util.List<String> sessionCandidates =
+                new java.util.ArrayList<>();
+        java.util.List<String> sessionFieldNames =
+                new java.util.ArrayList<>();
+        if (controller != null) {
+            try {
+                collectExtras(controller.getExtras(), "session:",
+                        sessionCandidates, sessionFieldNames);
+            } catch (Throwable t) {
+                ErrorLog.logError("lyric", t);
+            }
+        }
+        java.util.List<String> deepPool = new java.util.ArrayList<>();
+        deepPool.addAll(notiAll);
+        deepPool.addAll(metaTextCandidates);
+        deepPool.addAll(sessionCandidates);
+        deepPool.addAll(stateTextCandidates);
         if (cand == null) {
-            cand = MusicState.pickLyricFromCandidates(
-                    NaviNotificationListener.notificationAllTextFor(
-                            controller != null
-                                    ? controller.getPackageName() : null),
+            cand = MusicState.pickLyricFromCandidates(deepPool,
                     title, artist, album);
-            src = "通知字段深挖";
+            src = "字段深挖（通知+元数据+会话）";
         }
-        if (cand == null) {
-            cand = MusicState.pickLyricFromCandidates(
-                    metaTextCandidates, title, artist, album);
-            src = "元数据字段深挖";
-        }
-        lyric = lyricKeeper.update(
-                controller != null ? controller.getPackageName() : "",
-                title, artist, cand, cand != null ? src : "");
+        lyric = lyricKeeper.update(pkg, title, artist, cand,
+                cand != null ? src : "");
         if (lyric == null) {
             lyricLines = new String[0]; lyricTimes = new long[0];
         }
-        Diag.lyricStatus = lyricKeeper.status();
+        // ---- v2.29 diagnostics: field names + reject counts
+        // only, never lyric content / Key / location ----
+        java.util.List<String> allFieldNames =
+                new java.util.ArrayList<>();
+        for (String f : metaFieldNames) allFieldNames.add("meta:" + f);
+        for (String f : notiFieldNames) allFieldNames.add("noti:" + f);
+        allFieldNames.addAll(sessionFieldNames);
+        allFieldNames.addAll(stateFieldNames);
+        String diag = MusicState.lyricDiagSummary(allFieldNames,
+                deepPool, title, artist, album);
+        Diag.lyricStatus = lyricKeeper.status() + " | " + diag;
+        Diag.lyricFieldNames = "meta: "
+                + String.join(" ", metaFieldNames)
+                + " | noti: " + String.join(" ", notiFieldNames)
+                + " | " + String.join(" ", sessionFieldNames)
+                + " " + String.join(" ", stateFieldNames);
+        logLyricTransitions(pkg, cand != null,
+                cand != null ? src : lyricKeeper.source(),
+                allFieldNames, diag);
+    }
+
+    /** v2.29 intermittent-lyric hunt: log every lyric
+     *  presence flip （无->有 / 有->无 after retention ends or
+     *  song/app clears), candidate disappearance/recovery
+     *  while the keeper retains the line, source changes and
+     *  candidate field-set changes. ErrorLog stamps the time;
+     *  messages carry pkg, source field, empty-update count,
+     *  field-name diff and reject-category counts — never
+     *  lyric content. */
+    private void logLyricTransitions(String pkg,
+            boolean candPresent, String source,
+            java.util.List<String> fieldNames, String diag) {
+        boolean present = lyric != null;
+        String where = "pkg=" + (pkg == null || pkg.isEmpty()
+                ? "无" : pkg)
+                + " 来源=" + (source == null || source.isEmpty()
+                        ? "无" : source)
+                + " 空更新=" + lyricKeeper.emptyUpdates()
+                + " " + diag;
+        java.util.Set<String> fieldSet =
+                new java.util.TreeSet<>(fieldNames);
+        if (lastFieldSet != null && !fieldSet.equals(lastFieldSet)) {
+            java.util.Set<String> added =
+                    new java.util.TreeSet<>(fieldSet);
+            added.removeAll(lastFieldSet);
+            java.util.Set<String> removed =
+                    new java.util.TreeSet<>(lastFieldSet);
+            removed.removeAll(fieldSet);
+            ErrorLog.log("lyric", "字段集合变化 新增" + added
+                    + " 减少" + removed
+                    + " 歌词=" + (present ? "有" : "无")
+                    + " " + where);
+        }
+        lastFieldSet = fieldSet;
+        if (lastLyricPresent == null) {
+            ErrorLog.log("lyric", "歌词状态（首次）="
+                    + (present ? "有" : "无") + " " + where);
+        } else if (present != lastLyricPresent) {
+            ErrorLog.log("lyric", present
+                    ? "歌词无->有 " + where
+                    : "歌词有->无（保留期结束/切歌清） " + where);
+        } else if (present && lastCandPresent != null
+                && candPresent != lastCandPresent) {
+            ErrorLog.log("lyric", candPresent
+                    ? "歌词候选恢复（保留期结束） " + where
+                    : "歌词候选消失（进入保留期，仍显示上一句） "
+                            + where);
+        } else if (present && candPresent
+                && source != null && !source.isEmpty()
+                && !source.equals(lastLyricSource)
+                && !lastLyricSource.isEmpty()) {
+            ErrorLog.log("lyric", "歌词来源变化 "
+                    + lastLyricSource + "->" + source + " " + where);
+        }
+        lastLyricPresent = present;
+        lastCandPresent = candPresent;
+        if (candPresent && source != null && !source.isEmpty())
+            lastLyricSource = source;
     }
 
     public long positionMs() {

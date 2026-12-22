@@ -180,6 +180,9 @@ public class SettingsActivity extends Activity {
         saveKey.setOnClickListener(v -> {
             String k = keyInput.getText().toString().trim();
             Prefs.setAmapKey(this, k);
+            // event only — never the Key value or its length
+            ErrorLog.log("map", k.isEmpty()
+                    ? "gaode key cleared" : "gaode key saved");
             Toast.makeText(this, k.isEmpty() ? "已清除 Key，将使用备用地图"
                     : (!Prefs.privacyConsent(this)
                             ? "已保存。还需在主页同意隐私说明后地图才会启用"
@@ -200,6 +203,7 @@ public class SettingsActivity extends Activity {
                 "自动：有高德 Key 用高德，无 Key 用备用地图", modeVal, v -> {
             int mode = (Prefs.mapSourceMode(this) + 1) % 3;
             Prefs.get(this).edit().putInt("map_source_mode", mode).apply();
+            ErrorLog.log("map", "map source mode setting -> " + mode);
             modeVal.setText(mapSourceName());
             Toast.makeText(this, "返回主页后生效", Toast.LENGTH_SHORT).show();
         }));
@@ -211,6 +215,8 @@ public class SettingsActivity extends Activity {
             int next = TileMath.nextSource(Prefs.tileSource(this),
                     TileMath.isValidCustomTemplate(Prefs.customTileUrl(this)));
             Prefs.setTileSource(this, next);
+            ErrorLog.log("tile", "tile source setting -> "
+                    + TileMath.SOURCE_NAMES[next]);
             srcVal.setText(TileMath.SOURCE_NAMES[next]);
             Toast.makeText(this, "图源：" + TileMath.SOURCE_NAMES[next]
                     + "，返回主页生效", Toast.LENGTH_SHORT).show();
@@ -238,6 +244,14 @@ public class SettingsActivity extends Activity {
                 "点右侧仪表舱，数据分散成左侧速度盘+右侧竖弧数据、地图居中；点速度盘或竖弧收回。关掉则点仪表舱保持原样",
                 Prefs.scatterTap(this),
                 on -> Prefs.setScatterTap(this, on)));
+        card.addView(Ui.divider(this));
+        // v2.29 map module-box transparency (all map modules,
+        // incl. zoom +/- and the green 回到我/路况/夜间 buttons;
+        // text/icons stay opaque)
+        card.addView(sliderRow(Icons.EYE, "模块透明度",
+                "地图上各模块底框的透明程度：越大框越淡，缩放＋/－、回到我、路况/夜间等绿色按钮也一起变淡，文字和图标不变。0 = 原来的实框，100 = 底框几乎看不见，默认 45",
+                0, 100, 5, Prefs.moduleTransparency(this), "",
+                v -> Prefs.setModuleTransparency(this, v)));
         card.addView(Ui.divider(this));
         // v2.11 music mini-page
         card.addView(switchRow(Icons.BELL, "音乐小页",
@@ -284,7 +298,7 @@ public class SettingsActivity extends Activity {
                 }));
         card.addView(Ui.divider(this));
         TextView layoutInfo = Ui.text(this,
-                "地图页操作：点仪表舱（开关开时）数据分散成左侧速度盘+右侧竖弧数据，地图中心回到屏幕正中央，竖弧填充随车速向上满、加速上冲；点速度盘或竖弧收回成仪表舱。点地图空白循环三档显隐：全显（全部模块）→ 精简（舱式只留仪表舱、分散式只留速度盘+竖弧，红绿灯卡片照常）→ 全隐（只剩地图和位置标识）。默认进入地图页是精简档；菜单是图标导航栏，左缘右滑/点左缘唤出，精简档双击空白也可临时弹出（含设置/更多），长按速度盘/仪表舱/竖弧直接进演示（留在精简界面）。长按某个次要模块（路况/卫星/夜间、跟随、缩放、航向、时间、电量、地址等）可单独隐藏它，上面一键恢复。",
+                "地图页操作：点仪表舱（开关开时）数据分散成左侧速度盘+右侧竖弧数据，地图中心回到屏幕正中央，竖弧填充随车速向上满、加速上冲；点速度盘或竖弧收回成仪表舱。点地图空白循环三档显隐：全显（全部模块）→ 精简（舱式只留仪表舱、分散式只留速度盘+竖弧，红绿灯卡片照常）→ 全隐（只剩地图和位置标识）。默认进入地图页是精简档；菜单是图标导航栏，左缘右滑/点左缘唤出，精简档双击空白也可临时弹出（含设置/更多），长按速度盘/仪表舱/竖弧直接进演示（留在精简界面）。长按某个次要模块（路况/卫星/夜间、跟随、缩放、航向、时间、电量等）可单独隐藏它，上面一键恢复。",
                 12.5f, Ui.SUB, false);
         layoutInfo.setPadding(Ui.dp(this, 10), Ui.dp(this, 6),
                 Ui.dp(this, 10), Ui.dp(this, 8));

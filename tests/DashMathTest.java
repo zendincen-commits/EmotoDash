@@ -958,8 +958,21 @@ public class DashMathTest {
                 && mc24.r[DashMath.CH_FOLLOW][3]
                         > 930 - 30f * 2.2f,
                 "follow bottom-left in freed space, no pill");
-        ok(mc24.r[DashMath.CH_ADDRESS][3] > 930 - 30f * 2.2f,
-                "address row dropped into freed bottom space");
+        // v2.29: bottom address/weather capsule removed — its
+        // layout slot stays empty in every layout/tier, follow
+        // keeps the bottom-left row, no hole is reserved for it
+        ok(mc24.r[DashMath.CH_ADDRESS][2] == 0
+                        && mc24.r[DashMath.CH_ADDRESS][3] == 0,
+                "v2.29 address capsule slot empty (scatter full)");
+        for (boolean sc : new boolean[]{true, false})
+            for (boolean mn : new boolean[]{true, false}) {
+                DashMath.MapChrome mcA = DashMath.mapChromeLayout(
+                        2048, 930, 0, 0, 0, 0, 2.2f, sc, mn, true,
+                        700, 2048 - 8f * 2.2f, 6);
+                ok(mcA.r[DashMath.CH_ADDRESS][2] == 0,
+                        "v2.29 no address rect scatter=" + sc
+                                + " minimal=" + mn);
+            }
         // fewer arc rows => arc span shrinks and centres
         DashMath.MapChrome mcArc6 = DashMath.mapChromeLayout(
                 2048, 930, 0, 0, 0, 0, 2.2f, true, true, true,
@@ -981,6 +994,51 @@ public class DashMathTest {
                         plb[DashMath.PL_CURVE_T],
                         plb[DashMath.PL_CURVE_B]) - 465f) < 2f,
                 "v2.26 baseline exactly at vertical centre");
+
+        // ---- v2.29 module transparency alpha mapping ----
+        ok(DashMath.MODULE_TRANSPARENCY_DEFAULT == 45,
+                "module transparency default 45");
+        ok(DashMath.clampModuleTransparency(-5) == 0
+                        && DashMath.clampModuleTransparency(145) == 100
+                        && DashMath.clampModuleTransparency(45) == 45,
+                "module transparency clamp 0..100");
+        // box alpha: 0 = original alpha, 100 = gone, monotonic
+        // non-increasing across the whole slider range, for both
+        // an opaque base (green buttons) and a glass base
+        for (int base : new int[]{255, 245, 140, 115, 0}) {
+            ok(DashMath.moduleBoxAlpha(base, 0) == base,
+                    "box alpha at transparency 0 = base " + base);
+            ok(DashMath.moduleBoxAlpha(base, 100) == 0,
+                    "box alpha at transparency 100 = 0, base " + base);
+            int prevAlpha = Integer.MAX_VALUE;
+            for (int t = 0; t <= 100; t += 5) {
+                int a = DashMath.moduleBoxAlpha(base, t);
+                ok(a <= prevAlpha && a >= 0 && a <= base,
+                        "box alpha monotonic base=" + base + " t=" + t);
+                prevAlpha = a;
+            }
+        }
+        // default 45 keeps 55% of the original box alpha
+        close(DashMath.moduleBoxAlphaFactor(45), 0.55, 1e-6,
+                "default factor 0.55");
+        ok(DashMath.moduleBoxAlpha(255, 45) == 140,
+                "green button 255 -> 140 at default");
+        ok(DashMath.moduleBoxAlpha(140, 45) == 77,
+                "top capsule 140 -> 77 at default");
+        ok(DashMath.moduleBoxAlpha(115, 45) == 63,
+                "arc capsule 115 -> 63 at default");
+        ok(DashMath.moduleBoxAlpha(242, 45) == 133,
+                "cabin backing 242 -> 133 at default");
+        // out-of-range slider values clamp, base alpha clamps
+        ok(DashMath.moduleBoxAlpha(255, -20) == 255
+                        && DashMath.moduleBoxAlpha(255, 200) == 0
+                        && DashMath.moduleBoxAlpha(999, 0) == 255
+                        && DashMath.moduleBoxAlpha(-9, 0) == 0,
+                "box alpha inputs clamped");
+        // text/icon alpha is constant at every setting
+        for (int t = -10; t <= 110; t += 10)
+            ok(DashMath.moduleTextAlpha(t) == 255,
+                    "text alpha constant 255 at t=" + t);
 
         System.out.println("DashMathTest OK (" + checks + " checks)");
     }

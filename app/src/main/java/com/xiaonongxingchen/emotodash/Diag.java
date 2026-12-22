@@ -36,6 +36,7 @@ public final class Diag {
         final Thread.UncaughtExceptionHandler prev =
                 Thread.getDefaultUncaughtExceptionHandler();
         Thread.setDefaultUncaughtExceptionHandler((thread, ex) -> {
+            ErrorLog.logError("crash", ex);
             try {
                 StringWriter sw = new StringWriter();
                 ex.printStackTrace(new PrintWriter(sw));

@@ -43,7 +43,7 @@ public class DiagActivity extends Activity {
                 e.accuracyM, e.satsUsed, e.satsTotal, e.speedKmh);
 
         LinearLayout card = Ui.card(this);
-        addRow(card, Icons.INFO, "版本", "电摩仪表 EmotoDash v2.24 (versionCode 28)");
+        addRow(card, Icons.INFO, "版本", "电摩仪表 EmotoDash v2.29 (versionCode 33)");
         card.addView(Ui.divider(this));
         addRow(card, Icons.MAP, "地图模式",
                 Prefs.useGaode(this) ? "高德地图（已填 Key）"
@@ -77,6 +77,63 @@ public class DiagActivity extends Activity {
                         ? "打开音乐页放一首歌后回来查看"
                         : Diag.lyricStatus);
         col.addView(card);
+
+        // v2.29 error/event log: view + copy/share for troubleshooting.
+        // Sanitized on write — no Key, precise location or lyric text.
+        col.addView(Ui.sectionHeader(this, "错误日志（排查用）"));
+        String elog = ErrorLog.dump();
+        LinearLayout elogCard = Ui.card(this);
+        TextView etv = Ui.text(this,
+                elog.isEmpty() ? "暂无日志。复现问题后回来复制发给开发者排查。"
+                        : elog, 12, Ui.SUB, false);
+        etv.setPadding(Ui.dp(this, 10), Ui.dp(this, 8), Ui.dp(this, 10), Ui.dp(this, 8));
+        etv.setTextIsSelectable(true);
+        elogCard.addView(etv);
+        col.addView(elogCard);
+
+        LinearLayout ebtns = new LinearLayout(this);
+        ebtns.setOrientation(LinearLayout.HORIZONTAL);
+        LinearLayout.LayoutParams elp = new LinearLayout.LayoutParams(-1, -2);
+        elp.topMargin = Ui.dp(this, 12);
+        Button ecopy = Ui.accentButton(this, "复制错误日志", 15, Ui.ACCENT);
+        ecopy.setOnClickListener(v -> {
+            String s = ErrorLog.dump();
+            if (s.isEmpty()) Toast.makeText(this, "暂无错误日志", Toast.LENGTH_SHORT).show();
+            else Util.copy(this, "错误日志", "电摩仪表错误日志\n" + s);
+        });
+        Button eshare = Ui.button(this, "分享日志", 15);
+        eshare.setOnClickListener(v -> {
+            String s = ErrorLog.dump();
+            if (s.isEmpty()) {
+                Toast.makeText(this, "暂无错误日志", Toast.LENGTH_SHORT).show();
+                return;
+            }
+            try {
+                android.content.Intent send = new android.content.Intent(
+                        android.content.Intent.ACTION_SEND);
+                send.setType("text/plain");
+                send.putExtra(android.content.Intent.EXTRA_SUBJECT, "电摩仪表错误日志");
+                send.putExtra(android.content.Intent.EXTRA_TEXT,
+                        "电摩仪表错误日志\n" + s);
+                startActivity(android.content.Intent.createChooser(send, "分享错误日志"));
+            } catch (Throwable t) {
+                Util.copy(this, "错误日志", "电摩仪表错误日志\n" + s);
+            }
+        });
+        Button eclear = Ui.button(this, "清除", 15);
+        eclear.setOnClickListener(v -> {
+            ErrorLog.clear();
+            Toast.makeText(this, "已清除", Toast.LENGTH_SHORT).show();
+            recreate();
+        });
+        ebtns.addView(ecopy, Ui.weight(1, Ui.dp(this, 50)));
+        LinearLayout.LayoutParams slp = Ui.weight(1, Ui.dp(this, 50));
+        slp.leftMargin = Ui.dp(this, 10);
+        ebtns.addView(eshare, slp);
+        LinearLayout.LayoutParams xlp = Ui.weight(1, Ui.dp(this, 50));
+        xlp.leftMargin = Ui.dp(this, 10);
+        ebtns.addView(eclear, xlp);
+        col.addView(ebtns, elp);
 
         col.addView(Ui.sectionHeader(this, "崩溃日志"));
         String crash = Diag.readCrash(this);

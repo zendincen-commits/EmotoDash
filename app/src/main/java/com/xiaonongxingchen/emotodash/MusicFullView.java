@@ -9,6 +9,8 @@ import android.graphics.Path;
 import android.graphics.RectF;
 import android.graphics.Shader;
 import android.graphics.Typeface;
+import android.text.TextPaint;
+import android.text.TextUtils;
 import android.view.MotionEvent;
 import android.view.View;
 
@@ -67,6 +69,8 @@ public class MusicFullView extends View {
     private final Paint stroke = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint text = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint artPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final TextPaint ellipPaint =
+            new TextPaint(Paint.ANTI_ALIAS_FLAG);
     private final RectF rect = new RectF();
     private final Path clipPath = new Path();
 
@@ -147,6 +151,26 @@ public class MusicFullView extends View {
         return tw;
     }
 
+    /** v2.29 centred title/artist with a hard width cap:
+     *  over-long names ellipsize ("I don't wanna see u anym…")
+     *  at full size instead of shrinking to half size and
+     *  still running under the volume- button. */
+    private void ellipsizeText(Canvas cv, String str, float x,
+                               float y, float size, float maxW,
+                               int color, boolean bold) {
+        ellipPaint.setTypeface(bold ? Typeface.DEFAULT_BOLD
+                : Typeface.DEFAULT);
+        ellipPaint.setTextAlign(Paint.Align.CENTER);
+        ellipPaint.setTextSize(size);
+        ellipPaint.setColor(color);
+        CharSequence shown = TextUtils.ellipsize(str, ellipPaint,
+                Math.max(0f, maxW), TextUtils.TruncateAt.END);
+        ellipPaint.setShadowLayer(2f * unit, 0f, 1f * unit,
+                0xB3000000);
+        cv.drawText(shown, 0, shown.length(), x, y, ellipPaint);
+        ellipPaint.setShadowLayer(0f, 0f, 0f, 0);
+    }
+
     @Override
     protected void onDraw(Canvas cv) {
         super.onDraw(cv);
@@ -184,7 +208,10 @@ public class MusicFullView extends View {
             cv.drawRect(0, 0, w, h, fill);
         }
 
-        float pad = 50f * s; // v2.22 clear of layered edge waves
+        // v2.29 shared layout: pad/leftW/artCx/rx/titleMaxW
+        // (titleMaxW keeps long titles off the volume- button)
+        float[] layout = MusicState.fullMusicLayout(w, s);
+        float pad = layout[0]; // v2.22 clear of layered edge waves
         // header: 音乐 + source + close
         fitText(cv, "音乐", pad, 62f * s, 16f * s, w * 0.3f,
                 a(Ui.TEXT, alpha), true, Paint.Align.LEFT);
@@ -258,9 +285,9 @@ public class MusicFullView extends View {
 
         // ---- left: big art + title/artist ----
         float waveTop = h - 64f * s;
-        float leftW = w * 0.42f;
+        float leftW = layout[1];
         float side = Math.min(leftW - pad, h * 0.42f);
-        float artCx = pad + leftW / 2f - 6f * s;
+        float artCx = layout[2];
         float artTop = 88f * s;
         float artCy = artTop + side / 2f;
         fill.setColor(a(accent, (playing ? 0.34f : 0.18f) * alpha));
@@ -296,15 +323,18 @@ public class MusicFullView extends View {
         }
         cv.restore();
         float ty = artTop + side + 30f * s;
-        fitText(cv, title == null || title.isEmpty() ? "未知歌曲" : title,
-                artCx, ty, 21f * s, leftW + 10f * s,
-                a(Ui.TEXT, alpha), true, Paint.Align.CENTER);
-        fitText(cv, artist == null || artist.isEmpty() ? "未知歌手" : artist,
-                artCx, ty + 24f * s, 14.5f * s, leftW + 10f * s,
-                a(Ui.SUB, alpha), false, Paint.Align.CENTER);
+        // v2.29: hard width cap + ellipsis, never under 音量−
+        ellipsizeText(cv,
+                title == null || title.isEmpty() ? "未知歌曲" : title,
+                artCx, ty, 21f * s, layout[4],
+                a(Ui.TEXT, alpha), true);
+        ellipsizeText(cv,
+                artist == null || artist.isEmpty() ? "未知歌手" : artist,
+                artCx, ty + 24f * s, 14.5f * s, layout[4],
+                a(Ui.SUB, alpha), false);
 
         // ---- right: lyrics ----
-        float rx = w * 0.46f, rRight = w - pad;
+        float rx = layout[3], rRight = w - pad;
         float rcx = (rx + rRight) / 2f;
         float lyrTop = 96f * s;
         float lyrBottom = waveTop - 118f * s;
@@ -405,10 +435,11 @@ public class MusicFullView extends View {
         drawEdgeWave(cv, w, h, s, alpha);
     }
 
-    /** v2.28 border effects, unmistakable: OCEAN = filled
-     *  translucent layers stacked from the edge （一层层， video
-     *  look); HILL = single thin line, baseline off-screen,
-     *  dense crests entering. Range 四周/仅下方 in settings. */
+    /** Border effects, unmistakable: OCEAN = filled translucent
+     *  bands inset from the edge rolling inward （一层层）;
+     *  HILL = layered filled mountain mounds on an off-screen
+     *  baseline (v2.29, same language as the progress bar).
+     *  Range 四周/仅下方 + 音波灵敏度 in settings. */
     private void drawEdgeWave(Canvas cv, int w, int h, float s,
                               float alpha) {
         if (borderEffect == MusicFx.FX_OFF) return;

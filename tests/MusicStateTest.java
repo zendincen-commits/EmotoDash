@@ -694,6 +694,234 @@ public class MusicStateTest {
         ok(k.status().contains("通知当前句"),
                 "keeper status records source");
 
+        // ---- v2.29 分频跳 band gains: segments independent ----
+        ok(MusicState.BAND_COUNT == 8, "eight frequency bands");
+        for (int b = 0; b < MusicState.BAND_COUNT - 1; b++) {
+            float[] bandA = MusicState.bandParams(b);
+            float[] bandB = MusicState.bandParams(b + 1);
+            ok(bandA[0] != bandB[0] && bandA[1] != bandB[1] && bandA[2] != bandB[2],
+                    "adjacent bands differ freq/phase/amp " + b);
+        }
+        // same instant, adjacent band centres move at clearly
+        // different rates (not one synchronised jump)
+        for (float tt : new float[]{0.4f, 1.0f, 2.0f, 3.0f}) {
+            float[] deriv = new float[MusicState.BAND_COUNT];
+            for (int b = 0; b < MusicState.BAND_COUNT; b++) {
+                float x = (b + 0.5f) / MusicState.BAND_COUNT;
+                float e = 0.01f;
+                deriv[b] = (MusicState.bandGain(x, tt + e, 1f)
+                        - MusicState.bandGain(x, tt - e, 1f))
+                        / (2 * e);
+            }
+            int differ = 0;
+            for (int b = 0; b < MusicState.BAND_COUNT - 1; b++)
+                if (Math.abs(deriv[b] - deriv[b + 1]) > 0.5f)
+                    differ++;
+            ok(differ >= 5,
+                    "adjacent bands not synchronised t=" + tt
+                            + " differ=" + differ);
+        }
+        // paused: uniform calm gain everywhere; playing: spread
+        ok(MusicState.bandGain(0.13f, 2f, 0f)
+                        == MusicState.bandGain(0.87f, 5f, 0f),
+                "paused band gain uniform (calm)");
+        float gMin = 9f, gMax = -9f;
+        for (int b = 0; b < MusicState.BAND_COUNT; b++) {
+            float g = MusicState.bandGain(
+                    (b + 0.5f) / MusicState.BAND_COUNT, 1.0f, 1f);
+            gMin = Math.min(gMin, g); gMax = Math.max(gMax, g);
+            ok(g > 0.3f && g < 1.5f, "band gain in range");
+        }
+        ok(gMax - gMin > 0.25f, "playing bands spread apart");
+        ok(Math.abs(MusicState.bandGainCyclic(0f, 1.7f, 1f)
+                - MusicState.bandGainCyclic(1f, 1.7f, 1f)) < 1e-4f,
+                "cyclic band gain wraps continuously");
+        // integration: hill progress + perimeter hill segment
+        // height-change rates differ across bands at one instant
+        for (int kind = 0; kind < 2; kind++) {
+            float dMin = 9f, dMax = -9f;
+            for (int b = 0; b < MusicState.BAND_COUNT; b++) {
+                float x = (b + 0.5f) / MusicState.BAND_COUNT;
+                float e = 0.01f, tt = 1.3f;
+                float d = kind == 0
+                        ? (MusicState.hillHeight(x, 0.5f, tt + e, 1f)
+                                - MusicState.hillHeight(x, 0.5f,
+                                        tt - e, 1f)) / (2 * e)
+                        : (MusicState.perimeterHillHeight(x, tt + e, 1f)
+                                - MusicState.perimeterHillHeight(x,
+                                        tt - e, 1f)) / (2 * e);
+                dMin = Math.min(dMin, d); dMax = Math.max(dMax, d);
+            }
+            ok(dMax - dMin > 0.1f,
+                    (kind == 0 ? "progress hill" : "perimeter hill")
+                            + " segments move independently");
+        }
+        ok(MusicState.waveLineOffset(0.5f, 1f, 0f) == 0f
+                && MusicState.perimeterWaveOffset(0.3f, 1f, 0f) == 0f,
+                "paused ocean waves rest flat (band gain calm)");
+
+        // ---- v2.29 layered hill mounds (border = progress) ----
+        ok(MusicState.HILL_LAYERS == 4, "four hill mound layers");
+        float prevHs = 2f, prevFar = -1f, prevNear = -1f;
+        float prevHillLag = -1f, prevBorderA = -1f;
+        for (int l = 0; l < MusicState.HILL_LAYERS; l++) {
+            float[] lp = MusicState.hillLayerParams(l);
+            ok(lp[0] < prevHs, "hill layer shorter in front");
+            ok(lp[1] > prevFar && lp[2] > prevNear,
+                    "hill layer stronger in front");
+            ok(lp[3] > prevHillLag, "hill layer phase-lagged");
+            ok(MusicState.hillBorderFillAlpha(l) > prevBorderA,
+                    "hill border fill accumulates to front layer");
+            prevHs = lp[0]; prevFar = lp[1]; prevNear = lp[2];
+            prevHillLag = lp[3];
+            prevBorderA = MusicState.hillBorderFillAlpha(l);
+        }
+        ok(MusicState.hillLayerParams(0)[0] == 1f,
+                "tallest hill layer full height");
+        // distinct from ocean: ocean fill fades inward, hill
+        // border fill strengthens toward the front layer
+        ok(MusicState.oceanFillAlpha(0) > MusicState.oceanFillAlpha(3)
+                && MusicState.hillBorderFillAlpha(0)
+                        < MusicState.hillBorderFillAlpha(3),
+                "hill vs ocean layer alpha run opposite ways");
+
+        // ---- v2.29 long title never covers volume- ----
+        float[][] sizes = {{2048, 930}, {2400, 1080},
+                {1920, 800}, {1280, 600}};
+        for (float[] wh : sizes) {
+            float w = wh[0], unitS = wh[1] / 360f;
+            float[] lay = MusicState.fullMusicLayout(w, unitS);
+            float artCx = lay[2], rx = lay[3], maxW = lay[4];
+            ok(maxW > 0, "title max width positive");
+            ok(artCx + maxW / 2f <= rx - 10f * unitS + 0.01f,
+                    "title right edge clear of volume- w=" + w);
+            ok(artCx - maxW / 2f >= 24f * unitS - 0.01f,
+                    "title left edge clear of edge waves w=" + w);
+            ok(Math.abs(MusicState.fullTitleMaxWidth(w, unitS) - maxW)
+                    < 0.01f, "title max width helper agrees");
+        }
+        // screenshot geometry: cap is tighter than the old
+        // leftW+10s that let the title cover the - button
+        float sShot = 930f / 360f;
+        ok(MusicState.fullTitleMaxWidth(2048, sShot)
+                        < 2048 * 0.42f + 10f * sShot,
+                "v2.29 title cap tighter than v2.28");
+
+        // ---- v2.29 English lyrics recognised ----
+        String enTitle = "I don't wanna see u anymore（降调版）";
+        String enArtist = "李逍遥";
+        // score parity: English sentence no longer loses to a
+        // comparable Chinese sentence / fragment
+        int enScore = MusicState.lyricScore(
+                "I don't wanna see u anymore tonight");
+        int zhScore = MusicState.lyricScore("风吹过山岗的夜晚我们一起走");
+        ok(enScore > 40 && Math.abs(enScore - zhScore) < 25,
+                "english/chinese lyric scores comparable: "
+                        + enScore + "/" + zhScore);
+        ok(enScore > MusicState.lyricScore("降调版"),
+                "english lyric beats version fragment");
+        ok("I don't wanna see u anymore tonight".equals(
+                MusicState.pickLyricFromCandidates(
+                        java.util.Arrays.asList("汽水音乐为你推荐",
+                                "I don't wanna see u anymore tonight"),
+                        enTitle, enArtist, null)),
+                "english lyric beats chinese promo fragment");
+        // chorus fragment contained in the long title survives;
+        // the bare song name (version suffix stripped) is echo
+        eq(MusicState.cleanLyric("see u anymore", enTitle,
+                        enArtist, null),
+                "see u anymore", "title-phrase chorus fragment kept");
+        eq(MusicState.cleanLyric("I don't wanna see u anymore",
+                        enTitle, enArtist, null),
+                null, "bare song name is echo, not lyric");
+        eq(MusicState.cleanLyric("山岗某歌手", "山岗", "某歌手", null),
+                null, "title+artist concatenation is echo");
+        // multi-line field: echo first line no longer kills the
+        // lyric line after it
+        eq(MusicState.cleanLyric(enTitle
+                        + "\nbut I still hear your voice tonight",
+                        enTitle, enArtist, null),
+                "but I still hear your voice tonight",
+                "lyric after echo line in big text recovered");
+        // dash-bearing English lyric is not a Song-Artist combo
+        String[] rd = MusicState.resolveTitleArtist(enTitle, null,
+                enArtist, null, null, enTitle,
+                "I don't wanna - see u anymore tonight");
+        eq(rd[0], enTitle, "dash lyric: song title kept");
+        eq(rd[2], "I don't wanna - see u anymore tonight",
+                "dash lyric recovered as candidate");
+        // scored noti pick: fragment in text, lyric in title
+        eq(MusicState.pickLyric(null,
+                        "I don't wanna see u anymore tonight",
+                        "为你推荐", null, enTitle, enArtist, null),
+                "I don't wanna see u anymore tonight",
+                "scored pick: english lyric beats fragment");
+        // spaceless long English word is not an ID; IDs still are
+        ok(!MusicState.isNonLyricText("unforgettablemoments"),
+                "long spaceless english word accepted");
+        ok(MusicState.isNonLyricText("AbCdEfGhIjKlMnOp"),
+                "mixed-case spaceless id rejected");
+        ok(MusicState.isNonLyricText("6734013088778946561"),
+                "numeric id still rejected (v2.29)");
+        eq(MusicState.cleanLyric("汽水音乐", enTitle, enArtist, null),
+                null, "app name banner is not a lyric");
+
+        // ---- v2.29 reject reasons + diag summary (no content) ----
+        eq(MusicState.lyricRejectReason("6734013088778946561",
+                        enTitle, enArtist, null),
+                MusicState.REJECT_ID, "reason: numeric id");
+        eq(MusicState.lyricRejectReason(enTitle, enTitle,
+                        enArtist, null),
+                MusicState.REJECT_ECHO, "reason: echo");
+        eq(MusicState.lyricRejectReason("a", enTitle, enArtist,
+                        null),
+                MusicState.REJECT_SHORT, "reason: too short");
+        eq(MusicState.lyricRejectReason("！！！", enTitle, enArtist,
+                        null),
+                MusicState.REJECT_NO_LETTER, "reason: no letters");
+        eq(MusicState.lyricRejectReason("https://example.com/x",
+                        enTitle, enArtist, null),
+                MusicState.REJECT_URL_PKG, "reason: url");
+        eq(MusicState.lyricRejectReason("山岗 — 某歌手", "山岗",
+                        "某歌手", null),
+                MusicState.REJECT_COMBO, "reason: combo metadata");
+        eq(MusicState.lyricRejectReason("汽水音乐", enTitle,
+                        enArtist, null),
+                MusicState.REJECT_BANNER, "reason: banner");
+        eq(MusicState.lyricRejectReason(
+                        "but I still hear your voice tonight",
+                        enTitle, enArtist, null),
+                null, "reason: usable english lyric");
+        String diag = MusicState.lyricDiagSummary(
+                java.util.Arrays.asList(
+                        "meta:android.media.metadata.TITLE",
+                        "noti:android.title"),
+                java.util.Arrays.asList("6734013088778946561",
+                        enTitle,
+                        "but I still hear your voice tonight",
+                        "a", "！！！"),
+                enTitle, enArtist, null);
+        ok(diag.contains("meta:android.media.metadata.TITLE")
+                && diag.contains("noti:android.title"),
+                "diag carries field names");
+        ok(diag.contains("候选5") && diag.contains("可用1"),
+                "diag counts candidates/usable: " + diag);
+        ok(diag.contains("回声1") && diag.contains("数字ID1")
+                && diag.contains("太短1") && diag.contains("无字母1"),
+                "diag reject category counts: " + diag);
+        ok(!diag.contains("anymore")
+                && !diag.contains("6734013088778946561"),
+                "diag never contains lyric/id content");
+        // keeper regression on the English-title song shape
+        MusicState.LyricKeeper k2 = new MusicState.LyricKeeper();
+        eq(k2.update("com.luna.music", enTitle, enArtist,
+                        "see u anymore", "通知当前句"),
+                "see u anymore", "keeper accepts english line");
+        eq(k2.update("com.luna.music", enTitle, enArtist,
+                        null, ""),
+                "see u anymore",
+                "keeper retains english line on empty update");
+
         System.out.println("MusicStateTest OK (" + checks + " checks)");
     }
 }

@@ -833,6 +833,8 @@ public class MainActivity extends Activity implements Engine.Listener, MapPane.H
             return;
         }
         if (mapPane != null) mapPane.applyTileSourceIfChanged();
+        if (cabinFrame != null) cabinFrame.setBackground(Ui.glassAlpha(this, 24,
+                Prefs.moduleTransparency(this))); // v2.29 refresh on return
         applyImmersive();
         applyBrightness();
         float hud = Prefs.hudMirror(this) ? -1f : 1f;
@@ -972,7 +974,8 @@ public class MainActivity extends Activity implements Engine.Listener, MapPane.H
         mapRoot.addView(mapPane.getView(), new FrameLayout.LayoutParams(-1, -1));
 
         cabinFrame = new FrameLayout(this);
-        cabinFrame.setBackground(Ui.glass(this, 24));
+        cabinFrame.setBackground(Ui.glassAlpha(this, 24,
+                Prefs.moduleTransparency(this))); // v2.29 transparency-linked
         // v2.12: cabin consumes its own touches (never the map)
         cabinFrame.setClickable(true);
         cabinFrame.setFocusable(false);
