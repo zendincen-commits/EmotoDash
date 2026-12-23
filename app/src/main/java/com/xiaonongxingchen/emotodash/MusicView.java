@@ -362,7 +362,12 @@ public class MusicView extends View {
 
         // lyric line (real text only; fade on change)
         y += 24f * s;
-        String lyr = lyric != null ? lyric : "暂无歌词";
+        String lyr = lyric != null ? lyric
+                    : NaviNotificationListener.isConnected()
+                        ? "暂无歌词"
+                        : NaviNotificationListener.accessGranted()
+                            ? "暂无歌词（通知监听重连中）"
+                            : "暂无歌词（需开启通知使用权）";
         if (!lyr.equals(shownLyric)) {
             shownLyric = lyr;
             lyricAlpha = 0.15f;

@@ -1901,6 +1901,40 @@ public class MusicStateTest {
                     "Moments (时光)", "Leo Stannard/Kidnap"),
                     "纯音乐，请欣赏",
                     "v2.55 Moments noti line picked");
+            // v2.56: rebind escalation (log: granted but
+            // listener never bound, requestRebind no-op)
+            ok(MusicState.listenerRebindAction(true, true,
+                    0, 0, 0, 100000) == MusicState.REBIND_NONE,
+                    "v2.56 connected no rebind");
+            ok(MusicState.listenerRebindAction(false, false,
+                    1000, 0, 0, 100000) == MusicState.REBIND_NONE,
+                    "v2.56 ungranted never toggles");
+            ok(MusicState.listenerRebindAction(false, true,
+                    100000, 0, 0, 100000)
+                    == MusicState.REBIND_REQUEST,
+                    "v2.56 first unbound requests rebind");
+            ok(MusicState.listenerRebindAction(false, true,
+                    100000, 100000, 0, 110000)
+                    == MusicState.REBIND_NONE,
+                    "v2.56 request throttled");
+            ok(MusicState.listenerRebindAction(false, true,
+                    100000, 100000, 0, 121000)
+                    == MusicState.REBIND_TOGGLE,
+                    "v2.56 still unbound 20s toggles component");
+            ok(MusicState.listenerRebindAction(false, true,
+                    100000, 121000, 121000, 150000)
+                    == MusicState.REBIND_NONE,
+                    "v2.56 toggle throttled 2min");
+            ok(MusicState.listenerRebindAction(false, true,
+                    100000, 121000, 121000, 242000)
+                    == MusicState.REBIND_TOGGLE,
+                    "v2.56 toggle again after 2min");
+            // 汽水 regression again after v2.56 changes
+            String[] r56 = MusicState.resolveTitleArtist(
+                    "风吹过山岗", null, null, null, "山岗 — 某歌手",
+                    null, null);
+            eq(r56[2], "风吹过山岗",
+                    "v2.56 luna title lyric intact");
         }
         System.out.println("MusicStateTest OK (" + checks + " checks)");
     }

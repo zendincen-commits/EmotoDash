@@ -513,7 +513,17 @@ public final class MusicController {
     private static void collectExtras(Bundle b, String prefix,
             java.util.List<String> outCandidates,
             java.util.List<String> outNames) {
-        if (b == null) return;
+        collectExtras(b, prefix, outCandidates, outNames, 0);
+    }
+
+    /** v2.56: recurse into nested bundles (depth-capped) —
+     *  网易云 session extras carry hicar.media.bundle.*
+     *  entries whose payload sits one level down and was
+     *  invisible to the flat scan. */
+    private static void collectExtras(Bundle b, String prefix,
+            java.util.List<String> outCandidates,
+            java.util.List<String> outNames, int depth) {
+        if (b == null || depth > 3) return;
         for (String k : b.keySet()) {
             outNames.add(prefix + k);
             Object v = null;
@@ -531,6 +541,9 @@ public final class MusicController {
                             && !outCandidates.contains(s))
                         outCandidates.add(s);
                 }
+            } else if (v instanceof Bundle) {
+                collectExtras((Bundle) v, prefix + k + "/",
+                        outCandidates, outNames, depth + 1);
             }
         }
     }

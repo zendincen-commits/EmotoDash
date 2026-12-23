@@ -854,6 +854,35 @@ public final class MusicState {
         }
     }
 
+    // v2.56: listener rebind escalation. User log 2026-12-23
+    // (v2.55): media sessions connected (notification access
+    // granted — getActiveSessions would throw otherwise) yet
+    // the NotificationListenerService never bound and plain
+    // requestRebind changed nothing across minutes. After an
+    // overwrite install vivo can keep a stale listener
+    // binding; toggling the component enabled state forces
+    // the system to rebind it. Escalate: requestRebind first,
+    // component toggle only after 20 s still unbound, then at
+    // most every 2 min. Never toggle when access is not
+    // granted (that cannot grant it; the user must).
+    public static final int REBIND_NONE = 0;
+    public static final int REBIND_REQUEST = 1;
+    public static final int REBIND_TOGGLE = 2;
+    public static int listenerRebindAction(boolean connected,
+            boolean granted, long unboundSinceMs,
+            long lastRequestMs, long lastToggleMs, long nowMs) {
+        if (connected || !granted) return REBIND_NONE;
+        long unboundFor = unboundSinceMs > 0
+                ? Math.max(0, nowMs - unboundSinceMs) : 0;
+        if (unboundFor >= 20000
+                && (lastToggleMs <= 0
+                    || nowMs - lastToggleMs >= 120000))
+            return REBIND_TOGGLE;
+        if (lastRequestMs <= 0 || nowMs - lastRequestMs >= 30000)
+            return REBIND_REQUEST;
+        return REBIND_NONE;
+    }
+
     private static String firstText(String a, String b) {
         if (a != null && !a.trim().isEmpty()) return a.trim();
         if (b != null && !b.trim().isEmpty()) return b.trim();

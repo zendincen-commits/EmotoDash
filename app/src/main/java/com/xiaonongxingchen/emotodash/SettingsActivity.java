@@ -749,7 +749,7 @@ public class SettingsActivity extends Activity {
                 idx -> Prefs.setMusicProgressStyle(this, idx)));
         card.addView(Ui.divider(this));
         TextView musicInfo = Ui.text(this,
-                "歌词只显示音乐 App 给出的当前句；需通知使用权。详细说明见说明书/GitHub。",
+                "歌词只显示音乐 App 给出的当前句，需通知使用权。",
                 12.5f, Ui.SUB, false);
         musicInfo.setPadding(Ui.dp(this, 10), Ui.dp(this, 6),
                 Ui.dp(this, 10), Ui.dp(this, 8));

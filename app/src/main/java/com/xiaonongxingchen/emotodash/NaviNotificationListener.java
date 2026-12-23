@@ -3,6 +3,7 @@ package com.xiaonongxingchen.emotodash;
 import android.app.Notification;
 import android.content.ComponentName;
 import android.content.Context;
+import android.content.pm.PackageManager;
 import android.os.Bundle;
 import android.service.notification.NotificationListenerService;
 import android.service.notification.StatusBarNotification;
@@ -53,21 +54,78 @@ public class NaviNotificationListener extends NotificationListenerService {
     private static final java.util.Set<String> LOGGED_POST =
             java.util.concurrent.ConcurrentHashMap.newKeySet();
     private static volatile long lastRebindMs;
+    private static volatile long lastToggleMs;
+    private static volatile long unboundSinceMs;
+    private static volatile Boolean lastGranted;
+    /** v2.56: for the music page hint — lyric missing
+     *  because the listener is unbound reads differently
+     *  from a song that simply has no lyric. */
+    public static boolean isConnected() { return instance != null; }
+    public static boolean accessGranted() {
+        return Boolean.TRUE.equals(lastGranted);
+    }
 
-    /** v2.55: after an overwrite install / process restart
-     *  the listener may stay unbound while media sessions
-     *  still answer — then no notification is ever seen.
-     *  Ask the system to rebind (throttled). */
+    /** v2.55/v2.56: after an overwrite install / process
+     *  restart the listener may stay unbound while media
+     *  sessions still answer — then no notification is ever
+     *  seen （网易云歌词只在通知里）. User log 2026-12-23:
+     *  requestRebind alone never reconnected it. Escalate
+     *  per MusicState.listenerRebindAction: requestRebind,
+     *  then toggle the component enabled state (forces the
+     *  system to rebind a stale binding), throttled. The
+     *  granted state is logged on change so the next log
+     *  separates 未授予 from 已授予但未绑定. */
     public static void ensureBound(Context ctx) {
-        if (instance != null || ctx == null) return;
+        if (ctx == null) return;
+        if (instance != null) { unboundSinceMs = 0; return; }
         long now = System.currentTimeMillis();
-        if (now - lastRebindMs < 30000) return;
-        lastRebindMs = now;
+        if (unboundSinceMs <= 0) unboundSinceMs = now;
+        ComponentName cn = new ComponentName(ctx,
+                NaviNotificationListener.class);
+        boolean granted = false;
         try {
-            requestRebind(new ComponentName(ctx,
-                    NaviNotificationListener.class));
-            ErrorLog.log("lyric", "通知监听未连接，已请求重新绑定");
+            String enabled = android.provider.Settings.Secure
+                    .getString(ctx.getContentResolver(),
+                            "enabled_notification_listeners");
+            if (enabled != null)
+                for (String part : enabled.split(":")) {
+                    ComponentName c =
+                            ComponentName.unflattenFromString(part);
+                    if (cn.equals(c)) { granted = true; break; }
+                }
         } catch (Throwable ignored) {}
+        if (lastGranted == null || lastGranted != granted) {
+            lastGranted = granted;
+            ErrorLog.log("lyric", "通知使用权="
+                    + (granted ? "已授予" : "未授予")
+                    + " 监听=未连接");
+        }
+        int action = MusicState.listenerRebindAction(false,
+                granted, unboundSinceMs, lastRebindMs,
+                lastToggleMs, now);
+        try {
+            if (action == MusicState.REBIND_TOGGLE) {
+                lastToggleMs = now;
+                lastRebindMs = now;
+                PackageManager pm = ctx.getPackageManager();
+                pm.setComponentEnabledSetting(cn,
+                        PackageManager.COMPONENT_ENABLED_STATE_DISABLED,
+                        PackageManager.DONT_KILL_APP);
+                pm.setComponentEnabledSetting(cn,
+                        PackageManager.COMPONENT_ENABLED_STATE_ENABLED,
+                        PackageManager.DONT_KILL_APP);
+                requestRebind(cn);
+                ErrorLog.log("lyric",
+                        "通知监听仍未连接，已切换组件状态强制重绑");
+            } else if (action == MusicState.REBIND_REQUEST) {
+                lastRebindMs = now;
+                requestRebind(cn);
+                ErrorLog.log("lyric",
+                        "通知监听未连接，已请求重新绑定");
+            }
+        } catch (Throwable t) {
+            ErrorLog.logError("lyric", t);
+        }
     }
 
     private static void refreshDiag(int activeCount) {
@@ -111,19 +169,39 @@ public class NaviNotificationListener extends NotificationListenerService {
                     if (l != null && l.length() > 0
                             && !c.all.contains(l.toString()))
                         c.all.add(l.toString());
-            for (String k : ex.keySet()) {
-                Object v = null;
-                try { v = ex.get(k); } catch (Throwable ignored) {}
-                if (names.length() < 400) names.append(k).append(' ');
-                if (v instanceof CharSequence
-                        && ((CharSequence) v).length() > 0) {
-                    String s = v.toString();
-                    if (!c.all.contains(s)) c.all.add(s);
-                }
-            }
+            collectBundleText(ex, "", c.all, names, 0);
             c.names = names.toString().trim();
             return c;
         } catch (Throwable ignored) { return null; }
+    }
+
+    /** v2.56: text values from a Bundle, recursing into
+     *  nested bundles (depth-capped) — some players park
+     *  lyric/custom text one level down (e.g. hicar-style
+     *  bundles); field NAMES only ever logged. */
+    static void collectBundleText(Bundle b, String prefix,
+            java.util.List<String> out, StringBuilder names,
+            int depth) {
+        if (b == null || depth > 3) return;
+        for (String k : b.keySet()) {
+            Object v = null;
+            try { v = b.get(k); } catch (Throwable ignored) {}
+            if (names != null && names.length() < 400)
+                names.append(prefix).append(k).append(' ');
+            if (v instanceof CharSequence
+                    && ((CharSequence) v).length() > 0) {
+                String s = v.toString();
+                if (!out.contains(s)) out.add(s);
+            } else if (v instanceof CharSequence[]) {
+                for (CharSequence cs : (CharSequence[]) v)
+                    if (cs != null && cs.length() > 0
+                            && !out.contains(cs.toString()))
+                        out.add(cs.toString());
+            } else if (v instanceof Bundle) {
+                collectBundleText((Bundle) v, prefix + k + "/",
+                        out, names, depth + 1);
+            }
+        }
     }
 
     private static Cached lookup(String pkg, String songTitle,
@@ -210,6 +288,7 @@ public class NaviNotificationListener extends NotificationListenerService {
     @Override
     public void onListenerConnected() {
         instance = this;
+        unboundSinceMs = 0;
         // v2.55: seed the cache with already-active media /
         // music notifications — after an update the playing
         // app may not re-post until the next lyric line.
@@ -231,6 +310,8 @@ public class NaviNotificationListener extends NotificationListenerService {
     @Override
     public void onListenerDisconnected() {
         if (instance == this) instance = null;
+        unboundSinceMs = System.currentTimeMillis();
+        ErrorLog.log("lyric", "通知监听已断开");
     }
 
     /** {title, text, subText} of the given package's active
