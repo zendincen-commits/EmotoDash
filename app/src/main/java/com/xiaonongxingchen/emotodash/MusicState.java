@@ -193,6 +193,13 @@ public final class MusicState {
             return REJECT_URL_PKG;
         if (t.matches("^[A-Za-z][A-Za-z0-9_]*(\\.[A-Za-z][A-Za-z0-9_]*)+$"))
             return REJECT_URL_PKG; // package-name shaped
+        // v2.58: qualified class names from system extras
+        // (android.template = "android.app.Notification$MediaStyle"
+        // was deep-scanned and shown as the lyric after a track
+        // change) — $-inner-class / dotted spaceless system names
+        if (t.indexOf(' ') < 0 && t.indexOf('.') > 0
+                && t.matches("^[A-Za-z][A-Za-z0-9_.$]*$"))
+            return REJECT_URL_PKG;
         if (t.matches("^\\d{1,2}:\\d{2}(:\\d{2})?$"))
             return REJECT_BANNER;
         int letters = 0, digits = 0, spaces = 0;
@@ -387,6 +394,20 @@ public final class MusicState {
                                    String notiSubText,
                                    String songTitle, String artist,
                                    String album) {
+        return pickLyric(metadataLyric, notiTitle, notiText,
+                notiSubText, songTitle, artist, album,
+                (String[]) null);
+    }
+
+    /** v2.61: extraNames = previous track title/artist — a
+     *  lagging notification carrying the previous combo must
+     *  not win over the real current line. */
+    public static String pickLyric(String metadataLyric,
+                                   String notiTitle, String notiText,
+                                   String notiSubText,
+                                   String songTitle, String artist,
+                                   String album,
+                                   String[] extraNames) {
         String fromMeta = lyricStampCount(metadataLyric) >= 2
                 ? null
                 : cleanLyric(metadataLyric, songTitle,
@@ -397,29 +418,78 @@ public final class MusicState {
         // English) lyric sentence riding the title/sub-text.
         // Small priority bonus keeps text > sub-text > title on
         // near-ties, as before.
-        String[] candidates = {notiText, notiSubText, notiTitle};
-        int[] bonus = {6, 3, 0};
-        String best = null;
-        int bestScore = -1;
+        String[] r = pickNotificationLyricRaw(
+                new String[]{notiText, notiSubText, notiTitle},
+                new int[]{6, 3, 0}, songTitle, artist, album,
+                extraNames);
+        return r == null ? null : r[0];
+    }
+
+    /** v2.62: why a notification-field candidate cannot be the
+     *  current line, or null when it can compete. This is the
+     *  FULL filter the notification pick applies (echo / combo /
+     *  tight-combo / class-name / banner via cleanLyric), shared
+     *  with the candidate diagnostics so a field's logged verdict
+     *  matches the pick exactly. A multi-stamp LRC blob is not a
+     *  current line here (the position-aware deep scan owns it),
+     *  reported as 整段LRC. Category only, never content. */
+    public static String notificationRejectReason(String raw,
+            String songTitle, String artist, String album,
+            String[] extraNames) {
+        if (raw == null || raw.trim().isEmpty()) return REJECT_EMPTY;
+        if (lyricStampCount(raw) >= 2) return "整段LRC";
+        // v2.54: 网易云通知标题「歌名-歌手」无空格组合不是歌词句
+        if (splitTightCombo(raw, songTitle, artist) != null)
+            return REJECT_COMBO;
+        String[] sc2 = splitCombo(raw);
+        if (sc2 != null && (isEcho(sc2[0], songTitle)
+                || isEcho(sc2[1], artist)))
+            return REJECT_COMBO;
+        if (comboVsNames(raw, songTitle, artist, extraNames))
+            return REJECT_COMBO;
+        return lyricRejectReason(raw, songTitle, artist, album,
+                extraNames);
+    }
+
+    /** v2.62: scored pick over EVERY explicit notification field
+     *  (title / text / subText / bigText / infoText /
+     *  summaryText / textLines / tickerText — the caller supplies
+     *  values + per-field bonus). User log/video 2026-12-23
+     *  (v2.61): 网易云 title was the song-name echo, text the
+     *  「歌名-歌手」 combo, subText empty, deep scan found
+     *  nothing, yet vivo's media island showed the current line
+     *  — it must ride one of the notification fields the old
+     *  pick never read (deep scan skips android.* extras, and
+     *  tickerText is not an extra at all). Every field still
+     *  passes the same echo/combo/class-name filters, so a
+     *  combo or echo in bigText/ticker can never pose as the
+     *  lyric, and 汽水's title-field line still wins before this
+     *  group is consulted. Returns {cleanedLine, rawValue,
+     *  index} or null (暂无歌词, never fabricated). */
+    public static String[] pickNotificationLyricRaw(
+            String[] candidates, int[] bonus, String songTitle,
+            String artist, String album, String[] extraNames) {
+        if (candidates == null) return null;
+        String best = null, bestRaw = null;
+        int bestScore = -1, bestIdx = -1;
         for (int i = 0; i < candidates.length; i++) {
-            // v2.52: a multi-stamp LRC blob in the notification
-            // is not a current line — cleanLyric would pin its
-            // first line and block the position-aware deep scan
-            if (lyricStampCount(candidates[i]) >= 2) continue;
-            // v2.54: 网易云通知标题「歌名-歌手」无空格组合
-            // 不是歌词句，曾以高分抢过正文当前句
-            if (splitTightCombo(candidates[i], songTitle, artist)
-                    != null) continue;
-            String[] sc2 = splitCombo(candidates[i]);
-            if (sc2 != null && (isEcho(sc2[0], songTitle)
-                    || isEcho(sc2[1], artist))) continue;
+            if (notificationRejectReason(candidates[i], songTitle,
+                    artist, album, extraNames) != null)
+                continue;
             String v = cleanLyric(candidates[i], songTitle,
-                    artist, album);
+                    artist, album, extraNames);
             if (v == null) continue;
-            int sc = lyricScore(v) + bonus[i];
-            if (sc > bestScore) { bestScore = sc; best = v; }
+            int sc = lyricScore(v)
+                    + (bonus != null && i < bonus.length
+                            ? bonus[i] : 0);
+            if (sc > bestScore) {
+                bestScore = sc; best = v;
+                bestRaw = candidates[i]; bestIdx = i;
+            }
         }
-        return best;
+        return best == null ? null
+                : new String[]{best, bestRaw,
+                        String.valueOf(bestIdx)};
     }
 
     /** Display name for the playing app: known packages map to
@@ -468,6 +538,14 @@ public final class MusicState {
     public static String[] pickLyricFromCandidatesRaw(
             java.util.List<String> candidates, String songTitle,
             String artist, String album, long positionMs) {
+        return pickLyricFromCandidatesRaw(candidates, songTitle,
+                artist, album, positionMs, (String[]) null);
+    }
+
+    public static String[] pickLyricFromCandidatesRaw(
+            java.util.List<String> candidates, String songTitle,
+            String artist, String album, long positionMs,
+            String[] extraNames) {
         if (candidates == null) return null;
         // v2.25: scored, not first-wins — an ID/echo fragment
         // early in the list must not beat a real lyric sentence
@@ -504,7 +582,11 @@ public final class MusicState {
             } else {
                 if (splitTightCombo(c, songTitle, artist) != null)
                     continue;
-                v = cleanLyric(c, songTitle, artist, album);
+                if (comboVsNames(c, songTitle, artist,
+                        extraNames))
+                    continue;
+                v = cleanLyric(c, songTitle, artist, album,
+                        extraNames);
                 if (v == null) continue;
                 sc = lyricScore(v);
                 long stamp = lyricStampMs(c);
@@ -576,6 +658,12 @@ public final class MusicState {
             if (nc.equals(nn)) return true;
             String ns = normEcho(stripVersionSuffix(name));
             if (!ns.isEmpty() && nc.equals(ns)) return true;
+            // v2.58: candidate carrying the parenthetical
+            // ("夢灯籠（梦灯笼）" vs title "夢灯籠") is still
+            // the song name, not a lyric line
+            String cs = normEcho(stripVersionSuffix(candidate));
+            if (!cs.isEmpty() && (cs.equals(nn) || cs.equals(ns)))
+                return true;
             if (nn.length() >= 3 && nc.contains(nn)
                     && nc.length() <= nn.length() + 1) return true;
             if (nc.length() >= 3 && nn.contains(nc)
@@ -629,6 +717,66 @@ public final class MusicState {
         return null;
     }
 
+    /** v2.61: candidate is "Artist - Song" / "Song - Artist"
+     *  combo METADATA for one of the given name pairs (current
+     *  AND previous track), not a lyric line. User log/video
+     *  2026-12-23 (v2.60): 网易云 notification text carried the
+     *  PREVIOUS track's combo ("漂移的人 (Drifting Man) - Love
+     *  Me Anymore", halves echoing neither CURRENT name), so
+     *  every current-name echo/combo check passed it, it won
+     *  via title-field candidate AND notification text, and
+     *  the deep scan (where a real line may sit) never ran.
+     *  Also catches halves echoing each other and a half that
+     *  is itself title+artist concatenated
+     *  ("江上青山JasonYama - 江上青山JasonYama"). A dash lyric
+     *  whose halves echo no known name stays usable. */
+    public static boolean isComboMetadata(String candidate,
+                                          String... names) {
+        if (candidate == null) return false;
+        String[] c = splitCombo(candidate);
+        if (c == null) return false;
+        if (isEcho(c[0], c[1])) return true;
+        if (names == null) return false;
+        for (String n : names)
+            if (n != null && (isEcho(c[0], n) || isEcho(c[1], n)))
+                return true;
+        // half = title+artist concatenation (either order,
+        // version suffixes stripped on either side)
+        for (int i = 0; i < names.length; i++)
+            for (int j = 0; j < names.length; j++) {
+                if (i == j || names[i] == null || names[j] == null)
+                    continue;
+                String a = normEcho(stripVersionSuffix(names[i]));
+                String b = normEcho(names[j]);
+                String a2 = normEcho(names[i]);
+                String b2 = normEcho(stripVersionSuffix(names[j]));
+                if (a.length() < 2 || b.length() < 2) continue;
+                for (String half : c) {
+                    String nh = normEcho(half);
+                    String hs = normEcho(stripVersionSuffix(half));
+                    if (nh.equals(a + b) || nh.equals(a2 + b2)
+                            || hs.equals(a + b)
+                            || hs.equals(a2 + b2))
+                        return true;
+                }
+                String nc = normEcho(candidate);
+                if (nc.equals(a + b) || nc.equals(a2 + b2))
+                    return true;
+            }
+        return false;
+    }
+
+    static boolean comboVsNames(String c, String title,
+                                String artist,
+                                String[] extraNames) {
+        java.util.List<String> ns = new java.util.ArrayList<>();
+        ns.add(title); ns.add(artist);
+        if (extraNames != null)
+            for (String e : extraNames) ns.add(e);
+        return isComboMetadata(c,
+                ns.toArray(new String[0]));
+    }
+
     /**
      * Resolve display title/artist from raw metadata + the
      * playing app's notification title. Some players （汽水音乐）
@@ -663,8 +811,94 @@ public final class MusicState {
                                               String displaySubtitle,
                                               String notiTitle,
                                               String notiText) {
+        return resolveTitleArtist(metaTitle, displayTitle, artist,
+                albumArtist, displaySubtitle, notiTitle, notiText,
+                null, null);
+    }
+
+    /** v2.61: prevTitle/prevArtist — the lagging notification
+     *  text is the previous track's combo; the dash-lyric
+     *  allowance below must not adopt it as a lyric. */
+    public static String[] resolveTitleArtist(String metaTitle,
+                                              String displayTitle,
+                                              String artist,
+                                              String albumArtist,
+                                              String displaySubtitle,
+                                              String notiTitle,
+                                              String notiText,
+                                              String prevTitle,
+                                              String prevArtist) {
+        return resolveTitleArtist(metaTitle, displayTitle, artist,
+                albumArtist, displaySubtitle, notiTitle, notiText,
+                prevTitle, prevArtist, null);
+    }
+
+    /** v2.63: album-aware. User log/video 2026-12-23 (v2.62):
+     *  网易云 notification text was 「歌手 - 专辑」
+     *  ("DJ Snake/Justin Bieber - Running Trax 2017 -
+     *  Ministry of Sound"), the generic combo search adopted
+     *  it as Song-Artist, so the artist showed as the song
+     *  title, the album as the singer and the real song
+     *  title (title field + notification title agreed on it)
+     *  was selected as the lyric. An Artist-Album combo is
+     *  not a Song-Artist combo. */
+    public static String[] resolveTitleArtist(String metaTitle,
+                                              String displayTitle,
+                                              String artist,
+                                              String albumArtist,
+                                              String displaySubtitle,
+                                              String notiTitle,
+                                              String notiText,
+                                              String prevTitle,
+                                              String prevArtist,
+                                              String album) {
         String titleField = firstText(metaTitle, displayTitle);
         String plainArtist = firstText(artist, albumArtist);
+        // v2.59: 网易云 video — artist shown as song title,
+        // song title shown as the lyric, singer 未知歌手，
+        // while the notification title plainly read
+        // 「歌名-歌手」 and its text carried the current
+        // line. Metadata field roles had shifted (a bogus
+        // same-name combo / swapped fields hijacked the
+        // generic combo search below). When the
+        // notification title is a Song-Artist combo whose
+        // half echoes ANY known metadata field, it is
+        // authoritative for title/singer; a title field
+        // echoing either half is a name, never a lyric.
+        String[] knowns = {titleField, plainArtist, metaTitle,
+                displayTitle, displaySubtitle, albumArtist};
+        String[] nc = splitCombo(notiTitle);
+        if (nc == null)
+            for (String k : knowns) {
+                nc = splitTightCombo(notiTitle, k, null);
+                if (nc != null) break;
+            }
+        if (nc != null && !isEcho(nc[0], nc[1])
+                && nc[0].length() <= 48 && nc[1].length() <= 48
+                && nc[0].trim().split("\\s+").length <= 5
+                && nc[1].trim().split("\\s+").length <= 5
+                && (isEcho(nc[0], knowns) || isEcho(nc[1], knowns))) {
+            String singer = nc[1];
+            // fuller plain artist list beats the combo tail,
+            // unless it is really the song title (swapped)
+            if (plainArtist != null
+                    && splitCombo(plainArtist) == null
+                    && !isEcho(plainArtist, nc[0])
+                    && !normEcho(plainArtist).isEmpty())
+                singer = plainArtist;
+            String cand = null;
+            String[] titleFields = {metaTitle, displayTitle};
+            for (String tf : titleFields)
+                if (tf != null && !isEcho(tf, nc[0], nc[1], singer)
+                        && normEcho(tf).length() >= 2
+                        && !isNonLyricText(tf)) {
+                    cand = tf.trim();
+                    break;
+                }
+            if (normEcho(singer).equals(normEcho(nc[0])))
+                singer = "";
+            return new String[]{nc[0], singer, cand};
+        }
         String[] combo = null;
         String[] comboSrc = {displaySubtitle, notiTitle, notiText,
                 displayTitle, plainArtist, albumArtist};
@@ -676,6 +910,40 @@ public final class MusicState {
                 combo = splitTightCombo(comboSrc[i], titleField,
                         plainArtist);
             if (combo == null) continue;
+            // v2.63: a combo source that IS the album, or a
+            // combo half echoing the album, is album metadata
+            if (album != null && !album.trim().isEmpty()
+                    && (isEcho(comboSrc[i], album)
+                        || isEcho(combo[0], album)
+                        || isEcho(combo[1], album))) {
+                combo = null;
+                continue;
+            }
+            // v2.59: same-name combo ("Artist — Artist")
+            // hijacked title/singer and left singer empty
+            // after de-duplication; keep searching
+            if (isEcho(combo[0], combo[1])) {
+                combo = null;
+                continue;
+            }
+            // v2.59: reversed "Artist - Song" combo (left
+            // echoes the artist field, right echoes the
+            // title field) — swap back to Song-Artist
+            if (plainArtist != null && titleField != null
+                    && isEcho(combo[0], plainArtist)
+                    && isEcho(combo[1], titleField)
+                    && !isEcho(combo[0], titleField))
+                combo = new String[]{combo[1], combo[0]};
+            // v2.63: 「歌手 - 专辑/其他」 — left half is the
+            // known artist but the right half is not the known
+            // song title, so this is not Song-Artist (the
+            // reversed Artist-Song case was swapped above)
+            if (plainArtist != null
+                    && isEcho(combo[0], plainArtist)
+                    && !isEcho(combo[1], titleField)) {
+                combo = null;
+                continue;
+            }
             // v2.29: an English lyric line with " - " in the
             // notification title/text ("I don't wanna - see u
             // anymore") is not a "Song — Artist" combo when
@@ -699,8 +967,11 @@ public final class MusicState {
         if (combo != null) {
             title = combo[0];
             singer = combo[1];
-            // a plain (non-combo) artist field beats the combo tail
+            // a plain (non-combo) artist field beats the combo
+            // tail, unless it echoes the song title (swapped
+            // metadata roles, v2.59)
             if (plainArtist != null && splitCombo(plainArtist) == null
+                    && !isEcho(plainArtist, title)
                     && !normEcho(plainArtist).isEmpty())
                 singer = plainArtist;
             if (titleField != null
@@ -732,23 +1003,37 @@ public final class MusicState {
         }
         if (title == null) title = "";
         if (singer == null) singer = "";
-        // v2.23 extra lyric candidates from unused fields
+        // v2.23 extra lyric candidates from unused fields;
+        // v2.59: notification TEXT first — it carries the
+        // current line for 网易云， while the notification
+        // title is the Song-Artist combo and must not be
+        // grabbed as a lyric before the text is checked
         if (lyricCand == null) {
-            String[] fields = {displaySubtitle, notiTitle, notiText};
+            String[] fields = {notiText, displaySubtitle, notiTitle};
             for (int fi = 0; fi < fields.length; fi++) {
                 String f = fields[fi];
                 if (f == null || f.trim().length() < 2) continue;
                 String[] fc = splitCombo(f);
+                if (fc == null)
+                    fc = splitTightCombo(f, title, singer);
                 if (fc != null) {
                     // combo metadata blocks the field, except a
                     // dash-bearing lyric line in the notification
                     // fields whose halves echo neither name
-                    boolean dashLyric = fi > 0
+                    boolean dashLyric = f != displaySubtitle
                             && !isEcho(fc[0], title, singer)
-                            && !isEcho(fc[1], title, singer);
+                            && !isEcho(fc[1], title, singer)
+                            && !isComboMetadata(f, title, singer,
+                                    prevTitle, prevArtist);
                     if (!dashLyric) continue;
                 }
                 if (isEcho(f, title, singer)) continue;
+                // v2.61: previous track's name/combo riding a
+                // lagging notification field is not a lyric
+                if (isEcho(f, prevTitle, prevArtist)
+                        || isComboMetadata(f, title, singer,
+                                prevTitle, prevArtist))
+                    continue;
                 // a field serving as the singer fallback is the
                 // artist, not a lyric — unless a real artist
                 // field exists, freeing the subtitle to be lyric
@@ -766,7 +1051,9 @@ public final class MusicState {
             singer = ac[1];
         if (normEcho(singer).equals(normEcho(title))) singer = "";
         if (lyricCand != null && (isEcho(lyricCand, title, singer)
-                || isNonLyricText(lyricCand)))
+                || isNonLyricText(lyricCand)
+                || isComboMetadata(lyricCand, title, singer,
+                        prevTitle, prevArtist)))
             lyricCand = null;
         return new String[]{title, singer, lyricCand};
     }
@@ -816,6 +1103,21 @@ public final class MusicState {
                 || isEcho(c[0], artist) || isEcho(c[1], songTitle);
     }
 
+    /** v2.59: is this text merely one half (song or artist
+     *  name) of the notification title combo? Such a
+     *  title-field candidate must not outrank the
+     *  notification text current line （网易云 video: song
+     *  title displayed as the lyric). */
+    public static boolean isNotiComboHalf(String text,
+            String notiTitle, String songTitle, String artist) {
+        if (text == null || notiTitle == null) return false;
+        String[] c = splitCombo(notiTitle);
+        if (c == null) c = splitTightCombo(notiTitle, text, null);
+        if (c == null) c = splitTightCombo(notiTitle, songTitle,
+                artist);
+        return c != null && (isEcho(text, c[0]) || isEcho(text, c[1]));
+    }
+
     /** v2.55: is a cached notification still usable as the
      *  lyric source? vivo's media island removes the original
      *  notification right after posting, so deleting the cache
@@ -862,7 +1164,10 @@ public final class MusicState {
     // overwrite install vivo can keep a stale listener
     // binding; toggling the component enabled state forces
     // the system to rebind it. Escalate: requestRebind first,
-    // component toggle only after 20 s still unbound, then at
+    // component toggle after 5 s still unbound (v2.57 log:
+    // requestRebind did nothing for 88 s, the toggle then
+    // connected in 1 s; 20 s was too patient and the check
+    // only ran on start/refresh), then at
     // most every 2 min. Never toggle when access is not
     // granted (that cannot grant it; the user must).
     public static final int REBIND_NONE = 0;
@@ -874,7 +1179,7 @@ public final class MusicState {
         if (connected || !granted) return REBIND_NONE;
         long unboundFor = unboundSinceMs > 0
                 ? Math.max(0, nowMs - unboundSinceMs) : 0;
-        if (unboundFor >= 20000
+        if (unboundFor >= 5000
                 && (lastToggleMs <= 0
                     || nowMs - lastToggleMs >= 120000))
             return REBIND_TOGGLE;
@@ -1343,6 +1648,20 @@ public final class MusicState {
         private final float[] bandBase = new float[GLOW_BANDS];
         private final float[] bandGain = new float[GLOW_BANDS];
         private boolean bandsLive;
+        // v2.69 silent-capture fallback (user: 音波没了，
+        // 光晕也小了）: real sampling can be "active" yet
+        // deliver an all-zero FFT (Visualizer session 0
+        // muted by the OEM / another app) — every band gain
+        // then sits on the 0.06 floor (glow small + dim),
+        // the drum detector never fires, and simulated
+        // beats stay suppressed because real mode is on.
+        // Sustained near-zero / missing bands while playing
+        // therefore fall back to the simulated rhythm +
+        // simulated band gains (original glow size); the
+        // moment real bands carry sound again, real mode
+        // resumes on its own. Honest: fallback beats are
+        // simulated, logged as such (sonic stats silent=).
+        private float silentSec;
         public int spawnedTotal;
         public SonicFx() {
             java.util.Arrays.fill(ages, -1f);
@@ -1428,17 +1747,50 @@ public final class MusicState {
         public float glowTime() { return glowTime; }
         /** Smoothed halo drive amp 0..1 (silky motion). */
         public float glowAmp() { return glowAmp; }
+        /** v2.69: seconds of near-zero/missing bands while
+         *  playing before the simulated fallback engages
+         *  (short song intros / quiet passages keep real
+         *  mode; a muted capture engages in ~2s). */
+        public static final float SILENT_FALLBACK_SEC = 2.0f;
+        /** Band peak below this = capture carries no sound
+         *  (a silent FFT is exactly 0; quiet music is well
+         *  above this in at least one band). */
+        public static final float SILENT_BAND_PEAK = 0.01f;
+        /** True while the silent-capture fallback should
+         *  drive beats/glow instead of the dead real feed. */
+        public boolean silentFallback() {
+            return silentSec >= SILENT_FALLBACK_SEC;
+        }
+        public float silentSeconds() { return silentSec; }
         /** Feed real spectrum bands (null = simulated):
          *  attack fast, release slow, so a band that rises
          *  lights its glow segment promptly and lets it
          *  settle silkily （那段频率起来了光就起来）. */
         public void feedBands(float[] bands, float dtSec) {
-            if (bands == null || bands.length < GLOW_BANDS) {
+            feedBands(bands, dtSec, true);
+        }
+        public void feedBands(float[] bands, float dtSec,
+                boolean playing) {
+            float dt = dtSec < 0f ? 0f : Math.min(dtSec, 0.1f);
+            float peak = 0f;
+            if (bands != null && bands.length >= GLOW_BANDS)
+                for (int i = 0; i < GLOW_BANDS; i++)
+                    peak = Math.max(peak, bands[i]);
+            if (peak >= SILENT_BAND_PEAK) {
+                silentSec = 0f; // real sound: real mode
+            } else if (playing) {
+                // paused silence is legitimate — only a
+                // playing song with a dead capture counts
+                silentSec = Math.min(30f, silentSec + dt);
+            }
+            if (bands == null || bands.length < GLOW_BANDS
+                    || silentFallback()) {
+                // missing or proven-silent feed: simulated
+                // segment gains keep the glow at full size
                 bandsLive = false;
                 return;
             }
             bandsLive = true;
-            float dt = dtSec < 0f ? 0f : Math.min(dtSec, 0.1f);
             float mean = 0f;
             for (int i = 0; i < GLOW_BANDS; i++)
                 mean += Math.max(0f, Math.min(1.2f, bands[i]));
@@ -1847,7 +2199,20 @@ public final class MusicState {
             boolean songChanged = pkgChanged
                     || (cand != null && !ti.isEmpty()
                             && !this.title.isEmpty()
-                            && !ti.equals(this.title));
+                            && !ti.equals(this.title))
+                    // v2.60: title changed and the kept line is
+                    // just the OLD song/artist name (lagging
+                    // title field posed as lyric) — clear it
+                    // even with no replacement candidate, else
+                    // the previous song name stays on screen
+                    || (lyric != null && !ti.isEmpty()
+                            && !this.title.isEmpty()
+                            && !ti.equals(this.title)
+                            && (isEcho(lyric, this.title,
+                                    this.artist)
+                                || isComboMetadata(lyric,
+                                        this.title,
+                                        this.artist)));
             if (songChanged) {
                 lyric = null; source = ""; emptyUpdates = 0;
                 lyricSincePos = lyricSinceWall = -1;
@@ -1957,6 +2322,72 @@ public final class MusicState {
         }
     }
 
+    // ---------- v2.64 网易云联网歌词 ----------
+    /** v2.64 evidence (user log 2026-12-23 22:47): NetEase
+     *  exposes NO current lyric line in any readable channel
+     *  — notification title=song, text=artist-album combo,
+     *  sub/big/info/summary/lines empty, ticker=banner,
+     *  metadata LYRICS empty, hicar extras=style only. The
+     *  line vivo's island shows never reaches us. But
+     *  MEDIA_ID is the NetEase song id, so fetch the real
+     *  timed lyric for that id from NetEase's lyric endpoint
+     *  and pick by playback position. Only the song id is
+     *  sent; failure = 暂无歌词, never fabricated. */
+    public static String neteaseSongId(String pkg, String mediaId) {
+        if (!"com.netease.cloudmusic".equals(pkg)) return null;
+        if (mediaId == null) return null;
+        String id = mediaId.trim();
+        return id.matches("[0-9]{5,12}") ? id : null;
+    }
+
+    /** Extract lrc.lyric from the lyric endpoint JSON.
+     *  Returns null for nolyric/uncollected/malformed. */
+    public static String extractNeteaseLrc(String json) {
+        if (json == null) return null;
+        if (json.contains("\"nolyric\":true")
+                || json.contains("\"uncollected\":true"))
+            return null;
+        int lrc = json.indexOf("\"lrc\"");
+        if (lrc < 0) return null;
+        int key = json.indexOf("\"lyric\"", lrc);
+        if (key < 0) return null;
+        int colon = json.indexOf(':', key);
+        if (colon < 0) return null;
+        int i = colon + 1;
+        while (i < json.length()
+                && Character.isWhitespace(json.charAt(i))) i++;
+        if (i >= json.length() || json.charAt(i) != '"')
+            return null;
+        StringBuilder out = new StringBuilder();
+        for (i++; i < json.length(); i++) {
+            char c = json.charAt(i);
+            if (c == '"') break;
+            if (c == '\\' && i + 1 < json.length()) {
+                char e = json.charAt(++i);
+                switch (e) {
+                    case 'n': out.append('\n'); break;
+                    case 'r': out.append('\r'); break;
+                    case 't': out.append('\t'); break;
+                    case 'u':
+                        if (i + 4 < json.length()) {
+                            try {
+                                out.append((char) Integer.parseInt(
+                                        json.substring(i + 1, i + 5),
+                                        16));
+                                i += 4;
+                            } catch (NumberFormatException ex) {
+                                out.append('u');
+                            }
+                        }
+                        break;
+                    default: out.append(e); break;
+                }
+            } else out.append(c);
+        }
+        String r = out.toString().trim();
+        return r.isEmpty() ? null : r;
+    }
+
     // ---------- v2.14 multi-line lyrics (real text only) ----------
     /** Parse a full lyric text (LRC with [mm:ss.xx] stamps, or
      *  plain multi-line) into display lines. Header tags and
@@ -2051,16 +2482,28 @@ public final class MusicState {
      *  constants (diagnostic counts only, no content logged). */
     static String lineRejectReason(String line, String songTitle,
                                    String artist, String album) {
+        return lineRejectReason(line, songTitle, artist, album,
+                null);
+    }
+
+    static String lineRejectReason(String line, String songTitle,
+                                   String artist, String album,
+                                   String[] extraNames) {
         String r = nonLyricReason(line); // v2.25 ID/URL guard
         if (r != null) return r;
         // a "Song — Artist" combo line is metadata, not a lyric
         // (checked before echo so diagnostics classify it as
-        // combo, not plain echo)
+        // combo, not plain echo); v2.61 also the PREVIOUS
+        // track's combo (lagging notification text)
         String[] combo = splitCombo(line);
         if (combo != null && (isEcho(combo[0], songTitle, artist)
-                || isEcho(combo[1], songTitle, artist)))
+                || isEcho(combo[1], songTitle, artist)
+                || comboVsNames(line, songTitle, artist,
+                        extraNames)))
             return REJECT_COMBO;
-        if (isEcho(line, songTitle, artist, album))
+        if (isEcho(line, songTitle, artist, album)
+                || (extraNames != null
+                    && isEcho(line, extraNames)))
             return REJECT_ECHO;
         if (isBannerText(line)) return REJECT_BANNER;
         return null;
@@ -2080,7 +2523,15 @@ public final class MusicState {
 
     public static String cleanLyric(String raw, String songTitle,
                                     String artist, String album) {
-        return firstLyricLine(raw, songTitle, artist, album, null);
+        return firstLyricLine(raw, songTitle, artist, album, null,
+                null);
+    }
+
+    public static String cleanLyric(String raw, String songTitle,
+                                    String artist, String album,
+                                    String[] extraNames) {
+        return firstLyricLine(raw, songTitle, artist, album, null,
+                extraNames);
     }
 
     /** Shared scan behind cleanLyric / lyricRejectReason.
@@ -2088,7 +2539,7 @@ public final class MusicState {
      *  seen when no usable line exists. */
     private static String firstLyricLine(String raw,
             String songTitle, String artist, String album,
-            StringBuilder reasonOut) {
+            StringBuilder reasonOut, String[] extraNames) {
         if (raw == null) {
             if (reasonOut != null) reasonOut.append(REJECT_EMPTY);
             return null;
@@ -2108,7 +2559,8 @@ public final class MusicState {
                 if (firstReason == null) firstReason = REJECT_SHORT;
                 continue;
             }
-            String r = lineRejectReason(t, songTitle, artist, album);
+            String r = lineRejectReason(t, songTitle, artist,
+                    album, extraNames);
             if (r != null) {
                 if (firstReason == null) firstReason = r;
                 continue;
@@ -2126,9 +2578,16 @@ public final class MusicState {
      *  callers log counts, never the candidate text. */
     public static String lyricRejectReason(String candidate,
             String songTitle, String artist, String album) {
+        return lyricRejectReason(candidate, songTitle, artist,
+                album, null);
+    }
+
+    public static String lyricRejectReason(String candidate,
+            String songTitle, String artist, String album,
+            String[] extraNames) {
         StringBuilder reason = new StringBuilder();
         String v = firstLyricLine(candidate, songTitle, artist,
-                album, reason);
+                album, reason, extraNames);
         return v != null ? null : reason.toString();
     }
 
@@ -2190,6 +2649,315 @@ public final class MusicState {
         }
         if (!any) sb.append("无");
         return sb.toString();
+    }
+
+
+    // ---------- v2.60 candidate-level diagnostics + guard ----
+    /** Privacy-safe fingerprint of a candidate: length, a
+     *  short hash (so the same/different line can be told
+     *  apart across log lines) and a coarse shape. Never the
+     *  text itself. */
+    public static String lyricFingerprint(String s) {
+        if (s == null || s.trim().isEmpty()) return "空";
+        String t = s.trim();
+        int h = 0x811c9dc5;
+        for (int i = 0; i < t.length(); i++) {
+            h ^= t.charAt(i);
+            h *= 0x01000193;
+        }
+        int cjk = 0, latin = 0, digit = 0;
+        for (int i = 0; i < t.length(); i++) {
+            char c = t.charAt(i);
+            if (c >= 0x4E00 && c <= 0x9FFF) cjk++;
+            else if (Character.isLetter(c)) latin++;
+            else if (Character.isDigit(c)) digit++;
+        }
+        String shape = cjk > 0 && latin > 0 ? "中英混合"
+                : cjk > 0 ? "中文"
+                : latin > 0 ? "英文"
+                : digit > 0 ? "数字" : "符号";
+        return "len=" + t.length()
+                + " hash=" + String.format("%08x", h)
+                + " 形=" + shape
+                + (hasLyricStamp(t) ? " 带戳" : "");
+    }
+
+    /** One candidate's diagnostic record: source, field name,
+     *  fingerprint, score and verdict/reason. No content. */
+    public static String lyricCandidateDiag(String source,
+            String field, String raw, String cleaned,
+            int score, String verdict) {
+        return source + "[" + (field == null ? "?" : field)
+                + " " + lyricFingerprint(raw)
+                + " 分=" + score
+                + " 判定=" + (verdict == null ? "?" : verdict)
+                + (cleaned != null && raw != null
+                        && !cleaned.trim().equals(raw.trim())
+                        ? " 清洗后" + lyricFingerprint(cleaned)
+                        : "")
+                + "]";
+    }
+
+    /** v2.60: title-field lyric guard. User video/log
+     *  2026-12-23 (v2.59): lyric area kept showing the
+     *  PREVIOUS song's title (Last Christmas -> How long
+     *  love u -> 夏日漱石) while the notification text
+     *  carried the real current line. Source was always
+     *  标题字段歌词句： on track change the metadata title
+     *  field lags one song, resolveTitleArtist sees a
+     *  title field that echoes neither half of the new
+     *  notification combo and returns it as a lyric
+     *  candidate, and strict priority let it beat the
+     *  notification text forever. Two tells separate a
+     *  lagging name from 汽水's real title-field line
+     *  (which changes every line): it echoes the previous
+     *  song's title/artist, or it stays identical while
+     *  playing and the notification text offers a
+     *  different valid line. Either blocks it for this
+     *  song; the notification line then wins. */
+    public static final class TitleLyricGuard {
+        public static final long STATIC_MS = 12000;
+        private String pkg = "", lastTitle = "", lastArtist = "";
+        // v2.61: previous DISTINCT track (lastTitle is
+        // overwritten every call, losing the previous pair
+        // after the first read of the new track)
+        private String prevTitle = "", prevArtist = "";
+        private String candNorm = "";
+        private long candSinceMs = -1;
+        private String blockedNorm = "", blockedForTitle = "";
+        private String reason = "";
+
+        /** True when the title-field candidate may compete. */
+        public boolean accept(String pkg, String title,
+                String artist, String titleCand,
+                String notiCand, boolean playing, long nowMs) {
+            String p = pkg == null ? "" : pkg.trim();
+            String ti = title == null ? "" : title.trim();
+            String ar = artist == null ? "" : artist.trim();
+            if (!p.isEmpty() && !this.pkg.isEmpty()
+                    && !p.equals(this.pkg)) {
+                lastTitle = lastArtist = candNorm = "";
+                prevTitle = prevArtist = "";
+                blockedNorm = blockedForTitle = "";
+                candSinceMs = -1;
+            }
+            if (!ti.isEmpty() && !lastTitle.isEmpty()
+                    && !isEcho(ti, lastTitle)) {
+                prevTitle = lastTitle;
+                prevArtist = lastArtist;
+            }
+            if (!p.isEmpty()) this.pkg = p;
+            boolean ok = true;
+            reason = "通过";
+            if (titleCand == null || titleCand.trim().isEmpty()) {
+                ok = false; reason = "无候选";
+            } else {
+                String cn = normEcho(titleCand);
+                if (!cn.equals(candNorm)) {
+                    candNorm = cn;
+                    candSinceMs = nowMs;
+                }
+                if (cn.equals(blockedNorm)
+                        && normEcho(ti).equals(blockedForTitle)) {
+                    ok = false;
+                    reason = "已判定为歌名(本首内屏蔽)";
+                } else if (isComboMetadata(titleCand, ti, ar,
+                        prevTitle, prevArtist)) {
+                    ok = false;
+                    reason = "上一首歌手-歌名组合串(非歌词)";
+                    blockedNorm = cn;
+                    blockedForTitle = normEcho(ti);
+                } else if (!prevTitle.isEmpty() && !ti.isEmpty()
+                        && !isEcho(ti, prevTitle)
+                        && isEcho(titleCand, prevTitle,
+                                prevArtist)) {
+                    ok = false;
+                    reason = "上一首歌名/歌手回声(标题字段滞后)";
+                    blockedNorm = cn;
+                    blockedForTitle = normEcho(ti);
+                } else if (playing && candSinceMs >= 0
+                        && nowMs - candSinceMs >= STATIC_MS
+                        && notiCand != null
+                        && !notiCand.trim().isEmpty()
+                        && !isEcho(notiCand, titleCand)
+                        && !isEcho(titleCand, ti, ar)) {
+                    ok = false;
+                    reason = "标题候选静态>=12秒且通知正文有不同句";
+                    blockedNorm = cn;
+                    blockedForTitle = normEcho(ti);
+                }
+            }
+            if (!ti.isEmpty()) lastTitle = ti;
+            if (!ar.isEmpty()) lastArtist = ar;
+            return ok;
+        }
+
+        public String reason() { return reason; }
+        public String prevTitle() { return prevTitle; }
+        public String prevArtist() { return prevArtist; }
+    }
+
+
+    /** v2.60: find a whole-LRC blob among candidates for the
+     *  multi-line scrolling view, regardless of which source
+     *  won the single current line. Regression: lines were
+     *  only harvested when the deep scan itself won, so once
+     *  the title-field line won （汽水） the 上下句 vanished
+     *  and only one line showed. A blob must parse to >=2
+     *  lines and, when the current line is known, contain it
+     *  (else it may be the previous song's blob). Returns
+     *  {raw, lineCount} or null. */
+    public static String[] pickLyricBlob(
+            java.util.List<String> candidates, String songTitle,
+            String artist, String currentLine) {
+        if (candidates == null) return null;
+        String best = null;
+        int bestLines = 0;
+        for (String c : candidates) {
+            if (c == null || lyricStampCount(c) < 2) continue;
+            String[] lines = parseLyricLines(c, songTitle, artist);
+            if (lines.length < 2 || lines.length <= bestLines)
+                continue;
+            if (currentLine != null
+                    && !currentLine.trim().isEmpty()
+                    && lyricIndexForLine(lines, currentLine) < 0)
+                continue;
+            best = c;
+            bestLines = lines.length;
+        }
+        return best == null ? null
+                : new String[]{best, String.valueOf(bestLines)};
+    }
+
+    /** v2.65: 汽水音乐 (com.luna.music) puts the CURRENT
+     *  lyric line in metadata TITLE (it changes every line —
+     *  user log 2026-12-24: title fingerprint changed every
+     *  few seconds) and the whole timed LRC in a session
+     *  extra (vivomusicmix.extra.key.lyric). Before the
+     *  notification listener connected, the deep scan won
+     *  with that blob and lyrics scrolled. Once it connected,
+     *  the notification text — the constant song name — was
+     *  adopted as the "title-field lyric candidate" with top
+     *  priority, so the song name pinned as the lyric and
+     *  the blob was rejected as foreign (candidate not in
+     *  it), lines dropping to 0. When a timed blob contains
+     *  the title-field text (proving the title field carries
+     *  a lyric line of THIS song) but not the winning
+     *  candidate, the blob line at the play position wins.
+     *  Returns {line, rawBlob} or null. NetEase has no such
+     *  blob in readable channels, so its online path and
+     *  real notification lines are untouched. */
+    public static String[] blobLineOverridingCandidate(
+            java.util.List<String> candidates,
+            String titleFieldText, String artist,
+            String candidate, long posMs) {
+        if (candidates == null || titleFieldText == null
+                || titleFieldText.trim().length() < 2
+                || candidate == null
+                || candidate.trim().isEmpty()) return null;
+        String best = null;
+        String[] bestLines = null;
+        for (String c : candidates) {
+            if (c == null || lyricStampCount(c) < 2) continue;
+            // parse without title: the title-field text IS a
+            // lyric line here and must not be dropped as echo
+            String[] lines = parseLyricLines(c, null, artist);
+            if (lines.length < 4) continue;
+            if (bestLines != null
+                    && lines.length <= bestLines.length) continue;
+            if (lyricIndexForLine(lines, titleFieldText) < 0)
+                continue;
+            if (lyricIndexForLine(lines, candidate) >= 0)
+                continue;
+            best = c;
+            bestLines = lines;
+        }
+        if (best == null) return null;
+        long[] times = parseLyricTimes(best, null, artist);
+        int idx = lyricIndexAt(times, posMs);
+        if (idx < 0 || idx >= bestLines.length)
+            idx = lyricIndexForLine(bestLines, titleFieldText);
+        if (idx < 0 || idx >= bestLines.length) return null;
+        return new String[]{bestLines[idx], best};
+    }
+
+    /** v2.66: final display-name fix. User video/log
+     *  2026-12-24 (v2.65): lyrics scrolled correctly, but the
+     *  big title showed the current lyric line and the
+     *  subtitle showed the whole "Song — Artist" combo —
+     *  metadata shapes alternate between reads, so the combo
+     *  can land in the artist slot while TITLE carries a
+     *  lyric line, and resolve-time splitting misses it.
+     *  When the displayed title is provably a lyric line (it
+     *  is inside the timed blob lines) and a Song-Artist
+     *  combo is available — in the artist slot itself, or
+     *  anywhere in the candidate pool with its artist half
+     *  echoing the known artist — the combo names the song:
+     *  title = left half, artist = right half. A real song
+     *  title (not in the blob) is never replaced, so an
+     *  Artist-Album combo in the artist slot (网易云） cannot
+     *  hijack it. Returns {title, artist}. */
+    public static boolean isLyricLine(String title,String[] lines){
+        return title!=null&&!title.trim().isEmpty()&&lines!=null&&lines.length>=2&&lyricIndexForLine(lines,title.trim())>=0;
+    }
+    /** v2.67 split at LAST separator: long song names containing
+     *  " - " were truncated at first sep, remainder+artist landed
+     *  in artist slot (user 2026-12-24). */
+    static String[] splitComboLast(String s){
+        if(s==null)return null;String t=s.trim();String[]seps={" \u2014 "," \u2013 "," - "," \u00b7 "," | "," / "};
+        String[]best=null;int bestI=-1;
+        for(String sep:seps){int i=t.lastIndexOf(sep);if(i>bestI&&i>0&&i+sep.length()<t.length()){String l=t.substring(0,i).trim(),r=t.substring(i+sep.length()).trim();if(!l.isEmpty()&&!r.isEmpty()){best=new String[]{l,r};bestI=i;}}}
+        return best;
+    }
+    public static String[] fixDisplayNames(String title,
+            String artist, java.util.List<String> pool,
+            String[] lyricLines) {
+        String t = title == null ? "" : title.trim();
+        String a = artist == null ? "" : artist.trim();
+        boolean titleIsLyric = isLyricLine(t,lyricLines);
+        String[] ac = splitComboLast(a);
+        if (ac != null) {
+            if (isEcho(ac[0], t)) return new String[]{t, ac[1]};
+            if (titleIsLyric && ac[0].length() <= 96
+                    && ac[1].length() <= 64)
+                return new String[]{ac[0], ac[1]};
+            return new String[]{t, a};
+        }
+        if (titleIsLyric && pool != null) {
+            for (String c : pool) {
+                String[] cc = splitComboLast(c);
+                if (cc == null) continue;
+                if ((a.isEmpty()||isEcho(cc[1], a)) && !isEcho(cc[0], t, a)
+                        && cc[0].length() <= 96 && !isLyricLine(cc[0],lyricLines))
+                    return new String[]{cc[0], cc[1]};
+            }
+        }
+        return new String[]{t, a};
+    }
+
+    /** Index of the current line inside parsed lines, tolerant
+     *  of cleaning differences (stamps stripped, truncation,
+     *  punctuation): normalised equality/containment. -1 when
+     *  absent. Untimed lines used to fall back to single-line
+     *  display on any mismatch, losing 上下句. */
+    public static int lyricIndexForLine(String[] lines,
+                                        String currentLine) {
+        if (lines == null || currentLine == null) return -1;
+        String nc = normEcho(stripLyricStamps(currentLine.trim()));
+        if (nc.isEmpty()) return -1;
+        for (int i = 0; i < lines.length; i++) {
+            if (lines[i] == null) continue;
+            String nl = normEcho(lines[i]);
+            if (nl.equals(nc)) return i;
+        }
+        for (int i = 0; i < lines.length; i++) {
+            if (lines[i] == null) continue;
+            String nl = normEcho(lines[i]);
+            if (nl.length() >= 4 && nc.length() >= 4
+                    && (nl.contains(nc) || nc.contains(nl)))
+                return i;
+        }
+        return -1;
     }
 
     // ---------- v2.15 glowing wave line (state-driven) ----------
@@ -2593,6 +3361,44 @@ public final class MusicState {
         float half = Math.min(artCx - 24f * s, rx - 10f * s - artCx);
         float titleMaxW = Math.max(0f, 2f * half);
         return new float[]{pad, leftW, artCx, rx, titleMaxW};
+    }
+
+    /** v2.68 music control-row geometry (heart removed at
+     *  user request, back to the pre-v2.61 five buttons):
+     *  音量- / 上一首 / 播放 / 下一首 / 音量+, symmetric —
+     *  play at centre, vol- at left edge, vol+ at right
+     *  edge, buttons shrink by one common factor k only as
+     *  much as the narrower side needs. Returns
+     *  {volDnCx, prevCx, playCx, nextCx, volUpCx, playR,
+     *  sideR, smallR, k} px — radii are [5]=play, [6]=prev/
+     *  next, [7]=volume, k=[8] (v2.68 views read [5] for
+     *  all + [9]: buttons enlarged, mini card crashed).
+     *  Invariants: every button inside [left,right], edge
+     *  gaps >= 10*k*s. */
+    public static float[] musicControlLayout(float left,
+            float right, float centreCx, float s,
+            float playR0, float sideR0, float smallR0,
+            float transportGap0) {
+        float unit = Math.max(0.2f, s);
+        float lo = Math.min(left, right), hi = Math.max(left, right);
+        float cx = Math.max(lo, Math.min(hi, centreCx));
+        float minGap = 10f;
+        float extent = playR0 + transportGap0 + 2f * sideR0
+                + minGap + 2f * smallR0;
+        float k = Math.min(1f, Math.min(
+                (hi - cx) / (extent * unit),
+                (cx - lo) / (extent * unit)));
+        if (!(k > 0.2f)) k = 0.2f;
+        float playR = playR0 * unit * k;
+        float sideR = sideR0 * unit * k;
+        float smallR = smallR0 * unit * k;
+        float gap = transportGap0 * unit * k;
+        float prevCx = cx - gap - sideR - playR;
+        float nextCx = cx + gap + sideR + playR;
+        float volDnCx = lo + smallR;
+        float volUpCx = hi - smallR;
+        return new float[]{volDnCx, prevCx, cx, nextCx,
+                volUpCx, playR, sideR, smallR, k};
     }
 
     /** Title/artist max width on the full music page (px). */

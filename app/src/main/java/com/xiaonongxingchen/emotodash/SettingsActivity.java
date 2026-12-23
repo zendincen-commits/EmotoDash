@@ -654,6 +654,12 @@ public class SettingsActivity extends Activity {
                 Prefs.musicPage(this),
                 on -> Prefs.setMusicPage(this, on)));
         card.addView(Ui.divider(this));
+        // v2.64 NetEase online lyric by song id
+        card.addView(switchRow(Icons.BELL, "网易云联网歌词",
+                "网易云不给歌词句时按歌曲ID联网取歌词。",
+                Prefs.musicNeteaseOnlineLyric(this),
+                on -> Prefs.setMusicNeteaseOnlineLyric(this, on)));
+        card.addView(Ui.divider(this));
         // v2.25 music border effect + range + progress style
         card.addView(switchRow(Icons.EYE, "长方形隧道",
                 "音乐页背景的长方形透视隧道。",
@@ -727,7 +733,7 @@ public class SettingsActivity extends Activity {
         card.addView(sonicSub);
         card.addView(Ui.divider(this));
         card.addView(segmentedRow("音乐波纹范围",
-                "海浪/山丘的范围：绕四周一圈，或只要最下方一条（音波固定绕四周）",
+                "海浪/山丘绕四周或仅下方，音波固定四周。",
                 new String[]{"四周", "仅下方"},
                 Prefs.musicWavePerimeter(this) ? 0 : 1,
                 idx -> Prefs.setMusicWavePerimeter(this, idx == 0)));
@@ -811,8 +817,25 @@ public class SettingsActivity extends Activity {
     private void buildDisplaySection() {
         LinearLayout card = Ui.card(this);
         card.addView(switchRow(Icons.EYE, "点按显示菜单",
-                "左缘唤出导航栏，自动收起；关=常驻。",
+                "点按展开导航栏，自动收起；关=常驻。",
                 Prefs.tapMenu(this), on -> Prefs.setTapMenu(this, on)));
+        card.addView(Ui.divider(this));
+        TextView navPosVal = Ui.valueText(this,
+                DashMath.NAV_POS_NAMES[Prefs.navPosition(this)]);
+        card.addView(Ui.iconRow(this, Icons.LAYERS, "导航栏位置",
+                "上面点顶部中央展开，左边从左边缘滑出。",
+                navPosVal, v -> {
+                    int next = Prefs.navPosition(this)
+                            == DashMath.NAV_POS_TOP
+                            ? DashMath.NAV_POS_LEFT
+                            : DashMath.NAV_POS_TOP;
+                    Prefs.setNavPosition(this, next);
+                    navPosVal.setText(DashMath.NAV_POS_NAMES[next]);
+                    Toast.makeText(this, "导航栏位置："
+                            + DashMath.NAV_POS_NAMES[next]
+                            + "，返回主页生效",
+                            Toast.LENGTH_SHORT).show();
+                }));
         card.addView(Ui.divider(this));
         TextView themeVal = Ui.valueText(this,
                 Prefs.themeMode(this) == 0 ? "自动" : Prefs.themeMode(this) == 1 ? "日间" : "夜间");

@@ -98,7 +98,24 @@ public class MoreActivity extends Activity {
         disp.addView(Ui.divider(this));
         Ui.ToggleView tapSw = toggleBtn(Prefs.tapMenu(this), "tap_menu");
         disp.addView(Ui.iconRow(this, Icons.EYE, "点按显示菜单",
-                "全屏沉浸，轻点空白处浮出菜单；关 = 菜单常驻", tapSw, null));
+                "点按展开导航栏；关 = 导航栏常驻", tapSw, null));
+        disp.addView(Ui.divider(this));
+        TextView navPosVal = Ui.valueText(this,
+                DashMath.NAV_POS_NAMES[Prefs.navPosition(this)]);
+        disp.addView(Ui.iconRow(this, Icons.LAYERS, "导航栏位置",
+                "上面点顶部中央展开，左边从左边缘滑出",
+                navPosVal, v -> {
+                    int next = Prefs.navPosition(this)
+                            == DashMath.NAV_POS_TOP
+                            ? DashMath.NAV_POS_LEFT
+                            : DashMath.NAV_POS_TOP;
+                    Prefs.setNavPosition(this, next);
+                    navPosVal.setText(DashMath.NAV_POS_NAMES[next]);
+                    Toast.makeText(this, "导航栏位置："
+                            + DashMath.NAV_POS_NAMES[next]
+                            + "，返回主页生效",
+                            Toast.LENGTH_SHORT).show();
+                }));
         disp.addView(Ui.divider(this));
         TextView particleVal = Ui.valueText(this,
                 DashMath.PARTICLE_LEVEL_NAMES[Prefs.particleLevel(this)]);

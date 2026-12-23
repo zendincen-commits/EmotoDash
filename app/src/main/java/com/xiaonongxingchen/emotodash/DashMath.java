@@ -883,8 +883,18 @@ public final class DashMath {
      *  every supported landscape size.
      *  Returns {backingTop, tickY, backingBottom, halfWidth} in px. */
     public static float[] compassStripLayout(float safeT, float s) {
+        return compassStripLayout(safeT, s, 0f);
+    }
+
+    /** v2.63: the compass strip NEVER moves for the top nav
+     *  bar (v2.62 pushed it down into the dial — user said
+     *  no collision); DashView hides it while the bar is
+     *  open instead. topOffsetPx kept for layout tests. */
+    public static float[] compassStripLayout(float safeT, float s,
+                                             float topOffsetPx) {
         float unit = Math.max(0.2f, finiteOr(s, 1f));
-        float st = Math.max(0f, finiteOr(safeT, 0f));
+        float st = Math.max(0f, finiteOr(safeT, 0f))
+                + Math.max(0f, finiteOr(topOffsetPx, 0f));
         return new float[]{st + 4f * unit, st + 24f * unit,
                 st + 40f * unit, 123.4f * unit};
     }
@@ -1099,14 +1109,58 @@ public final class DashMath {
         return Math.abs(v) < Math.abs(band) ? 0f : v;
     }
 
-    // ================= v2.23 icon nav rail + guide lines =================
-    /** Edge hot-zone width (dp) that summons the icon nav rail.
-     *  Only touches STARTING inside it can open the rail, so map
-     *  pan / music swipe starting elsewhere never trigger it. */
+    // ================= v2.62 icon nav bar position + guide lines =================
+    /** Nav bar position setting （设置 → 显示 → 导航栏位置）:
+     *  LEFT = the original far-left vertical rail, TOP = the
+     *  horizontal bar flush with the top edge. Default TOP —
+     *  the user's mount bracket blocks the left side. */
+    public static final int NAV_POS_LEFT = 0, NAV_POS_TOP = 1;
+    public static final String[] NAV_POS_NAMES = {"左边", "上面"};
+    /** Stored value -> position; anything unknown = TOP. */
+    public static int clampNavPosition(int v) {
+        return v == NAV_POS_LEFT ? NAV_POS_LEFT : NAV_POS_TOP;
+    }
+
+    /** Top hot-zone height (dp) that summons the top bar.
+     *  Only touches STARTING in the top-centre zone (under
+     *  the slim handle tab) can open it, so map pan / cabin
+     *  taps / music swipes elsewhere never trigger it. */
+    public static final float NAV_TOP_ZONE_DP = 28f;
+    /** Half-width (dp) of the top-centre summon zone. */
+    public static final float NAV_TOP_HALF_DP = 76f;
+    /** Expanded top bar height (dp), flush with the top. */
+    public static final float NAV_BAR_H_DP = 56f;
+
+    /** True if a touch-down (px, window coords) starts in
+     *  the top-centre summon zone. w = window width px,
+     *  safeT = cutout inset px. */
+    public static boolean navTopStart(float downX, float downY,
+                                      float w, float safeT,
+                                      float density) {
+        float d = Math.max(0.5f, finiteOr(density, 1f));
+        float st = Math.max(0f, finiteOr(safeT, 0f));
+        float ww = Math.max(1f, finiteOr(w, 1f));
+        return finiteOr(downY, 1e9f) <= st + NAV_TOP_ZONE_DP * d
+                && Math.abs(finiteOr(downX, -1e9f) - ww / 2f)
+                        <= NAV_TOP_HALF_DP * d;
+    }
+
+    /** Top-edge swipe opens: decisive downward, vertically
+     *  dominant (a horizontal music swipe or map drag from
+     *  the top does not open the bar). dx/dy in px. */
+    public static boolean navTopSwipeOpens(float dx, float dy,
+                                           float density) {
+        float d = Math.max(0.5f, finiteOr(density, 1f));
+        return dy >= 28f * d && dy >= Math.abs(dx) * 1.2f;
+    }
+
+    /** Left-edge hot-zone width (dp) that summons the left
+     *  rail (position = 左边， the pre-v2.62 behaviour). Only
+     *  touches STARTING inside it can open the rail. */
     public static final float NAV_EDGE_DP = 24f;
 
-    /** True if a touch-down x (px, window coords) starts in the
-     *  far-left edge hot zone (safeL = cutout inset px). */
+    /** True if a touch-down x (px, window coords) starts in
+     *  the far-left edge hot zone (safeL = cutout inset px). */
     public static boolean navEdgeStart(float downX, float safeL,
                                        float density) {
         float d = Math.max(0.5f, finiteOr(density, 1f));
@@ -1114,9 +1168,8 @@ public final class DashMath {
         return finiteOr(downX, 1e9f) <= sl + NAV_EDGE_DP * d;
     }
 
-    /** Edge swipe opens: decisive rightward, horizontally
-     *  dominant (a vertical music swipe or map drag from the
-     *  edge does not open the rail). dx/dy in px. */
+    /** Left-edge swipe opens: decisive rightward,
+     *  horizontally dominant. dx/dy in px. */
     public static boolean navEdgeSwipeOpens(float dx, float dy,
                                             float density) {
         float d = Math.max(0.5f, finiteOr(density, 1f));
@@ -1291,21 +1344,32 @@ public final class DashMath {
                 gap, groupTop};
     }
 
-    /** v2.26 icon nav rail rect: TRULY flush against the far-left
-     *  screen edge (x = 0, no gap — the cutout inset no longer
-     *  pushes it right; the icon group is vertically centred so
-     *  a corner punch-hole never covers an icon), full height.
-     *  Returns {l,t,r,b} px. */
-    public static float[] navRailRect(float safeL, float safeT,
-                                      float safeB, float h,
-                                      float density) {
+    /** v2.62 top nav bar rect: horizontal, TRULY flush
+     *  against the top edge (y = 0, no gap), centred in the
+     *  safe area, width fits count icons in a row (52dp
+     *  items, 8dp gaps, 8dp end padding) and clamps inside
+     *  the safe width. Returns {l,t,r,b} px. The bar is
+     *  narrow enough that the speed disc/cabin and the map
+     *  compass chip stay clear on both pages; the pure-page
+     *  compass strip stays put and hides while it is open
+     *  (v2.63, never pushed down into the dial). */
+    public static float[] navTopBarRect(float w, float safeL,
+                                        float safeR, float density,
+                                        int count) {
         float dp = clamp(finiteOr(density, 2f), 0.75f, 4f);
-        float t = 0f;
-        float b = Math.max(0f, finiteOr(h, 0f));
-        return new float[]{0f, t, 58f * dp, b};
+        float ww = Math.max(320f, finiteOr(w, 2048f));
+        float sl = clamp(finiteOr(safeL, 0f), 0f, ww * 0.3f);
+        float sr = clamp(finiteOr(safeR, 0f), 0f, ww * 0.3f);
+        int n = Math.max(1, count);
+        float want = (n * 52f + (n - 1) * 8f + 16f) * dp;
+        float avail = Math.max(120f * dp, ww - sl - sr - 16f * dp);
+        float bw = Math.min(want, avail);
+        float cx = sl + (ww - sl - sr) / 2f;
+        return new float[]{cx - bw / 2f, 0f, cx + bw / 2f,
+                NAV_BAR_H_DP * dp};
     }
 
-    /** v2.28 slim nav rail: 4 icons each page — pure （风格轮换/
+    /** v2.28 slim nav bar: 4 icons each page — pure （风格轮换/
      *  地图/记录/设置）, map （纯仪表/风格轮换/记录/设置）; style
      *  switch on BOTH pages; 周边/历史/更多 moved into Settings.
      *  mode 1 = pure, 0 = map. */
@@ -1313,14 +1377,48 @@ public final class DashMath {
         return 4;
     }
 
-    /** v2.26 nav-rail icon fit: item size (px) so the whole icon
-     *  group fits the screen height and can centre vertically
-     *  with equal top/bottom space (previously fixed 44dp items
-     *  overflowed the bottom on the user's phone). Items shrink
-     *  below 44dp when many; gap shrinks first. Returns
-     *  {itemPx, gapPx, groupHeightPx}. */
-    public static float[] navRailFit(float hPx, float density,
-                                     int count) {
+    /** v2.62 top-bar icon fit: item size (px) so the whole
+     *  icon row fits the bar width with clear gaps; items
+     *  shrink below 52dp only on narrow screens. Returns
+     *  {itemWPx, itemHPx, gapPx, groupWidthPx}. */
+    public static float[] navTopBarFit(float barWidthPx,
+                                       float density, int count) {
+        float dp = clamp(finiteOr(density, 2f), 0.75f, 4f);
+        int n = Math.max(1, count);
+        float avail = Math.max(80f * dp,
+                finiteOr(barWidthPx, 248f * dp) - 16f * dp);
+        float gap = 8f * dp;
+        float itemW = Math.min(52f * dp,
+                (avail - gap * (n - 1)) / n);
+        if (itemW < 40f * dp) { // squeeze gaps before tiny icons
+            gap = Math.max(3f * dp, (avail - 40f * dp * n)
+                    / Math.max(1, n - 1));
+            itemW = Math.min(52f * dp,
+                    (avail - gap * (n - 1)) / n);
+        }
+        itemW = Math.max(30f * dp, itemW);
+        float itemH = Math.min(44f * dp, NAV_BAR_H_DP * dp
+                - 12f * dp);
+        float group = itemW * n + gap * (n - 1);
+        return new float[]{itemW, itemH, gap, group};
+    }
+
+    /** Left rail rect (position = 左边）: TRULY flush against
+     *  the far-left screen edge (x = 0, no gap), 58dp wide,
+     *  full height; the icon group centres vertically so a
+     *  corner punch-hole never covers an icon. {l,t,r,b} px. */
+    public static float[] navLeftRailRect(float h, float density) {
+        float dp = clamp(finiteOr(density, 2f), 0.75f, 4f);
+        return new float[]{0f, 0f, 58f * dp,
+                Math.max(0f, finiteOr(h, 0f))};
+    }
+
+    /** Left-rail icon fit: item size (px) so the whole icon
+     *  group fits the screen height and centres vertically.
+     *  Items shrink below 44dp when many; gap shrinks first.
+     *  Returns {itemPx, gapPx, groupHeightPx}. */
+    public static float[] navLeftRailFit(float hPx, float density,
+                                         int count) {
         float dp = clamp(finiteOr(density, 2f), 0.75f, 4f);
         float h = Math.max(120f * dp, finiteOr(hPx, 360f * dp));
         int n = Math.max(1, count);

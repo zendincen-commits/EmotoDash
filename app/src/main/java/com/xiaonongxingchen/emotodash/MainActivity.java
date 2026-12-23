@@ -51,19 +51,23 @@ public class MainActivity extends Activity implements Engine.Listener, MapPane.H
     private FrameLayout mapRoot;
     private FrameLayout pureRoot;
     private DashView dashView;
-    // v2.23 unified icon nav rail (pure + map): fully hidden
-    // when retracted (no handle, no strip); summoned only from
-    // the far-left edge (swipe right / tap edge zone) or by
-    // double-tap peek on the map minimal tier. Icons only.
-    private android.widget.ScrollView navRail;
-    private LinearLayout navContent;
+    // v2.62 unified icon nav bar (pure + map), position set
+    // in 设置 → 显示 → 导航栏位置： TOP (default) = horizontal
+    // bar flush with the top edge, collapsed to nothing
+    // visible at the top centre (the mount bracket blocks the
+    // left side); LEFT = the original far-left vertical rail,
+    // fully hidden until a left-edge tap/swipe summons it.
+    // Tap the summon zone to expand, tap the bar / tap
+    // outside / idle to collapse. Icons only.
+    private LinearLayout navRail;
     private View navRecItem;
     private Icons.IconView navStyleIcon;
     private int navModeBuilt = -1;
+    private int navPosBuilt = -1;
     private final DashMath.DrawerState navState =
             new DashMath.DrawerState();
     private boolean navViewOpen;
-    private boolean edgeDown, edgeConsumed;
+    private boolean navSummonDown, navSummonConsumed;
     private final Runnable navAutoHide = () -> {
         if (navState.tick(System.currentTimeMillis()))
             refreshNavRail(true);
@@ -692,8 +696,8 @@ public class MainActivity extends Activity implements Engine.Listener, MapPane.H
         sonicAudio.clearPending();
         if (musicView != null) musicView.resetSonic();
         if (musicController != null) {
-            musicController.start();
-            musicController.refresh();
+            // v2.68: entry slide first, refresh after
+            musicController.startDeferred();
         }
         handler.removeCallbacks(pendingBlankCycle);
         lastBlankTapMs = 0;
@@ -792,8 +796,8 @@ public class MainActivity extends Activity implements Engine.Listener, MapPane.H
         refreshNavRail(true);
         fullMusicOpen = true;
         if (musicController != null) {
-            musicController.start();
-            musicController.refresh();
+            // v2.68: entry slide first, refresh after
+            musicController.startDeferred();
         }
         if (menuHint != null) menuHint.setVisibility(View.GONE);
         stepFullMusicAnim(System.nanoTime());
@@ -846,11 +850,10 @@ public class MainActivity extends Activity implements Engine.Listener, MapPane.H
         refreshNavRail(false);
         updateStyleChips();
         updateRecButtons();
-        if (rootFrame != null && rootFrame.getHeight() > 0)
-            fitNavRailIcons(rootFrame.getHeight());
+        fitNavRailIcons();
     }
 
-    /** v2.23 nav-rail style icons: direct pick, highlight follows. */
+    /** v2.62 nav-bar style icon: direct pick, highlight follows. */
     private void setStyle(int style) {
         int next = DashMath.clampStyle(style);
         Prefs.setDashStyle(this, next);
@@ -929,6 +932,7 @@ public class MainActivity extends Activity implements Engine.Listener, MapPane.H
         float hud = Prefs.hudMirror(this) ? -1f : 1f;
         if (mapRoot != null) mapRoot.setScaleX(hud);
         if (pureRoot != null) pureRoot.setScaleX(hud);
+        applyNavPositionIfChanged(); // 设置里改了位置回来即生效
         navState.setPinned(!Prefs.tapMenu(this), System.currentTimeMillis());
         refreshNavRail(false);
         scheduleNavAutoHide();
@@ -949,7 +953,9 @@ public class MainActivity extends Activity implements Engine.Listener, MapPane.H
                 && !Prefs.minimalHintShown(this)) {
             Prefs.setMinimalHintShown(this);
             Toast.makeText(this,
-                    "左缘右滑/点左缘出图标栏 · 点空白切换显隐 · 双击出图标栏 · 长按速度盘/仪表舱演示",
+                    (navAtTop() ? "点顶部中央出导航栏"
+                            : "左边缘点按/右滑出导航栏")
+                    + " · 点空白切换显隐 · 双击出导航栏 · 长按速度盘/仪表舱演示",
                     Toast.LENGTH_LONG).show();
         }
         if (Prefs.dashMode(this) == 0 && !mapResumed) {
@@ -1188,7 +1194,7 @@ public class MainActivity extends Activity implements Engine.Listener, MapPane.H
                 ol, ot, orr, ob) -> updateLayoutMetrics());
         rootFrame.post(this::updateLayoutMetrics);
         applyDashMode(Prefs.dashMode(this), false);
-        // v2.23: icon rail peeks once on launch so the edge
+        // v2.62: top bar peeks once on launch so the handle
         // gesture is discoverable, then retracts to nothing.
         navState.setPinned(!Prefs.tapMenu(this), System.currentTimeMillis());
         navState.openFor(System.currentTimeMillis(), 3200);
@@ -1275,20 +1281,32 @@ public class MainActivity extends Activity implements Engine.Listener, MapPane.H
         if (navRail != null) {
             FrameLayout.LayoutParams lp =
                     (FrameLayout.LayoutParams) navRail.getLayoutParams();
-            float[] rr = DashMath.navRailRect(safeL, safeT, safeB, h,
-                    getResources().getDisplayMetrics().density);
-            lp.width = Math.round(rr[2] - rr[0]);
-            lp.leftMargin = 0; // v2.26 truly flush, no gap
-            lp.topMargin = 0;
+            float density =
+                    getResources().getDisplayMetrics().density;
+            if (navAtTop()) {
+                float[] rr = DashMath.navTopBarRect(w, safeL, safeR,
+                        density, DashMath.navRailItemCount(
+                                Prefs.dashMode(this)));
+                lp.width = Math.round(rr[2] - rr[0]);
+                lp.height = Math.round(rr[3] - rr[1]);
+                lp.leftMargin = Math.round(rr[0]);
+            } else {
+                float[] rr = DashMath.navLeftRailRect(h, density);
+                lp.width = Math.round(rr[2] - rr[0]);
+                lp.height = h;
+                lp.leftMargin = 0; // flush with the left edge
+            }
+            lp.topMargin = 0; // flush with the edge, no gap
             lp.bottomMargin = 0;
-            lp.height = h;
             navRail.setLayoutParams(lp);
-            fitNavRailIcons(h);
+            fitNavRailIcons();
         }
         if (menuHint != null) {
             FrameLayout.LayoutParams lp =
                     (FrameLayout.LayoutParams) menuHint.getLayoutParams();
-            lp.topMargin = safeT + Ui.dp(this, 12);
+            // top bar: below the bar/handle, never under it;
+            // left rail: original spot near the top
+            lp.topMargin = safeT + Ui.dp(this, navAtTop() ? 64 : 12);
             menuHint.setLayoutParams(lp);
         }
         if (mapPane != null) {
@@ -1318,9 +1336,12 @@ public class MainActivity extends Activity implements Engine.Listener, MapPane.H
             lp.height = Math.round(tr[3] - tr[1]);
             lp.leftMargin = Math.round(tr[0]);
             // music page open: speed pill owns top-centre, traffic
-            // card drops below it (never overlaps)
+            // card drops below it; v2.62 TOP nav bar open: card
+            // drops below the bar too (left rail needs no drop)
             lp.topMargin = Math.round(tr[1])
-                    + (musicChromeHidden() ? Ui.dp(this, 60) : 0);
+                    + (musicChromeHidden()
+                            || (navAtTop() && navBarOpen())
+                            ? Ui.dp(this, 60) : 0);
             trafficView.setLayoutParams(lp);
         }
         if (speedPill != null) {
@@ -1377,14 +1398,16 @@ public class MainActivity extends Activity implements Engine.Listener, MapPane.H
         hintLp.topMargin = Ui.dp(this, 12);
         rootFrame.addView(menuHint, hintLp);
 
-        // v2.23: no handle/strip at all when the rail is retracted.
+        // v2.63: collapsed nav = nothing visible (buildNavRail).
     }
 
     private void showMenuHint() {
         if (menuHint == null) return;
+        String summon = navAtTop() ? "点顶部中央展开导航栏"
+                : "左边缘点按/右滑展开导航栏";
         menuHint.setText(Prefs.dashMode(this) == 1
-                ? "从最左边缘右滑或点左缘唤出图标栏 · 上滑打开音乐页"
-                : "左缘右滑出图标栏 · 点空白切换显隐（全显/精简/全隐）· 点仪表舱分散 · 长按模块隐藏");
+                ? summon + " · 上滑打开音乐页"
+                : summon + " · 点空白切换显隐（全显/精简/全隐）· 点仪表舱分散 · 长按模块隐藏");
         menuHint.setVisibility(View.VISIBLE);
         menuHint.setAlpha(0f);
         menuHint.animate().alpha(1f).setDuration(300).start();
@@ -1470,12 +1493,14 @@ public class MainActivity extends Activity implements Engine.Listener, MapPane.H
      *  speed disc/arc collects, tap blank cycles visibility tier
      *  全显 -> 精简 -> 全隐； long-press a secondary module (full tier)
      *  hides just that one; minimal tier long-press essential =
-     *  demo, double-tap blank peeks the icon nav rail ~4.5 s.
-     *  v2.23 both pages: only a touch STARTING in the far-left
-     *  24dp edge zone (swipe right or tap) summons the icon rail,
-     *  so map pan / music swipe elsewhere never trigger it; tap
-     *  outside an open rail retracts it (one tap, one action).
-     *  Pure blank tap no longer opens any menu. */
+     *  demo, double-tap blank peeks the nav bar ~4.5 s.
+     *  v2.62 both pages: only a touch STARTING in the summon
+     *  zone expands the bar — top-centre zone (tap /
+     *  swipe down) when position=上面， far-left edge zone
+     *  (tap / swipe right) when position=左边 — so map pan /
+     *  music swipe elsewhere never trigger it; tap outside
+     *  the open bar (or on the bar itself) collapses it (one
+     *  tap, one action). Pure blank tap opens no menu. */
     @Override
     public boolean dispatchTouchEvent(MotionEvent e) {
         if (rainOverlay != null) return super.dispatchTouchEvent(e);
@@ -1495,23 +1520,30 @@ public class MainActivity extends Activity implements Engine.Listener, MapPane.H
                 fullButtonTouch = false;
                 fullDragging = false;
                 pureSwipeArmed = false;
-                edgeDown = false;
-                edgeConsumed = false;
+                navSummonDown = false;
+                navSummonConsumed = false;
                 tapDownOnControl = hitControl(rootFrame, e.getRawX(), e.getRawY());
-                // touching inside the open rail extends auto-retract
+                // touching inside the open bar extends auto-retract
                 if (navState.isOpen()
-                        && e.getRawX() <= navRailRightPx()) {
+                        && navBarContains(e.getRawX(), e.getRawY())) {
                     navState.interact(System.currentTimeMillis());
                     scheduleNavAutoHide();
                 }
-                // v2.23 edge summon: only far-left 24dp start, not
-                // on a control, not in demo/music/hidden tier
-                edgeDown = !tapDownOnControl && !demoMode
+                // v2.62 summon: only a start inside the zone for
+                // the configured position, not on a control, not
+                // in demo/music/hidden
+                float navDensity =
+                        getResources().getDisplayMetrics().density;
+                navSummonDown = !tapDownOnControl && !demoMode
                         && !fullMusicOpen && !musicChromeHidden()
                         && !(Prefs.dashMode(this) == 0
                                 && layoutState.isHidden())
-                        && DashMath.navEdgeStart(e.getX(), safeL,
-                                getResources().getDisplayMetrics().density);
+                        && (navAtTop()
+                                ? DashMath.navTopStart(e.getX(),
+                                        e.getY(), rootFrame.getWidth(),
+                                        safeT, navDensity)
+                                : DashMath.navEdgeStart(e.getX(),
+                                        safeL, navDensity));
                 tapTarget = tapDownOnControl ? TAP_BLANK
                         : classifyMapTap(e.getRawX(), e.getRawY());
                 // long-press hide: only full-tier secondary modules
@@ -1601,13 +1633,20 @@ public class MainActivity extends Activity implements Engine.Listener, MapPane.H
                 if (zoneTouch) return true;
                 break;
             case MotionEvent.ACTION_MOVE:
-                // v2.23 edge swipe summons the rail and owns the
-                // stream (map never pans under it)
-                if (edgeConsumed) return true;
-                if (edgeDown && DashMath.navEdgeSwipeOpens(
-                        e.getX() - tapDownX, e.getY() - tapDownY,
-                        getResources().getDisplayMetrics().density)) {
-                    edgeConsumed = true;
+                // v2.62 summon swipe (top: down, left: right)
+                // expands the bar and owns the stream (map
+                // never pans under it)
+                if (navSummonConsumed) return true;
+                float swipeDensity =
+                        getResources().getDisplayMetrics().density;
+                if (navSummonDown && (navAtTop()
+                        ? DashMath.navTopSwipeOpens(
+                                e.getX() - tapDownX,
+                                e.getY() - tapDownY, swipeDensity)
+                        : DashMath.navEdgeSwipeOpens(
+                                e.getX() - tapDownX,
+                                e.getY() - tapDownY, swipeDensity))) {
+                    navSummonConsumed = true;
                     tapCancelled = true;
                     handler.removeCallbacks(longPressHide);
                     handler.removeCallbacks(longPressDemo);
@@ -1655,8 +1694,8 @@ public class MainActivity extends Activity implements Engine.Listener, MapPane.H
                             longPressDemoArmed = false;
                             if (!fullDragBaseOpen
                                     && musicController != null) {
-                                musicController.start();
-                                musicController.refresh();
+                                // v2.68: entry slide first, refresh after
+                                musicController.startDeferred();
                             }
                             if (menuHint != null)
                                 menuHint.setVisibility(View.GONE);
@@ -1715,8 +1754,8 @@ public class MainActivity extends Activity implements Engine.Listener, MapPane.H
                             musicButtonTouch = false;
                         }
                         if (!dragBaseOpen && musicController != null) {
-                            musicController.start();
-                            musicController.refresh();
+                            // v2.68: entry slide first, refresh after
+                            musicController.startDeferred();
                         }
                         if (menuHint != null)
                             menuHint.setVisibility(View.GONE);
@@ -1742,13 +1781,13 @@ public class MainActivity extends Activity implements Engine.Listener, MapPane.H
                 handler.removeCallbacks(longPressDemo);
                 longPressDemoArmed = false;
                 // second finger on an essential zone: no map pinch
-                if (zoneTouch || pageDragging || edgeConsumed)
+                if (zoneTouch || pageDragging || navSummonConsumed)
                     return true;
                 break;
             case MotionEvent.ACTION_UP:
-                if (edgeConsumed) {
-                    edgeConsumed = false;
-                    edgeDown = false;
+                if (navSummonConsumed) {
+                    navSummonConsumed = false;
+                    navSummonDown = false;
                     return true;
                 }
                 handler.removeCallbacks(longPressHide);
@@ -1843,10 +1882,10 @@ public class MainActivity extends Activity implements Engine.Listener, MapPane.H
                     if (layoutState.musicOpen()
                             && inMusicRect(e.getRawX(), e.getRawY()))
                         return true;
-                    // v2.23 tap in the far-left edge zone summons
-                    // the icon rail (both pages)
-                    if (edgeDown) {
-                        edgeDown = false;
+                    // v2.62 tap in the summon zone expands
+                    // the bar (both pages, either position)
+                    if (navSummonDown) {
+                        navSummonDown = false;
                         handler.removeCallbacks(pendingBlankCycle);
                         lastBlankTapMs = 0;
                         openNavRail();
@@ -1860,8 +1899,9 @@ public class MainActivity extends Activity implements Engine.Listener, MapPane.H
                             lastBlankTapMs = 0;
                         }
                         if (navState.isOpen() && tapTarget == TAP_BLANK
-                                && e.getRawX() > navRailRightPx()) {
-                            // tap outside retracts; tier unchanged
+                                && !navBarContains(e.getRawX(),
+                                        e.getRawY())) {
+                            // tap outside collapses; tier unchanged
                             navState.close();
                             refreshNavRail(true);
                             return true;
@@ -1910,7 +1950,7 @@ public class MainActivity extends Activity implements Engine.Listener, MapPane.H
                             return true;
                         }
                         // tap cabin with scatter switch off: toggle
-                        // the icon rail (pre-v2.6 menu behaviour)
+                        // the nav bar (pre-v2.6 menu behaviour)
                         if (!layoutState.isHidden()) {
                             navState.toggle(System.currentTimeMillis());
                             refreshNavRail(true);
@@ -1918,10 +1958,11 @@ public class MainActivity extends Activity implements Engine.Listener, MapPane.H
                         }
                         return true;
                     }
-                    // v2.23 pure page: blank tap only retracts an
-                    // open rail; summoning is edge-only
+                    // v2.62 pure page: blank tap only collapses
+                    // an open bar; expanding is summon-zone only
                     if (navState.isOpen()
-                            && e.getRawX() > navRailRightPx()) {
+                            && !navBarContains(e.getRawX(),
+                                    e.getRawY())) {
                         navState.close();
                         refreshNavRail(true);
                     }
@@ -1930,8 +1971,8 @@ public class MainActivity extends Activity implements Engine.Listener, MapPane.H
                 break;
             case MotionEvent.ACTION_CANCEL:
                 tapCancelled = true;
-                edgeDown = false;
-                edgeConsumed = false;
+                navSummonDown = false;
+                navSummonConsumed = false;
                 handler.removeCallbacks(longPressHide);
                 handler.removeCallbacks(longPressDemo);
                 longPressDemoArmed = false;
@@ -2041,8 +2082,8 @@ public class MainActivity extends Activity implements Engine.Listener, MapPane.H
     }
 
     /** Full-screen no-map dashboard. The menu is the unified
-     *  icon nav rail at root level (v2.23), hidden until summoned
-     *  from the left edge; no handle, no bottom dock. */
+     *  top icon nav bar at root level (v2.62), collapsed to a
+     *  nothing visible when collapsed; no bottom dock. */
     private void buildPureRoot() {
         pureRoot = new FrameLayout(this);
         pureRoot.setBackgroundColor(0xFF050914);
@@ -2051,49 +2092,121 @@ public class MainActivity extends Activity implements Engine.Listener, MapPane.H
         pureRoot.setVisibility(View.GONE);
     }
 
-    // ================= v2.23 icon nav rail =================
-    /** Vertical icon-only rail, semi-transparent glass, slides
-     *  from the far left and retracts to NOTHING (GONE, no
-     *  handle/strip). Summoned by left-edge swipe/tap or map
-     *  double-tap peek; ~3.5 s idle auto-retract; tap outside or
-     *  picking an icon retracts; long-press an icon shows its
-     *  name. v2.28 slim: pure = style-cycle/map/record/settings;
+    // ================= v2.62 icon nav bar (top / left) =================
+    /** True when the nav bar sits on top （设置 → 显示 →
+     *  导航栏位置， default 上面）; false = original left rail. */
+    private boolean navAtTop() {
+        return Prefs.navPosition(this) == DashMath.NAV_POS_TOP;
+    }
+
+    /** Icon-only nav bar, glass, shared by map + pure pages.
+     *  TOP: horizontal bar flush with the top edge, icons in
+     *  a row (52dp targets); collapsed = nothing visible
+     *  (v2.63, no green tab), tap top centre / swipe down
+     *  to expand; while open the pure-page compass strip
+     *  hides in place (never pushed down into the dial)
+     *  and the map traffic card drops below it. LEFT: the
+     *  original vertical rail flush with the left edge, full
+     *  height, icons centred vertically; collapsed = fully
+     *  hidden, left-edge tap / swipe right to expand. Either
+     *  way: tap the bar / tap outside / pick an icon / ~3.5 s
+     *  idle collapses; long-press an icon shows its name.
+     *  v2.28 slim: pure = style-cycle/map/record/settings;
      *  map = pure-dashboard/style-cycle/record/settings. */
     private void buildNavRail() {
-        navRail = new android.widget.ScrollView(this);
-        navRail.setBackground(Ui.glass(this, 20));
-        navRail.setClickable(true); // rail taps never fall through
-        navRail.setVerticalScrollBarEnabled(false);
+        navRail = new LinearLayout(this);
+        navRail.setGravity(Gravity.CENTER);
+        navRail.setClickable(true); // bar taps never fall through
+        navRail.setContentDescription("导航栏（点按收起）");
+        // tap the bar itself (not an icon) collapses it
+        navRail.setOnClickListener(v -> {
+            if (navState.isPinned()) return;
+            navState.close();
+            refreshNavRail(true);
+        });
         navRail.setVisibility(View.GONE);
         if (Build.VERSION.SDK_INT >= 21)
             navRail.setElevation(Ui.dp(this, 26));
-        navContent = new LinearLayout(this);
-        navContent.setOrientation(LinearLayout.VERTICAL);
-        navContent.setGravity(Gravity.CENTER);
-        navContent.setPadding(Ui.dp(this, 6), Ui.dp(this, 8),
-                Ui.dp(this, 6), Ui.dp(this, 8));
-        navRail.setFillViewport(true);
-        navRail.addView(navContent,
-                new android.widget.ScrollView.LayoutParams(-1, -1));
-        // v2.24: flush against the far-left edge, full height
-        FrameLayout.LayoutParams lp =
-                new FrameLayout.LayoutParams(Ui.dp(this, 58), -1);
-        lp.gravity = Gravity.START | Gravity.CENTER_VERTICAL;
+        FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(
+                Ui.dp(this, 248), Ui.dp(this, DashMath.NAV_BAR_H_DP));
+        lp.gravity = Gravity.TOP | Gravity.START;
         lp.setMargins(0, 0, 0, 0);
         rootFrame.addView(navRail, lp);
+        // v2.63: collapsed top bar shows NOTHING (user: the
+        // green slim tab must go, 无感 like the left rail);
+        // the invisible top-centre tap/swipe zone in
+        // dispatchTouchEvent still summons it.
+        configureNavRail();
         rebuildNavRail(Prefs.dashMode(this));
     }
 
-    /** v2.28 slim rail (user: 太多了，只留常用的）: pure page =
+    /** Shape the bar for the configured position: orientation,
+     *  padding, background corners and frame gravity. Exact
+     *  size/margins are set in updateLayoutMetrics. */
+    private void configureNavRail() {
+        if (navRail == null) return;
+        navPosBuilt = Prefs.navPosition(this);
+        FrameLayout.LayoutParams lp =
+                (FrameLayout.LayoutParams) navRail.getLayoutParams();
+        if (navAtTop()) {
+            navRail.setOrientation(LinearLayout.HORIZONTAL);
+            navRail.setPadding(Ui.dp(this, 8), Ui.dp(this, 6),
+                    Ui.dp(this, 8), Ui.dp(this, 6));
+            // glass with only the BOTTOM corners rounded: the
+            // top edge sits truly flush with the screen top
+            android.graphics.drawable.GradientDrawable bg =
+                    new android.graphics.drawable.GradientDrawable(
+                            android.graphics.drawable.GradientDrawable
+                                    .Orientation.TOP_BOTTOM,
+                            new int[]{Ui.GLASS_TOP, Ui.GLASS_BOTTOM});
+            float r = Ui.dp(this, 20);
+            bg.setCornerRadii(new float[]{0, 0, 0, 0, r, r, r, r});
+            bg.setStroke(Math.max(1, Ui.dp(this, 1)), Ui.GLASS_EDGE);
+            navRail.setBackground(bg);
+            lp.gravity = Gravity.TOP | Gravity.START;
+            lp.width = Ui.dp(this, 248);
+            lp.height = Ui.dp(this, DashMath.NAV_BAR_H_DP);
+        } else {
+            navRail.setOrientation(LinearLayout.VERTICAL);
+            navRail.setPadding(Ui.dp(this, 6), Ui.dp(this, 8),
+                    Ui.dp(this, 6), Ui.dp(this, 8));
+            navRail.setBackground(Ui.glass(this, 20));
+            lp.gravity = Gravity.START | Gravity.CENTER_VERTICAL;
+            lp.width = Ui.dp(this, 58);
+            lp.height = FrameLayout.LayoutParams.MATCH_PARENT;
+        }
+        lp.setMargins(0, 0, 0, 0);
+        navRail.setLayoutParams(lp);
+        navRail.setTranslationX(0f);
+        navRail.setTranslationY(0f);
+        navRail.setAlpha(1f);
+    }
+
+    /** Pick up a position change made in Settings: reshape,
+     *  rebuild items for the new orientation, relayout and
+     *  resync visibility (open state is preserved). */
+    private void applyNavPositionIfChanged() {
+        if (navRail == null
+                || navPosBuilt == Prefs.navPosition(this)) return;
+        navRail.animate().cancel();
+        configureNavRail();
+        navModeBuilt = -1; // item sizes/margins are per-position
+        rebuildNavRail(Prefs.dashMode(this));
+        navViewOpen = false; // force refresh to resync cleanly
+        updateLayoutMetrics();
+        refreshNavRail(false);
+    }
+
+    /** v2.28 slim bar (user: 太多了，只留常用的）: pure page =
      *  风格轮换 / 地图仪表 / 记录 / 设置 (4); map page = 纯仪表 /
      *  风格轮换 / 记录 / 设置 (4, style switch on both pages).
      *  周边/历史/更多 moved into Settings
      *  （记录 section). Record merged: tap start/pause/resume,
      *  long-press ends + saves. */
     private void rebuildNavRail(int mode) {
-        if (navContent == null || navModeBuilt == mode) return;
+        if (navRail == null || navModeBuilt == mode) return;
         navModeBuilt = mode;
-        navContent.removeAllViews();
+        navRail.removeAllViews();
         navStyleIcon = null;
         int[] chipIcons = {Icons.MOON, Icons.BOLT, Icons.GAUGE};
         View styleItem = navItem(
@@ -2119,50 +2232,73 @@ public class MainActivity extends Activity implements Engine.Listener, MapPane.H
         addNavItem(navItem(Icons.GEAR, "设置", false, this::openSettings));
         updateStyleChips();
         updateRecButtons();
+        fitNavRailIcons();
     }
 
     private void addNavItem(View item) {
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
-                Ui.dp(this, 46), Ui.dp(this, 44));
-        if (navContent.getChildCount() > 0)
-            lp.topMargin = Ui.dp(this, 5);
-        navContent.addView(item, lp);
+        boolean first = navRail.getChildCount() == 0;
+        LinearLayout.LayoutParams lp = navAtTop()
+                ? new LinearLayout.LayoutParams(
+                        Ui.dp(this, 52), Ui.dp(this, 44))
+                : new LinearLayout.LayoutParams(
+                        Ui.dp(this, 46), Ui.dp(this, 44));
+        if (!first) {
+            if (navAtTop()) lp.leftMargin = Ui.dp(this, 8);
+            else lp.topMargin = Ui.dp(this, 5);
+        }
+        navRail.addView(item, lp);
     }
 
-    /** v2.26: size rail icons so the whole group fits the
-     *  screen height and centres vertically (equal top/bottom
-     *  space, nothing overflowing). Re-run on layout + rebuild. */
-    private void fitNavRailIcons(int hPx) {
-        if (navContent == null || hPx <= 0) return;
-        int n = navContent.getChildCount();
+    /** Size bar icons for the configured position so the
+     *  whole group fits with clear gaps (top: 52dp targets in
+     *  a row; left: group fits the screen height, centred).
+     *  Re-run on layout + rebuild + position change. */
+    private void fitNavRailIcons() {
+        if (navRail == null || rootFrame == null) return;
+        int n = navRail.getChildCount();
         if (n == 0) return;
         float density = getResources().getDisplayMetrics().density;
-        float[] fit = DashMath.navRailFit(hPx, density, n);
-        int item = Math.round(fit[0]);
-        int gap = Math.round(fit[1]);
-        navContent.setMinimumHeight(hPx);
+        int itemW, itemH, gap;
+        if (navAtTop()) {
+            int barW = navRail.getWidth() > 0 ? navRail.getWidth()
+                    : ((FrameLayout.LayoutParams)
+                            navRail.getLayoutParams()).width;
+            if (barW <= 0) return;
+            float[] fit = DashMath.navTopBarFit(barW, density, n);
+            itemW = Math.round(fit[0]);
+            itemH = Math.round(fit[1]);
+            gap = Math.round(fit[2]);
+        } else {
+            int h = rootFrame.getHeight();
+            if (h <= 0) return;
+            float[] fit = DashMath.navLeftRailFit(h, density, n);
+            itemW = Math.round(46f * density);
+            itemH = Math.round(fit[0]);
+            gap = Math.round(fit[1]);
+        }
         for (int i = 0; i < n; i++) {
-            View child = navContent.getChildAt(i);
+            View child = navRail.getChildAt(i);
             LinearLayout.LayoutParams lp =
                     (LinearLayout.LayoutParams) child.getLayoutParams();
-            lp.width = Math.round(46f * density);
-            lp.height = item;
-            lp.topMargin = i == 0 ? 0 : gap;
+            lp.width = itemW;
+            lp.height = itemH;
+            lp.leftMargin = navAtTop() && i > 0 ? gap : 0;
+            lp.topMargin = !navAtTop() && i > 0 ? gap : 0;
             child.setLayoutParams(lp);
             if (child instanceof FrameLayout
                     && ((FrameLayout) child).getChildCount() > 0) {
                 View iv = ((FrameLayout) child).getChildAt(0);
                 FrameLayout.LayoutParams ivLp =
                         (FrameLayout.LayoutParams) iv.getLayoutParams();
-                int icon = Math.round(item * 0.68f);
+                int icon = Math.round(itemH * 0.68f);
                 ivLp.width = icon; ivLp.height = icon;
                 iv.setLayoutParams(ivLp);
             }
         }
     }
 
-    /** Icon-only rail entry: no text label; long-press toasts
-     *  the name (and extends the auto-retract deadline). */
+    /** Icon-only bar entry: no text label; long-press toasts
+     *  the name (and extends the auto-collapse deadline). */
     private FrameLayout navItem(int icon, String name, boolean accent,
                                 Runnable action) {
         return navItem(icon, name, accent, action, null);
@@ -2218,47 +2354,80 @@ public class MainActivity extends Activity implements Engine.Listener, MapPane.H
         scheduleNavAutoHide();
     }
 
-    /** Sync rail view with navState. Retracted = fully gone.
-     *  Suppressed while demo / music page / map hidden tier. */
+    /** Bar actually showing (not suppressed by demo / music /
+     *  map hidden tier). */
+    private boolean navBarOpen() {
+        return navState.isOpen() && !demoMode
+                && !musicChromeHidden() && !fullMusicOpen
+                && !(Prefs.dashMode(this) == 0
+                        && layoutState.isHidden());
+    }
+
+    /** Sync bar with navState. Collapsed: fully gone in
+     *  both positions (v2.63, no handle tab). Suppressed
+     *  while demo / music page / map hidden tier. */
     private void refreshNavRail(boolean animate) {
         if (navRail == null) return;
-        boolean open = navState.isOpen() && !demoMode
-                && !musicChromeHidden() && !fullMusicOpen
-                && !(Prefs.dashMode(this) == 0 && layoutState.isHidden());
-        float closedX = -(Ui.dp(this, 58) + Ui.dp(this, 20));
+        boolean suppressed = demoMode || musicChromeHidden()
+                || fullMusicOpen
+                || (Prefs.dashMode(this) == 0
+                        && layoutState.isHidden());
+        boolean open = navBarOpen();
+        boolean top = navAtTop();
+        float closedX = top ? 0f : -(Ui.dp(this, 58)
+                + Ui.dp(this, 20));
+        float closedY = top ? -(Ui.dp(this, DashMath.NAV_BAR_H_DP)
+                + Ui.dp(this, 20)) : 0f;
         if (open) {
             navRail.setVisibility(View.VISIBLE);
             navRail.bringToFront();
             if (animate && !navViewOpen) {
                 navRail.setTranslationX(closedX);
+                navRail.setTranslationY(closedY);
                 navRail.setAlpha(0.4f);
-                navRail.animate().translationX(0f).alpha(1f)
-                        .setDuration(240)
+                navRail.animate().translationX(0f).translationY(0f)
+                        .alpha(1f).setDuration(240)
                         .setInterpolator(new android.view.animation
                                 .DecelerateInterpolator())
                         .start();
             } else if (!animate) {
                 navRail.setTranslationX(0f);
+                navRail.setTranslationY(0f);
                 navRail.setAlpha(1f);
             }
         } else if (navRail.getVisibility() == View.VISIBLE) {
             if (animate) {
-                navRail.animate().translationX(closedX).alpha(0.4f)
+                navRail.animate().translationX(closedX)
+                        .translationY(closedY).alpha(0.4f)
                         .setDuration(200)
                         .setInterpolator(new android.view.animation
                                 .AccelerateInterpolator())
                         .withEndAction(() -> {
-                            if (!navState.isOpen() || demoMode
-                                    || musicChromeHidden()
-                                    || fullMusicOpen)
+                            if (!navBarOpen())
                                 navRail.setVisibility(View.GONE);
                         }).start();
             } else {
                 navRail.setVisibility(View.GONE);
                 navRail.setTranslationX(closedX);
+                navRail.setTranslationY(closedY);
             }
         }
+        // v2.63 compass: never pushed down (it collided with
+        // the dial); it stays at the top edge and hides
+        // while the top bar is open, back on collapse
+        if (dashView != null) {
+            boolean hide = top && open;
+            if (dashView.navTopOpen != hide) {
+                dashView.navTopOpen = hide;
+                dashView.invalidate();
+            }
+        }
+        boolean changed = open != navViewOpen;
         navViewOpen = open;
+        // traffic card避让 is computed in updateLayoutMetrics
+        if (changed && rootFrame != null
+                && rootFrame.getWidth() > 0)
+            updateLayoutMetrics();
     }
 
     private void scheduleNavAutoHide() {
@@ -2268,12 +2437,13 @@ public class MainActivity extends Activity implements Engine.Listener, MapPane.H
         handler.postDelayed(navAutoHide, Math.max(50L, wait));
     }
 
-    private float navRailRightPx() {
+    private boolean navBarContains(float rawX, float rawY) {
         if (navRail == null
-                || navRail.getVisibility() != View.VISIBLE) return 0f;
-        int[] loc = new int[2];
-        navRail.getLocationOnScreen(loc);
-        return loc[0] + navRail.getWidth();
+                || navRail.getVisibility() != View.VISIBLE)
+            return false;
+        android.graphics.Rect rect = new android.graphics.Rect();
+        return navRail.getGlobalVisibleRect(rect)
+                && rect.contains((int) rawX, (int) rawY);
     }
 
     // ================= telemetry updates =================

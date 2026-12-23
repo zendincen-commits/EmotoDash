@@ -33,6 +33,10 @@ public final class SonicAudio {
     private volatile long bandsAtMs;
     private int statDiscarded, statCoalesced;
     private long statLastLogMs;
+    // v2.69: last FFT frame that carried any sound; a
+    // playing song with silentSec climbing = muted capture
+    // (simulated fallback engages, see SonicFx)
+    private volatile long lastAudibleMs;
 
     public boolean isActive() { return active; }
 
@@ -69,6 +73,12 @@ public final class SonicAudio {
                                     .spectrumBands(fft, rateHz);
                             bandsAtMs = SystemClock
                                     .uptimeMillis();
+                            float bandPeak = 0f;
+                            for (float bv : latestBands)
+                                bandPeak = Math.max(bandPeak, bv);
+                            if (bandPeak >= MusicState.SonicFx
+                                    .SILENT_BAND_PEAK)
+                                lastAudibleMs = bandsAtMs;
                             long now = SystemClock.uptimeMillis();
                             float st = detector.feedFrame(
                                     bands[0], bands[1], bands[2],
@@ -93,6 +103,8 @@ public final class SonicAudio {
                                         + " coalesced=" + statCoalesced
                                         + " rejectedOther="
                                         + detector.rejectedOther
+                                        + " silentSec=" + (lastAudibleMs == 0
+                                                ? -1 : (now - lastAudibleMs) / 1000)
                                         + " bands=" + bandsText());
                             }
                         }
@@ -135,6 +147,7 @@ public final class SonicAudio {
 
     public synchronized void stop() {
         active = false;
+        lastAudibleMs = 0;
         latestBands = null;
         pendingBeat = false;
         statDiscarded = 0; statCoalesced = 0; statLastLogMs = 0;

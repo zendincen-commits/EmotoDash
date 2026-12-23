@@ -98,6 +98,17 @@ public final class Prefs {
         get(c).edit().putInt("dash_style", DashMath.clampStyle(s)).apply();
     }
 
+    /** v2.62 nav bar position: DashMath.NAV_POS_TOP (default,
+     *  bracket blocks the left side) or NAV_POS_LEFT. */
+    public static int navPosition(Context c) {
+        return DashMath.clampNavPosition(
+                get(c).getInt("nav_position", DashMath.NAV_POS_TOP));
+    }
+    public static void setNavPosition(Context c, int pos) {
+        get(c).edit().putInt("nav_position",
+                DashMath.clampNavPosition(pos)).apply();
+    }
+
     /** v2.1 tap-to-reveal menu (default on; off = menu always visible). */
     public static boolean tapMenu(Context c) { return get(c).getBoolean("tap_menu", true); }
     public static void setTapMenu(Context c, boolean on) {
@@ -250,6 +261,19 @@ public final class Prefs {
 
     /** v2.39: sonic is border effect 2 (see above), no
      *  longer an independent stacked layer. */
+    /** v2.64: 网易云联网歌词 (default on). NetEase exposes
+     *  no lyric line in notification/metadata/session (user
+     *  log 2026-12-23), so fetch timed lyrics by song id;
+     *  only the id is sent. Off = 暂无歌词 as before. */
+    public static boolean musicNeteaseOnlineLyric(Context c) {
+        return get(c).getBoolean("music_netease_online_lyric", true);
+    }
+    public static void setMusicNeteaseOnlineLyric(Context c,
+                                                  boolean on) {
+        get(c).edit().putBoolean("music_netease_online_lyric", on)
+                .apply();
+    }
+
     public static boolean musicSonicFx(Context c) {
         return musicBorderEffect(c) == 2;
     }

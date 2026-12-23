@@ -146,9 +146,12 @@ public class MusicView extends View {
                 sonicFx, sonicTunnelInward);
         if (sonicFx) {
             sonic.feedBands(sonicRealActive ? sonicBands
-                    : null, dt);
+                    : null, dt, playing);
+            // v2.69: real capture proven silent -> simulated
+            // beats/glow take over so 音波/光晕 never vanish
             sonic.update(dt, playing, waveAmp, waveSens,
-                    !sonicRealActive, sonicSpeed);
+                    !sonicRealActive || sonic.silentFallback(),
+                    sonicSpeed);
             if (sonicBeatsQueued > 0) {
                 sonic.spawnBeat(sonicBeatStrength);
                 sonicBeatsQueued = 0;
@@ -226,6 +229,7 @@ public class MusicView extends View {
                 : Typeface.DEFAULT);
         ellipPaint.setTextAlign(Paint.Align.CENTER);
         ellipPaint.setTextSize(size);
+        float tw0=ellipPaint.measureText(str); if(tw0>maxW&&tw0>0) ellipPaint.setTextSize(Math.max(size*0.62f,size*maxW/tw0)); // v2.67 long names shrink first
         ellipPaint.setColor(color);
         CharSequence shown = TextUtils.ellipsize(str, ellipPaint,
                 Math.max(0f, maxW), TextUtils.TruncateAt.END);
@@ -410,14 +414,19 @@ public class MusicView extends View {
         // volume buttons never overlap prev/next on the narrower
         // scatter panel
         float btnCy = h - 54f * s;
-        float k = Math.min(1f, (w - 2f * pad) / (316f * s));
-        float playR = 30f * s * k, sideR = 24f * s * k;
-        float gap = 30f * s * k, volR = 17f * s * k;
-        setBtn(B_PREV, cx - gap - sideR - playR, btnCy, sideR);
-        setBtn(B_PLAY, cx, btnCy, playR);
-        setBtn(B_NEXT, cx + gap + sideR + playR, btnCy, sideR);
-        setBtn(B_VOLDN, pad + volR, btnCy, volR);
-        setBtn(B_VOLUP, w - pad - volR, btnCy, volR);
+        // v2.69: five buttons at their ORIGINAL sizes
+        // (play 30 / prev-next 24 / volume 17, gap 30) —
+        // v2.68 read ctl[5] for every button (all enlarged
+        // to play size) and ctl[9] for k (out of bounds)
+        float[] ctl = MusicState.musicControlLayout(pad,
+                w - pad, cx, s, 30f, 24f, 17f, 30f);
+        float k = ctl[8];
+        float volR = ctl[7];
+        setBtn(B_VOLDN, ctl[0], btnCy, volR);
+        setBtn(B_PREV, ctl[1], btnCy, ctl[6]);
+        setBtn(B_PLAY, ctl[2], btnCy, ctl[5]);
+        setBtn(B_NEXT, ctl[3], btnCy, ctl[6]);
+        setBtn(B_VOLUP, ctl[4], btnCy, volR);
         drawRoundBtn(cv, B_PREV, s, alpha, false);
         drawPrevNext(cv, btns[B_PREV], true, s, alpha);
         drawRoundBtn(cv, B_PLAY, s, alpha, true);
@@ -551,14 +560,19 @@ public class MusicView extends View {
                 progY + 4.5f * s, 11f * s, 40f * s,
                 a(Ui.SUB, a01), false, Paint.Align.LEFT);
         float btnCy = h - 54f * s;
-        float k = Math.min(1f, (w - 2f * pad) / (316f * s));
-        float playR = 30f * s * k, sideR = 24f * s * k;
-        float gap = 30f * s * k, volR = 17f * s * k;
-        setBtn(B_PREV, cx - gap - sideR - playR, btnCy, sideR);
-        setBtn(B_PLAY, cx, btnCy, playR);
-        setBtn(B_NEXT, cx + gap + sideR + playR, btnCy, sideR);
-        setBtn(B_VOLDN, pad + volR, btnCy, volR);
-        setBtn(B_VOLUP, w - pad - volR, btnCy, volR);
+        // v2.69: five buttons at their ORIGINAL sizes
+        // (play 30 / prev-next 24 / volume 17, gap 30) —
+        // v2.68 read ctl[5] for every button (all enlarged
+        // to play size) and ctl[9] for k (out of bounds)
+        float[] ctl = MusicState.musicControlLayout(pad,
+                w - pad, cx, s, 30f, 24f, 17f, 30f);
+        float k = ctl[8];
+        float volR = ctl[7];
+        setBtn(B_VOLDN, ctl[0], btnCy, volR);
+        setBtn(B_PREV, ctl[1], btnCy, ctl[6]);
+        setBtn(B_PLAY, ctl[2], btnCy, ctl[5]);
+        setBtn(B_NEXT, ctl[3], btnCy, ctl[6]);
+        setBtn(B_VOLUP, ctl[4], btnCy, volR);
         drawRoundBtn(cv, B_PREV, s, a01, false);
         drawPrevNext(cv, btns[B_PREV], true, s, a01);
         drawRoundBtn(cv, B_PLAY, s, a01, true);

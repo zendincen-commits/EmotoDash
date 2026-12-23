@@ -1696,6 +1696,48 @@ public class MusicStateTest {
             &&MusicState.glowBlobRadius01(1.90f)
                 >MusicState.glowBlobRadius01(0.05f)*1.9f,
             "v2.51 band contrast wide, sim staggered, arcs travel");
+        // v2.69 silent-capture fallback (user: 音波没了，
+        // 光晕小了）: real sampling active but FFT all-zero
+        // -> after ~2s playing, simulated gains/beats take
+        // over at original glow size; real sound resumes
+        // real mode; paused silence never engages it
+        {
+            MusicState.SonicFx fxQ = new MusicState.SonicFx();
+            float[] zero = new float[MusicState.GLOW_BANDS];
+            for (int i = 0; i < 60; i++)
+                fxQ.feedBands(zero, 0.016f, true);
+            ok(!fxQ.silentFallback(),
+                    "v2.69 brief silence keeps real mode");
+            for (int i = 0; i < 120; i++)
+                fxQ.feedBands(zero, 0.016f, true);
+            float simSeg = fxQ.segmentGain(0.3f, 2.3f, 1f,
+                    1.59f);
+            ok(fxQ.silentFallback() && !fxQ.bandsLive()
+                    && simSeg > 0.2f,
+                    "v2.69 silent capture -> simulated glow full size");
+            int spawnedQ = 0;
+            for (int i = 0; i < 200; i++)
+                spawnedQ += fxQ.update(0.016f, true, 1f, 1.59f,
+                        fxQ.silentFallback());
+            ok(spawnedQ >= 4 && fxQ.ringCount() >= 1,
+                    "v2.69 silent capture -> simulated drum waves back");
+            float[] loud = new float[MusicState.GLOW_BANDS];
+            loud[2] = 0.8f;
+            fxQ.feedBands(loud, 0.016f, true);
+            ok(!fxQ.silentFallback() && fxQ.bandsLive()
+                    && fxQ.silentSeconds() == 0f,
+                    "v2.69 real sound resumes real mode");
+            MusicState.SonicFx fxP = new MusicState.SonicFx();
+            for (int i = 0; i < 400; i++)
+                fxP.feedBands(zero, 0.016f, false);
+            ok(!fxP.silentFallback(),
+                    "v2.69 paused silence no fallback");
+            MusicState.SonicFx fxN = new MusicState.SonicFx();
+            for (int i = 0; i < 200; i++)
+                fxN.feedBands(null, 0.016f, true);
+            ok(fxN.silentFallback() && !fxN.bandsLive(),
+                    "v2.69 missing bands while playing -> fallback");
+        }
         ok(fx51.bandGradient(1.5f/8f,1f,1f,1f)>0.15f
             &&fx51.bandGradient(3.5f/8f,1f,1f,1f)<-0.15f
             &&!Float.isNaN(new MusicState.SonicFx()
@@ -1914,13 +1956,17 @@ public class MusicStateTest {
                     == MusicState.REBIND_REQUEST,
                     "v2.56 first unbound requests rebind");
             ok(MusicState.listenerRebindAction(false, true,
-                    100000, 100000, 0, 110000)
+                    103000, 100000, 0, 104000)
                     == MusicState.REBIND_NONE,
-                    "v2.56 request throttled");
+                    "v2.57 request throttled before toggle window");
             ok(MusicState.listenerRebindAction(false, true,
-                    100000, 100000, 0, 121000)
+                    100000, 100000, 0, 104000)
+                    == MusicState.REBIND_NONE,
+                    "v2.57 unbound 4s not yet toggle");
+            ok(MusicState.listenerRebindAction(false, true,
+                    100000, 100000, 0, 105000)
                     == MusicState.REBIND_TOGGLE,
-                    "v2.56 still unbound 20s toggles component");
+                    "v2.57 still unbound 5s toggles component");
             ok(MusicState.listenerRebindAction(false, true,
                     100000, 121000, 121000, 150000)
                     == MusicState.REBIND_NONE,
@@ -1935,6 +1981,623 @@ public class MusicStateTest {
                     null, null);
             eq(r56[2], "风吹过山岗",
                     "v2.56 luna title lyric intact");
+            // v2.58: system class name / title echo grabbed
+            // as lyric (video: MediaStyle, 夢灯籠（梦灯笼）)
+            ok(MusicState.isNonLyricText(
+                    "android.app.Notification$MediaStyle"),
+                    "v2.58 MediaStyle class rejected");
+            ok(MusicState.pickLyricFromCandidates(
+                    java.util.Arrays.asList(
+                            "android.app.Notification$MediaStyle",
+                            "夢灯籠（梦灯笼）",
+                            "灯笼在夜里轻轻摇晃"),
+                    "夢灯籠", "", null) != null
+                    && MusicState.pickLyricFromCandidates(
+                    java.util.Arrays.asList(
+                            "android.app.Notification$MediaStyle",
+                            "夢灯籠（梦灯笼）",
+                            "灯笼在夜里轻轻摇晃"),
+                    "夢灯籠", "", null).contains("灯笼在夜里"),
+                    "v2.58 deep scan picks real line");
+            eq(MusicState.pickLyric(null,
+                    "夢灯籠（梦灯笼）-RADWIMPS",
+                    "灯笼在夜里轻轻摇晃", null,
+                    "夢灯籠", ""),
+                    "灯笼在夜里轻轻摇晃",
+                    "v2.58 noti text line wins");
+            String[] r58 = MusicState.resolveTitleArtist(
+                    "夢灯籠", null, null, null, null,
+                    "夢灯籠（梦灯笼）-RADWIMPS",
+                    "灯笼在夜里轻轻摇晃");
+            eq(r58[1], "RADWIMPS", "v2.58 artist from tight combo");
+            ok(r58[2] == null || !r58[2].contains("夢灯籠"),
+                    "v2.58 title echo not lyric candidate");
+            String[] r58b = MusicState.resolveTitleArtist(
+                    "风吹过山岗", null, null, null, "山岗 — 某歌手",
+                    null, null);
+            eq(r58b[2], "风吹过山岗",
+                    "v2.58 luna title lyric intact");
+            // v2.59: 网易云 video — artist as title, song
+            // title as lyric, singer unknown, noti title
+            // 「歌名-歌手」 + text current line
+            String[] r59 = MusicState.resolveTitleArtist(
+                    "Strangerboi24/Nightcore",
+                    "Wasted (Murkish Remix)", null, null,
+                    "Strangerboi24/Nightcore",
+                    "Wasted (Murkish Remix)-Strangerboi24/Nightcore",
+                    "I don't want the money, I just want the molly");
+            eq(r59[0], "Wasted (Murkish Remix)",
+                    "v2.59 swapped fields: song title");
+            eq(r59[1], "Strangerboi24/Nightcore",
+                    "v2.59 swapped fields: singer");
+            ok(r59[2] == null,
+                    "v2.59 song name not lyric candidate");
+            eq(MusicState.pickLyric(null,
+                    "Wasted (Murkish Remix)-Strangerboi24/Nightcore",
+                    "I don't want the money, I just want the molly",
+                    null, r59[0], r59[1]),
+                    "I don't want the money, I just want the molly",
+                    "v2.59 noti text current line picked");
+            String[] r59b = MusicState.resolveTitleArtist(
+                    "Christopher", "Waterfall", null, null,
+                    "Christopher", "Waterfall-Christopher",
+                    "Tell you anything");
+            eq(r59b[0], "Waterfall", "v2.59 Waterfall title");
+            eq(r59b[1], "Christopher", "v2.59 Waterfall singer");
+            ok(r59b[2] == null, "v2.59 Waterfall no fake lyric");
+            // same-name combo must not hijack
+            String[] r59c = MusicState.resolveTitleArtist(
+                    "山岗", null, "某歌手", null, "某歌手 — 某歌手",
+                    null, null);
+            eq(r59c[0], "山岗", "v2.59 same-name combo title kept");
+            eq(r59c[1], "某歌手", "v2.59 same-name combo singer kept");
+            // reversed Artist-Song combo swapped back
+            String[] r59d = MusicState.resolveTitleArtist(
+                    "山岗", null, "某歌手", null, "某歌手 - 山岗",
+                    null, null);
+            eq(r59d[0], "山岗", "v2.59 reversed combo title");
+            eq(r59d[1], "某歌手", "v2.59 reversed combo singer");
+            ok(MusicState.isNotiComboHalf("Wasted (Murkish Remix)",
+                    "Wasted (Murkish Remix)-Strangerboi24/Nightcore",
+                    "Strangerboi24/Nightcore", ""),
+                    "v2.59 song half detected");
+            ok(!MusicState.isNotiComboHalf(
+                    "I don't want the money",
+                    "Wasted (Murkish Remix)-Strangerboi24/Nightcore",
+                    "Wasted (Murkish Remix)",
+                    "Strangerboi24/Nightcore"),
+                    "v2.59 real line not combo half");
+            // 汽水 regression: title-field lyric still wins
+            String[] r59e = MusicState.resolveTitleArtist(
+                    "风吹过山岗的夜晚", null, null, null,
+                    "山岗 — 某歌手", "山岗 — 某歌手", null);
+            eq(r59e[0], "山岗", "v2.59 luna title intact");
+            eq(r59e[1], "某歌手", "v2.59 luna singer intact");
+            eq(r59e[2], "风吹过山岗的夜晚",
+                    "v2.59 luna title lyric intact");
+        }
+
+        // ---- v2.60 previous-song title as lyric + candDiag60 + 上下句 ----
+        {
+            String pkg = "com.netease.cloudmusic";
+            MusicState.TitleLyricGuard g =
+                    new MusicState.TitleLyricGuard();
+            // song A playing, title field = its name (echo, but
+            // guard alone does not know yet)
+            g.accept(pkg, "Last Christmas", "Wham!",
+                    null, "Someone special", true, 1000);
+            // track change: resolved title new, title field
+            // lags with previous song name -> reject at once
+            ok(!g.accept(pkg, "How long love u", "Singer",
+                    "Last Christmas", "Someone", true, 2000),
+                    "v2.60 previous title rejected as lyric");
+            ok(g.reason().contains("上一首"),
+                    "v2.60 guard reason previous song");
+            ok(!g.accept(pkg, "How long love u", "Singer",
+                    "Last Christmas", "Someone", true, 3000),
+                    "v2.60 blocked for this song");
+            // next track, lagging again
+            ok(!g.accept(pkg, "夏日漱石", "橘子海",
+                    "How long love u", "Into the dust", true, 4000),
+                    "v2.60 lagging title rejected again");
+            // 汽水： title-field line changes every line, passes
+            MusicState.TitleLyricGuard guardLuna =
+                    new MusicState.TitleLyricGuard();
+            ok(guardLuna.accept("com.luna.music", "记念", "雷雨心",
+                    "时间一转眼就过去了三年", null, true, 1000),
+                    "v2.60 luna title line passes");
+            ok(guardLuna.accept("com.luna.music", "记念", "雷雨心",
+                    "一切在我心里开得好皎洁", null, true, 5000),
+                    "v2.60 luna next line passes");
+            // static title candidate + different noti line
+            MusicState.TitleLyricGuard guardStatic =
+                    new MusicState.TitleLyricGuard();
+            ok(guardStatic.accept(pkg, "Song", "Singer", "Static Name",
+                    "real line one", true, 0),
+                    "v2.60 static candidate initially passes");
+            ok(!guardStatic.accept(pkg, "Song", "Singer", "Static Name",
+                    "real line two", true, 13000),
+                    "v2.60 static candidate yields to noti text");
+            // fingerprint: no content, stable, distinguishes
+            String fp = MusicState.lyricFingerprint("Someone");
+            ok(fp.contains("len=7") && fp.contains("hash=")
+                    && !fp.contains("Someone"),
+                    "v2.60 fingerprint has no content");
+            ok(fp.equals(MusicState.lyricFingerprint("Someone"))
+                    && !fp.equals(MusicState
+                            .lyricFingerprint("Someonf")),
+                    "v2.60 fingerprint stable/distinct");
+            String candDiag60 = MusicState.lyricCandidateDiag("通知正文",
+                    "noti:android.text", "Someone", "Someone",
+                    42, "选中");
+            ok(candDiag60.contains("noti:android.text")
+                    && candDiag60.contains("分=42")
+                    && candDiag60.contains("判定=选中")
+                    && !candDiag60.contains("Someone"),
+                    "v2.60 candidate candDiag60 complete, no content");
+            // keeper clears old-name lyric on title change
+            MusicState.LyricKeeper k7 =
+                    new MusicState.LyricKeeper();
+            eq(k7.update(pkg, "Last Christmas", "Wham!",
+                    "Last Christmas", "标题字段歌词句",
+                    1000, true, 1000),
+                    "Last Christmas", "v2.60 keeper setup");
+            ok(k7.update(pkg, "How long love u", "Singer",
+                    null, "", 0, true, 2000) == null,
+                    "v2.60 keeper clears old name on song change");
+            // 上下句 blob60 harvested regardless of winner
+            String blob60 = "[00:01.00]时间一转眼就过去了三年\n"
+                    + "[00:05.00]一切在我心里开得好皎洁\n"
+                    + "[00:09.00]现在倒计时也不剩几天";
+            String[] bl = MusicState.pickLyricBlob(
+                    java.util.Arrays.asList("记念", blob60),
+                    "记念", "雷雨心", "一切在我心里开得好皎洁");
+            ok(bl != null && "3".equals(bl[1]),
+                    "v2.60 blob60 picked for multi-line");
+            ok(MusicState.pickLyricBlob(
+                    java.util.Arrays.asList(blob60), "记念", "雷雨心",
+                    "完全无关的一句歌词啊") == null,
+                    "v2.60 foreign blob60 rejected");
+            String[] lines60 = MusicState.parseLyricLines(blob60,
+                    "记念", "雷雨心");
+            ok(MusicState.lyricIndexForLine(lines60,
+                    "一切在我心里开得好皎洁") == 1,
+                    "v2.60 index for current line");
+            ok(MusicState.lyricIndexForLine(lines60,
+                    "一切在我心里开得好皎") == 1,
+                    "v2.60 truncated line still indexes");
+        }
+        // ---- v2.61 previous-track combo + heart ----
+        {
+            String prevCombo = "漂移的人 (Drifting Man) - Love Me Anymore";
+            String[] extra = {"Love Me Anymore",
+                    "漂移的人 (Drifting Man)"};
+            ok(MusicState.isComboMetadata(prevCombo,
+                    "No need to retain", "Shuyuan Garden",
+                    extra[0], extra[1]),
+                    "v2.61 prev combo is metadata");
+            ok(MusicState.isComboMetadata(
+                    "江上青山JasonYama - 江上青山JasonYama",
+                    "Love Me Anymore", "漂移的人",
+                    "江上青山", "JasonYama"),
+                    "v2.61 same-half concat combo is metadata");
+            ok(!MusicState.isComboMetadata(
+                    "I don't wanna - see u anymore",
+                    "Song", "Singer", "Prev Song", "Prev Singer"),
+                    "v2.61 dash lyric stays usable");
+            // notification route: prev combo in text must not
+            // beat / pose as the current line
+            eq(MusicState.pickLyric(null, "Love Me Anymore",
+                    prevCombo, "Can you feel the pressure",
+                    "No need to retain", "Shuyuan Garden", null,
+                    extra),
+                    "Can you feel the pressure",
+                    "v2.61 noti prev combo rejected, sub wins");
+            ok(MusicState.pickLyric(null, "Love Me Anymore",
+                    prevCombo, null, "No need to retain",
+                    "Shuyuan Garden", null, extra) == null,
+                    "v2.61 noti prev combo alone yields null");
+            // resolve route: dash allowance must not adopt it
+            String[] rr = MusicState.resolveTitleArtist(
+                    "No need to retain", null, "Shuyuan Garden",
+                    null, null, "Love Me Anymore", prevCombo,
+                    "Love Me Anymore", "漂移的人 (Drifting Man)");
+            eq(rr[0], "No need to retain", "v2.61 resolve title");
+            ok(rr[2] == null,
+                    "v2.61 resolve does not adopt prev combo");
+            // deep route
+            String[] deep = MusicState
+                    .pickLyricFromCandidatesRaw(
+                            java.util.Arrays.asList(prevCombo,
+                                    "风吹过山岗的夜晚"),
+                            "No need to retain", "Shuyuan Garden",
+                            null, 1000, extra);
+            ok(deep != null && "风吹过山岗的夜晚".equals(deep[0]),
+                    "v2.61 deep scan skips prev combo");
+            // guard: prev pair retained across reads, combo blocked
+            MusicState.TitleLyricGuard g61 =
+                    new MusicState.TitleLyricGuard();
+            ok(!g61.accept("com.netease.cloudmusic",
+                    "Love Me Anymore", "漂移的人 (Drifting Man)",
+                    null, null, true, 0), "v2.61 guard setup");
+            ok(!g61.accept("com.netease.cloudmusic",
+                    "No need to retain", "Shuyuan Garden",
+                    prevCombo, null, true, 1000),
+                    "v2.61 guard blocks prev combo");
+            ok(!g61.accept("com.netease.cloudmusic",
+                    "No need to retain", "Shuyuan Garden",
+                    prevCombo, null, true, 5000),
+                    "v2.61 guard still blocks on later reads");
+            eq(g61.prevTitle(), "Love Me Anymore",
+                    "v2.61 guard retains prev title");
+            // 汽水 regression: changing title-field line passes
+            MusicState.TitleLyricGuard gq =
+                    new MusicState.TitleLyricGuard();
+            ok(gq.accept("com.luna.music", "记念", "雷雨心",
+                    "时间一转眼就过去了三年", null, true, 0),
+                    "v2.61 qishui line 1 passes");
+            ok(gq.accept("com.luna.music", "记念", "雷雨心",
+                    "一切在我心里开得好皎洁", null, true, 4000),
+                    "v2.61 qishui line 2 passes");
+            // keeper clears prev combo on song change
+            MusicState.LyricKeeper k61 =
+                    new MusicState.LyricKeeper();
+            eq(k61.update("com.netease.cloudmusic",
+                    "Love Me Anymore", "漂移的人 (Drifting Man)",
+                    prevCombo, "标题字段歌词句", 0, true, 0),
+                    prevCombo, "v2.61 keeper setup");
+            ok(k61.update("com.netease.cloudmusic",
+                    "No need to retain", "Shuyuan Garden",
+                    null, "", 0, true, 1000) == null,
+                    "v2.61 keeper clears prev combo");
+        }
+        // ---- v2.62 notification extended fields + heart ----
+        {
+            // 网易云 log shape: title=echo, text=combo, sub empty;
+            // current line rides ONE extended field at a time
+            String line = "风吹过山岗的夜晚啊";
+            String[] labels = {"通知标题", "通知正文", "通知副文本",
+                    "通知大文本", "通知信息文本", "通知摘要文本",
+                    "通知多行文本", "通知滚动文本"};
+            String[] fields = {"noti:android.title",
+                    "noti:android.text", "noti:android.subText",
+                    "noti:android.bigText", "noti:android.infoText",
+                    "noti:android.summaryText",
+                    "noti:android.textLines[0]", "noti:tickerText"};
+            int[] bonus = {0, 6, 3, 5, 4, 2, 2, 1};
+            for (int win = 3; win < 8; win++) {
+                String[] vals = {"山岗", "山岗 - 某歌手", null,
+                        null, null, null, null, null};
+                vals[win] = line;
+                String[] pick = MusicState
+                        .pickNotificationLyricRaw(vals, bonus,
+                                "山岗", "某歌手", null, null);
+                ok(pick != null && line.equals(pick[0])
+                        && String.valueOf(win).equals(pick[2]),
+                        "v2.62 line wins from " + fields[win]);
+                // per-field diag verdicts, no content
+                for (int i = 0; i < vals.length; i++) {
+                    String rej = MusicState
+                            .notificationRejectReason(vals[i],
+                                    "山岗", "某歌手", null, null);
+                    String diag62 = MusicState.lyricCandidateDiag(
+                            labels[i], fields[i], vals[i],
+                            MusicState.cleanLyric(vals[i], "山岗",
+                                    "某歌手", null),
+                            rej != null ? -1 : 42,
+                            rej != null ? "拒绝:" + rej
+                                    : i == win ? "通知组胜出"
+                                            : "可用未选");
+                    ok(diag62.contains(fields[i])
+                            && !diag62.contains(line)
+                            && !diag62.contains("山岗 - 某歌手"),
+                            "v2.62 diag line " + fields[i]);
+                }
+                eq(MusicState.notificationRejectReason(vals[0],
+                        "山岗", "某歌手", null, null),
+                        MusicState.REJECT_ECHO,
+                        "v2.62 title echo rejected");
+                eq(MusicState.notificationRejectReason(vals[1],
+                        "山岗", "某歌手", null, null),
+                        MusicState.REJECT_COMBO,
+                        "v2.62 text combo rejected");
+                eq(MusicState.notificationRejectReason(null,
+                        "山岗", "某歌手", null, null),
+                        MusicState.REJECT_EMPTY,
+                        "v2.62 absent field verdict empty");
+            }
+            // echo/combo/class-name in extended fields never pose
+            String[] bad = {"山岗", "山岗 - 某歌手", null,
+                    "山岗 - 某歌手", "某歌手",
+                    "android.app.Notification$MediaStyle",
+                    "山岗某歌手", "正在播放 山岗"};
+            ok(MusicState.pickNotificationLyricRaw(bad, bonus,
+                    "山岗", "某歌手", null, null) == null,
+                    "v2.62 extended echo/combo/class rejected");
+            // previous-track combo in bigText rejected too
+            String[] prevBad = {"No need to retain",
+                    "No need to retain - Shuyuan Garden", null,
+                    "漂移的人 (Drifting Man) - Love Me Anymore",
+                    null, null, null, null};
+            ok(MusicState.pickNotificationLyricRaw(prevBad, bonus,
+                    "No need to retain", "Shuyuan Garden", null,
+                    new String[]{"Love Me Anymore",
+                            "漂移的人 (Drifting Man)"}) == null,
+                    "v2.62 prev combo in bigText rejected");
+            // 汽水 shape: notification fields echo/combo only,
+            // title-field line untouched (guard passes, no noti)
+            String[] luna = {"记念", "记念 - 雷雨心", "雷雨心",
+                    "记念 - 雷雨心", null, null, null,
+                    "记念 - 雷雨心"};
+            ok(MusicState.pickNotificationLyricRaw(luna, bonus,
+                    "记念", "雷雨心", null, null) == null,
+                    "v2.62 qishui noti fields yield no rival line");
+            MusicState.TitleLyricGuard g62 =
+                    new MusicState.TitleLyricGuard();
+            ok(g62.accept("com.luna.music", "记念", "雷雨心",
+                    "时间一转眼就过去了三年", null, true, 1000)
+                    && g62.accept("com.luna.music", "记念",
+                            "雷雨心", "一切在我心里开得好皎洁",
+                            null, true, 5000),
+                    "v2.62 qishui title line still passes");
+            // textLines: usable line among echoes picked
+            String[] lines62 = {"山岗", "山岗 - 某歌手", null,
+                    null, null, null, line, null};
+            String[] lp = MusicState.pickNotificationLyricRaw(
+                    lines62, bonus, "山岗", "某歌手", null, null);
+            ok(lp != null && line.equals(lp[0]),
+                    "v2.62 textLines line picked");
+            // v2.68 five-button row, no overlap, both pages/sizes
+            for (float[] cfg : new float[][]{
+                    // left,right,centre,s,play,side,small,gap
+                    {52, 970, 511, 2.58f, 30, 24, 17, 30},
+                    {40, 760, 400, 2.58f, 30, 24, 17, 30},
+                    {942, 1919, 1430, 2.58f, 31, 25, 18, 34},
+                    {590, 1230, 910, 2.0f, 31, 25, 18, 34},
+                    {30, 560, 295, 1.8f, 30, 24, 17, 30}}) {
+                float[] c = MusicState.musicControlLayout(
+                        cfg[0], cfg[1], cfg[2], cfg[3], cfg[4],
+                        cfg[5], cfg[6], cfg[7]);
+                float[] centres = {c[0], c[1], c[2], c[3],
+                        c[4]};
+                float[] radii = {c[7], c[6], c[5], c[6],
+                        c[7]};
+                ok(c[4] > c[3] && c[3] > c[2],
+                        "v2.68 five buttons, vol+ rightmost");
+                for (int i = 0; i < 5; i++) {
+                    ok(centres[i] - radii[i] >= cfg[0] - 0.01f
+                            && centres[i] + radii[i]
+                                    <= cfg[1] + 0.01f,
+                            "v2.62 control inside row i=" + i);
+                    if (i > 0)
+                        ok(centres[i] - radii[i]
+                                - (centres[i - 1] + radii[i - 1])
+                                 >= 9f * cfg[3] * c[8] - 0.01f,
+                                "v2.62 control gap clear i=" + i);
+                }
+                // narrow scatter panel shrinks like v2.61 did;
+                // wide rows stay full size
+                ok(c[8] > 0.7f,
+                        "v2.68 buttons usable size k=" + c[8]);
+                // v2.69 original sizes: play > prev/next >
+                // volume, exact design radii when k == 1
+                // (v2.68 views used play radius for all)
+                ok(c[5] > c[6] && c[6] > c[7]
+                        && Math.abs(c[5] - cfg[4] * cfg[3] * c[8]) < 0.01f
+                        && Math.abs(c[6] - cfg[5] * cfg[3] * c[8]) < 0.01f
+                        && Math.abs(c[7] - cfg[6] * cfg[3] * c[8]) < 0.01f
+                        && c.length == 9,
+                        "v2.69 buttons original radii play/side/vol");
+            }
+        }
+        // ---- v2.63 网易云「歌手 - 专辑」combo hijack ----
+        {
+            // log/video shape: title+noti title agree on the
+            // song, noti text = Artist - Album combo
+            String[] r63 = MusicState.resolveTitleArtist(
+                    "Let Me Love You", "Let Me Love You",
+                    "DJ Snake/Justin Bieber", null,
+                    "Running Trax 2017 - Ministry of Sound",
+                    "Let Me Love You",
+                    "DJ Snake/Justin Bieber - Running Trax 2017"
+                            + " - Ministry of Sound",
+                    null, null,
+                    "Running Trax 2017 - Ministry of Sound");
+            eq(r63[0], "Let Me Love You",
+                    "v2.63 artist-album combo: song title");
+            eq(r63[1], "DJ Snake/Justin Bieber",
+                    "v2.63 artist-album combo: singer");
+            ok(r63[2] == null,
+                    "v2.63 song title not lyric candidate");
+            // same shape, subtitle = artist, album unknown
+            String[] r63b = MusicState.resolveTitleArtist(
+                    "Let Me Love You", null, "wsyuxing", null,
+                    "wsyuxing", "Let Me Love You",
+                    "wsyuxing - this is what ___ feels like",
+                    null, null, null);
+            eq(r63b[0], "Let Me Love You",
+                    "v2.63 artist-other combo rejected (title)");
+            eq(r63b[1], "wsyuxing",
+                    "v2.63 artist-other combo rejected (singer)");
+            ok(r63b[2] == null,
+                    "v2.63 no fake lyric from title field");
+            // reversed Artist-Song still swaps back
+            String[] r63c = MusicState.resolveTitleArtist(
+                    "山岗", null, "某歌手", null, "某歌手 - 山岗",
+                    null, null, null, null, "某专辑");
+            eq(r63c[0], "山岗", "v2.63 reversed combo title");
+            eq(r63c[1], "某歌手", "v2.63 reversed combo singer");
+            // 汽水 regression: lyric in title, combo subtitle
+            String[] r63d = MusicState.resolveTitleArtist(
+                    "时间一转眼就过去了三年", null, "雷雨心", null,
+                    "记念 — 雷雨心", "记念 — 雷雨心", null,
+                    null, null, "记念专辑");
+            eq(r63d[0], "记念", "v2.63 qishui title intact");
+            eq(r63d[1], "雷雨心", "v2.63 qishui singer intact");
+            eq(r63d[2], "时间一转眼就过去了三年",
+                    "v2.63 qishui title lyric intact");
+            // 网易云 tight combo + noti line still works
+            String[] r63e = MusicState.resolveTitleArtist(
+                    "Moments (时光)", "Moments (时光)",
+                    "Leo Stannard/Kidnap", null,
+                    "Leo Stannard/Kidnap",
+                    "Moments (时光)-Leo Stannard/Kidnap",
+                    "纯音乐，请欣赏", null, null, "Moments");
+            eq(r63e[0], "Moments (时光)",
+                    "v2.63 netease tight combo title");
+            eq(MusicState.pickLyric(null,
+                    "Moments (时光)-Leo Stannard/Kidnap",
+                    "纯音乐，请欣赏", null, r63e[0], r63e[1]),
+                    "纯音乐，请欣赏",
+                    "v2.63 netease noti line still picked");
+        }
+        {
+            // v2.64 NetEase online lyric by song id
+            eq(MusicState.neteaseSongId(
+                    "com.netease.cloudmusic", "123456789"),
+                    "123456789", "v2.64 netease id ok");
+            ok(MusicState.neteaseSongId(
+                    "com.luna.music", "123456789") == null,
+                    "v2.64 qishui no online fetch");
+            ok(MusicState.neteaseSongId(
+                    "com.netease.cloudmusic", "abc") == null,
+                    "v2.64 non-numeric id rejected");
+            ok(MusicState.neteaseSongId(
+                    "com.netease.cloudmusic", null) == null,
+                    "v2.64 null id rejected");
+            String json = "{\"lrc\":{\"version\":1,\"lyric\":"
+                    + "\"[00:01.00]第一句\\n[00:05.50]第二句"
+                    + "\\u4e2d\\n[00:09.00]第三句\"},"
+                    + "\"code\":200}";
+            String lrc264 = MusicState.extractNeteaseLrc(json);
+            ok(lrc264 != null && lrc264.contains("第一句")
+                    && lrc264.contains("\n"),
+                    "v2.64 lrc extracted unescaped");
+            String[] lines264 = MusicState.parseLyricLines(
+                    lrc264, "某歌", "某歌手");
+            ok(lines264.length == 3, "v2.64 lrc lines parsed");
+            long[] times264 = MusicState.parseLyricTimes(
+                    lrc264, "某歌", "某歌手");
+            ok(MusicState.lyricIndexAt(times264, 6000) == 1,
+                    "v2.64 line by position");
+            ok(MusicState.extractNeteaseLrc(
+                    "{\"nolyric\":true,\"code\":200}") == null,
+                    "v2.64 nolyric null");
+            ok(MusicState.extractNeteaseLrc(
+                    "{\"uncollected\":true}") == null,
+                    "v2.64 uncollected null");
+            ok(MusicState.extractNeteaseLrc("not json") == null,
+                    "v2.64 malformed null");
+            ok(MusicState.extractNeteaseLrc(null) == null,
+                    "v2.64 null json null");
+        }
+        // ---- v2.65 qishui song name pinned as lyric ----
+        {
+            // log shape: TITLE = current line (changes),
+            // session extra = whole timed LRC, notification
+            // text = constant song name adopted as candidate
+            String blob265 = "[00:01.00]first line here\n"
+                    + "[00:05.00]second line here\n"
+                    + "[00:09.00]third line here\n"
+                    + "[00:13.00]fourth line here\n"
+                    + "[00:17.00]fifth line here";
+            String[] win = MusicState
+                    .blobLineOverridingCandidate(
+                            java.util.Arrays.asList(
+                                    "SongNameX", blob265),
+                            "second line here", "Singer",
+                            "SongNameX", 10000);
+            ok(win != null && "third line here".equals(win[0]),
+                    "v2.65 blob line by position beats song name");
+            ok(win != null && blob265.equals(win[1]),
+                    "v2.65 blob raw returned for lines");
+            // candidate already a real line in blob: no override
+            ok(MusicState.blobLineOverridingCandidate(
+                    java.util.Arrays.asList(blob265),
+                    "second line here", "Singer",
+                    "third line here", 10000) == null,
+                    "v2.65 real line candidate not overridden");
+            // title field not in blob (foreign/previous blob)
+            ok(MusicState.blobLineOverridingCandidate(
+                    java.util.Arrays.asList(blob265),
+                    "Unrelated Song", "Singer",
+                    "SongNameX", 10000) == null,
+                    "v2.65 foreign blob rejected");
+            // no blob at all (netease shape): untouched
+            ok(MusicState.blobLineOverridingCandidate(
+                    java.util.Arrays.asList("SongNameX"),
+                    "SongNameX", "Singer",
+                    "real current line", 10000) == null,
+                    "v2.65 no blob no override");
+            // position before first stamp: title-field line
+            String[] win0 = MusicState
+                    .blobLineOverridingCandidate(
+                            java.util.Arrays.asList(blob265),
+                            "second line here", "Singer",
+                            "SongNameX", 0);
+            ok(win0 != null
+                    && "second line here".equals(win0[0]),
+                    "v2.65 early position uses title-field line");
+        }
+        // ---- v2.66 display title/artist mapping ----
+        {
+            String[] lines266 = {"first line here",
+                    "I cannot explain, but I think about it",
+                    "third line here"};
+            // video shape: big title = lyric line, subtitle
+            // = whole Song-Artist combo
+            String[] f1 = MusicState.fixDisplayNames(
+                    "I cannot explain, but I think about it",
+                    "pink lemonade \u2014 maxtaylor",
+                    null, lines266);
+            eq(f1[0], "pink lemonade",
+                    "v2.66 song name to big title");
+            eq(f1[1], "maxtaylor",
+                    "v2.66 singer to subtitle");
+            // combo only in pool, artist plain
+            String[] f2 = MusicState.fixDisplayNames(
+                    "I cannot explain, but I think about it",
+                    "maxtaylor",
+                    java.util.Arrays.asList(
+                            "pink lemonade \u2014 maxtaylor"),
+                    lines266);
+            eq(f2[0], "pink lemonade",
+                    "v2.66 pool combo names song");
+            eq(f2[1], "maxtaylor", "v2.66 pool combo singer");
+            // real title + Artist-Album combo: no hijack
+            String[] f3 = MusicState.fixDisplayNames(
+                    "Let Me Love You",
+                    "DJ Snake - Running Trax 2017",
+                    null, lines266);
+            eq(f3[0], "Let Me Love You",
+                    "v2.66 netease title not hijacked");
+            // title already song, artist combo collapses
+            String[] f4 = MusicState.fixDisplayNames(
+                    "pink lemonade",
+                    "pink lemonade \u2014 maxtaylor",
+                    null, lines266);
+            eq(f4[0], "pink lemonade", "v2.66 title kept");
+            eq(f4[1], "maxtaylor",
+                    "v2.66 combo artist collapsed");
+            // no blob proof: untouched
+            String[] f5 = MusicState.fixDisplayNames(
+                    "Some Long Title Here",
+                    "pink lemonade \u2014 maxtaylor",
+                    null, new String[0]);
+            eq(f5[0], "Some Long Title Here",
+                    "v2.66 no blob no rename");
+            // v2.67 long title with separator: last-sep split
+            String[] f6 = MusicState.fixDisplayNames(
+                    "I cannot explain, but I think about it",
+                    "A Very Long Song Name - Part Two \u2014 Some Singer",
+                    null, lines266);
+            eq(f6[0], "A Very Long Song Name - Part Two", "v2.67 long title whole");
+            eq(f6[1], "Some Singer", "v2.67 artist not remainder");
+            String[] f7 = MusicState.fixDisplayNames(
+                    "I cannot explain, but I think about it", "",
+                    java.util.Arrays.asList("pink lemonade \u2014 maxtaylor"), lines266);
+            eq(f7[0], "pink lemonade", "v2.67 pool combo no artist");
+            eq(f7[1], "maxtaylor", "v2.67 pool singer no artist");
         }
         System.out.println("MusicStateTest OK (" + checks + " checks)");
     }

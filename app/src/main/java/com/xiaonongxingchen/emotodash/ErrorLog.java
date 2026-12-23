@@ -30,6 +30,24 @@ public final class ErrorLog {
     private static final ArrayDeque<String> RING = new ArrayDeque<>();
     private static volatile Context appCtx;
     private static boolean loaded;
+    // v2.68: persist off the calling thread, coalesced.
+    // Every log() used to rewrite the whole ring file
+    // synchronously; the v2.60 candidate diagnostics emit
+    // ~15 lines per lyric change, so entering the music
+    // page burst ~15 file writes on the UI thread during
+    // the slide animation （进歌词页卡一下）. The ring stays
+    // authoritative in memory; disk catches up debounced.
+    private static final java.util.concurrent.ExecutorService
+            PERSIST = java.util.concurrent.Executors
+                    .newSingleThreadExecutor(r -> {
+                        Thread t = new Thread(r, "errorlog");
+                        t.setDaemon(true);
+                        return t;
+                    });
+    private static final java.util.concurrent.atomic
+            .AtomicBoolean persistQueued =
+            new java.util.concurrent.atomic.AtomicBoolean();
+    private static volatile boolean persistDirty;
 
     public static void init(Context ctx) {
         if (ctx == null) return;
@@ -60,8 +78,8 @@ public final class ErrorLog {
                 }
                 RING.addLast(line);
                 while (RING.size() > MAX_ENTRIES) RING.removeFirst();
-                persistLocked();
             }
+            schedulePersist();
         } catch (Throwable ignored) {}
     }
 
@@ -95,10 +113,8 @@ public final class ErrorLog {
     }
 
     public static void clear() {
-        synchronized (RING) {
-            RING.clear();
-            persistLocked();
-        }
+        synchronized (RING) { RING.clear(); }
+        schedulePersist();
     }
 
     // ---- internals ----
@@ -149,15 +165,32 @@ public final class ErrorLog {
         }
     }
 
-    private static void persistLocked() {
-        try {
-            File f = file();
-            if (f == null) return;
-            StringBuilder sb = new StringBuilder();
-            for (String line : RING) sb.append(line).append('\n');
-            FileOutputStream fos = new FileOutputStream(f);
-            try { fos.write(sb.toString().getBytes(StandardCharsets.UTF_8)); }
-            finally { fos.close(); }
-        } catch (Throwable ignored) {}
+    private static void schedulePersist() {
+        persistDirty = true;
+        if (!persistQueued.compareAndSet(false, true)) return;
+        PERSIST.execute(() -> {
+            try { Thread.sleep(400); }
+            catch (InterruptedException ignored) {}
+            persistQueued.set(false);
+            if (!persistDirty) return;
+            persistDirty = false;
+            String snapshot;
+            synchronized (RING) {
+                StringBuilder sb = new StringBuilder();
+                for (String line : RING)
+                    sb.append(line).append('\n');
+                snapshot = sb.toString();
+            }
+            try {
+                File f = file();
+                if (f == null) return;
+                FileOutputStream fos = new FileOutputStream(f);
+                try {
+                    fos.write(snapshot.getBytes(
+                            StandardCharsets.UTF_8));
+                } finally { fos.close(); }
+            } catch (Throwable ignored) {}
+            if (persistDirty) schedulePersist();
+        });
     }
 }

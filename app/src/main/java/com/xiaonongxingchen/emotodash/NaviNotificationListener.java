@@ -36,9 +36,22 @@ public class NaviNotificationListener extends NotificationListenerService {
     // package when its title names the playing song.
     static final class Cached {
         String pkg, title, text, sub, names;
+        // v2.62 explicit notification fields: vivo's media
+        // island shows 网易云's current line while title/text/
+        // sub carry only echo/combo/empty (user log/video
+        // 2026-12-23) — the line must ride one of these.
+        // Kept per-field (not just in all[]) so candidate
+        // diagnostics can verdict each field even when its
+        // value duplicates another field or is absent.
+        String bigText, infoText, summaryText, tickerText;
+        java.util.List<String> textLines =
+                new java.util.ArrayList<>();
         java.util.List<String> all = new java.util.ArrayList<>();
+        // v2.60: field name per all[] entry (candidate diag)
+        java.util.List<String> allNames = new java.util.ArrayList<>();
         boolean media;
         long atMs;
+        long postMs; // v2.61 sbn post time (stale vs fresh)
     }
     private static final java.util.Map<String, Cached> CACHE =
             new java.util.concurrent.ConcurrentHashMap<>();
@@ -53,6 +66,7 @@ public class NaviNotificationListener extends NotificationListenerService {
     private static volatile String lastPosted = "无";
     private static final java.util.Set<String> LOGGED_POST =
             java.util.concurrent.ConcurrentHashMap.newKeySet();
+    private static volatile long lastEnsureMs;
     private static volatile long lastRebindMs;
     private static volatile long lastToggleMs;
     private static volatile long unboundSinceMs;
@@ -75,10 +89,43 @@ public class NaviNotificationListener extends NotificationListenerService {
      *  system to rebind a stale binding), throttled. The
      *  granted state is logged on change so the next log
      *  separates 未授予 from 已授予但未绑定. */
+    private static volatile boolean installerLogged;
+    /** v2.57: log the installer package once — the user noted
+     *  vivo stopped recognising the package as coming from a
+     *  computer; an overwrite install (especially from a
+     *  different installer) is what leaves vivo holding a
+     *  stale listener binding while the grant stays, so the
+     *  next log can correlate source vs binding. */
+    private static void logInstallerOnce(Context ctx) {
+        if (installerLogged) return;
+        installerLogged = true;
+        String src = "未知";
+        try {
+            PackageManager pm = ctx.getPackageManager();
+            if (android.os.Build.VERSION.SDK_INT >= 30) {
+                android.content.pm.InstallSourceInfo info =
+                        pm.getInstallSourceInfo(ctx.getPackageName());
+                if (info != null && info.getInstallingPackageName() != null)
+                    src = info.getInstallingPackageName();
+            } else {
+                String v = pm.getInstallerPackageName(
+                        ctx.getPackageName());
+                if (v != null) src = v;
+            }
+        } catch (Throwable ignored) {}
+        ErrorLog.log("lyric", "安装来源=" + src);
+    }
+
     public static void ensureBound(Context ctx) {
         if (ctx == null) return;
+        logInstallerOnce(ctx);
         if (instance != null) { unboundSinceMs = 0; return; }
         long now = System.currentTimeMillis();
+        // v2.57: also called from the 1 s lyric tick (v2.56 log
+        // waited 88 s: nothing re-checked on the music page);
+        // throttle the settings read to ~1/s.
+        if (now - lastEnsureMs < 900) return;
+        lastEnsureMs = now;
         if (unboundSinceMs <= 0) unboundSinceMs = now;
         ComponentName cn = new ComponentName(ctx,
                 NaviNotificationListener.class);
@@ -145,10 +192,27 @@ public class NaviNotificationListener extends NotificationListenerService {
             c.title = str(ex.getCharSequence(Notification.EXTRA_TITLE));
             c.text = str(ex.getCharSequence(Notification.EXTRA_TEXT));
             c.sub = str(ex.getCharSequence(Notification.EXTRA_SUB_TEXT));
+            // v2.62: explicit fields (tickerText is a Notification
+            // field, not an extra — the deep scan never saw it)
+            c.bigText = str(ex.getCharSequence(
+                    Notification.EXTRA_BIG_TEXT));
+            c.infoText = str(ex.getCharSequence(
+                    Notification.EXTRA_INFO_TEXT));
+            c.summaryText = str(ex.getCharSequence(
+                    Notification.EXTRA_SUMMARY_TEXT));
+            c.tickerText = str(n.tickerText);
+            CharSequence[] tl = ex.getCharSequenceArray(
+                    Notification.EXTRA_TEXT_LINES);
+            if (tl != null)
+                for (CharSequence l : tl)
+                    c.textLines.add(l == null ? null
+                            : l.toString());
             c.media = ex.containsKey(Notification.EXTRA_MEDIA_SESSION)
                     || (n.category != null
                         && n.category.equals(Notification.CATEGORY_TRANSPORT));
             c.atMs = System.currentTimeMillis();
+            try { c.postMs = sbn.getPostTime(); }
+            catch (Throwable ignored) { c.postMs = c.atMs; }
             StringBuilder names = new StringBuilder();
             String[] keys = {Notification.EXTRA_TEXT,
                     Notification.EXTRA_BIG_TEXT,
@@ -160,16 +224,26 @@ public class NaviNotificationListener extends NotificationListenerService {
             for (String k : keys) {
                 String v = str(ex.getCharSequence(k));
                 if (v != null && !v.trim().isEmpty()
-                        && !c.all.contains(v)) c.all.add(v);
+                        && !c.all.contains(v)) {
+                    c.all.add(v); c.allNames.add(k);
+                }
             }
             CharSequence[] lines =
                     ex.getCharSequenceArray(Notification.EXTRA_TEXT_LINES);
             if (lines != null)
                 for (CharSequence l : lines)
                     if (l != null && l.length() > 0
-                            && !c.all.contains(l.toString()))
+                            && !c.all.contains(l.toString())) {
                         c.all.add(l.toString());
-            collectBundleText(ex, "", c.all, names, 0);
+                        c.allNames.add(Notification.EXTRA_TEXT_LINES);
+                    }
+            if (c.tickerText != null
+                    && !c.tickerText.trim().isEmpty()
+                    && !c.all.contains(c.tickerText)) {
+                c.all.add(c.tickerText);
+                c.allNames.add("tickerText");
+            }
+            collectBundleText(ex, "", c.all, names, 0, c.allNames);
             c.names = names.toString().trim();
             return c;
         } catch (Throwable ignored) { return null; }
@@ -182,24 +256,41 @@ public class NaviNotificationListener extends NotificationListenerService {
     static void collectBundleText(Bundle b, String prefix,
             java.util.List<String> out, StringBuilder names,
             int depth) {
+        collectBundleText(b, prefix, out, names, depth, null);
+    }
+
+    static void collectBundleText(Bundle b, String prefix,
+            java.util.List<String> out, StringBuilder names,
+            int depth, java.util.List<String> outNames) {
         if (b == null || depth > 3) return;
         for (String k : b.keySet()) {
             Object v = null;
             try { v = b.get(k); } catch (Throwable ignored) {}
             if (names != null && names.length() < 400)
                 names.append(prefix).append(k).append(' ');
+            // v2.58: system extras (android.template class name,
+            // android.appInfo, ...) are never lyric text; the
+            // real text/title/sub keys are already collected
+            // explicitly in snapshot()
+            if (k.startsWith("android.")) continue;
             if (v instanceof CharSequence
                     && ((CharSequence) v).length() > 0) {
                 String s = v.toString();
-                if (!out.contains(s)) out.add(s);
+                if (!out.contains(s)) {
+                    out.add(s);
+                    if (outNames != null) outNames.add(prefix + k);
+                }
             } else if (v instanceof CharSequence[]) {
                 for (CharSequence cs : (CharSequence[]) v)
                     if (cs != null && cs.length() > 0
-                            && !out.contains(cs.toString()))
+                            && !out.contains(cs.toString())) {
                         out.add(cs.toString());
+                        if (outNames != null)
+                            outNames.add(prefix + k);
+                    }
             } else if (v instanceof Bundle) {
                 collectBundleText((Bundle) v, prefix + k + "/",
-                        out, names, depth + 1);
+                        out, names, depth + 1, outNames);
             }
         }
     }
@@ -217,29 +308,45 @@ public class NaviNotificationListener extends NotificationListenerService {
                 if (all != null) {
                     activeCount = all.length;
                     Cached mediaMatch = null;
+                    boolean exactMatches = false;
                     for (StatusBarNotification sbn : all) {
                         Cached c = snapshot(sbn);
                         if (c == null) continue;
-                        // seed/refresh cache from active list
+                        // seed/refresh cache from active list;
+                        // v2.61 never let an older snapshot
+                        // overwrite a fresher cached one
                         if (c.media || GAODE_PKG.equals(c.pkg)
-                                || MusicState.isKnownMusicPkg(c.pkg))
-                            CACHE.put(c.pkg, c);
+                                || MusicState.isKnownMusicPkg(c.pkg)) {
+                            Cached old = CACHE.get(c.pkg);
+                            if (old == null
+                                    || c.postMs >= old.postMs)
+                                CACHE.put(c.pkg, c);
+                        }
                         if (pkg != null && pkg.equals(c.pkg)) {
-                            // an empty/island placeholder from
-                            // the playing app must not shadow a
-                            // usable cached lyric notification
-                            boolean usable =
+                            // v2.61: several notifications from
+                            // the playing app can coexist (the
+                            // previous track's lagging one plus
+                            // the fresh one — user log alternated
+                            // stale/fresh). Prefer the one naming
+                            // the current song, else the newest;
+                            // first-usable let the stale combo win.
+                            boolean matches =
                                     MusicState.notiTitleMatchesSong(
-                                            c.title, songTitle, artist)
+                                            c.title, songTitle, artist);
+                            boolean usable = matches
                                     || (c.title != null
                                         && !c.title.trim().isEmpty()
-                                        && c.text != null
-                                        && !c.text.trim().isEmpty());
-                            if (usable && activeExact == null)
+                                        && hasAnyText(c));
+                            if (usable && (activeExact == null
+                                    || (matches && !exactMatches)
+                                    || (matches == exactMatches
+                                        && c.postMs
+                                                > activeExact.postMs))) {
                                 activeExact = c;
+                                exactMatches = matches;
+                            }
                         } else if (mediaMatch == null
-                                && c.text != null
-                                && !c.text.trim().isEmpty()
+                                && hasAnyText(c)
                                 && MusicState.notiTitleMatchesSong(
                                         c.title, songTitle, artist)) {
                             // v2.55: title naming this song is
@@ -272,7 +379,7 @@ public class NaviNotificationListener extends NotificationListenerService {
         // media notification cached under another package
         Cached best = null;
         for (Cached v : CACHE.values()) {
-            if (v.text != null && !v.text.trim().isEmpty()
+            if (hasAnyText(v)
                     && MusicState.notiTitleMatchesSong(
                             v.title, songTitle, artist)
                     && MusicState.notiCacheUsable(true,
@@ -305,6 +412,16 @@ public class NaviNotificationListener extends NotificationListenerService {
             refreshDiag(all == null ? -1 : all.length);
         } catch (Throwable ignored) {}
         ErrorLog.log("lyric", "通知监听已连接 " + lastDiag);
+        // v2.57: re-read the lyric NOW from the seeded cache
+        // instead of waiting for the next post/tick.
+        pingMusic();
+    }
+
+    private static void pingMusic() {
+        java.util.function.Consumer<String> ping = musicPing;
+        if (ping != null) {
+            try { ping.accept(""); } catch (Throwable ignored) {}
+        }
     }
 
     @Override
@@ -312,6 +429,7 @@ public class NaviNotificationListener extends NotificationListenerService {
         if (instance == this) instance = null;
         unboundSinceMs = System.currentTimeMillis();
         ErrorLog.log("lyric", "通知监听已断开");
+        pingMusic(); // hint flips to 重连中 at once
     }
 
     /** {title, text, subText} of the given package's active
@@ -326,6 +444,61 @@ public class NaviNotificationListener extends NotificationListenerService {
         Cached c = lookup(pkg, songTitle, artist);
         if (c == null) return null;
         return new String[]{c.title, c.text, c.sub};
+    }
+
+    /** v2.62: any explicit notification text field present
+     *  (the current line may ride bigText/infoText/summaryText/
+     *  textLines/tickerText while text itself is the combo). */
+    private static boolean hasAnyText(Cached c) {
+        if (c == null) return false;
+        String[] fields = {c.text, c.sub, c.bigText, c.infoText,
+                c.summaryText, c.tickerText};
+        for (String f : fields)
+            if (f != null && !f.trim().isEmpty()) return true;
+        for (String l : c.textLines)
+            if (l != null && !l.trim().isEmpty()) return true;
+        return false;
+    }
+
+    /** v2.62: every explicit notification field as a lyric
+     *  candidate, in diagnostic order: {label, fieldName,
+     *  value, bonus}. Absent fields are included with a null
+     *  value so the candidate log verdicts each field (空)
+     *  instead of silently omitting it; textLines expands to
+     *  one entry per line (one empty entry when absent).
+     *  Values stay in memory; only fingerprints are logged. */
+    public static java.util.List<String[]>
+            notificationCandidatesFor(String pkg,
+                    String songTitle, String artist) {
+        java.util.List<String[]> out = new java.util.ArrayList<>();
+        Cached c = lookup(pkg, songTitle, artist);
+        out.add(new String[]{"通知标题", "noti:android.title",
+                c == null ? null : c.title, "0"});
+        out.add(new String[]{"通知正文", "noti:android.text",
+                c == null ? null : c.text, "6"});
+        out.add(new String[]{"通知副文本", "noti:android.subText",
+                c == null ? null : c.sub, "3"});
+        out.add(new String[]{"通知大文本", "noti:android.bigText",
+                c == null ? null : c.bigText, "5"});
+        out.add(new String[]{"通知信息文本",
+                "noti:android.infoText",
+                c == null ? null : c.infoText, "4"});
+        out.add(new String[]{"通知摘要文本",
+                "noti:android.summaryText",
+                c == null ? null : c.summaryText, "2"});
+        if (c == null || c.textLines.isEmpty()) {
+            out.add(new String[]{"通知多行文本",
+                    "noti:android.textLines", null, "2"});
+        } else {
+            for (int i = 0; i < c.textLines.size(); i++)
+                out.add(new String[]{"通知多行文本",
+                        "noti:android.textLines[" + i + "]",
+                        c.textLines.get(i), "2"});
+        }
+        out.add(new String[]{"通知滚动文本",
+                "noti:tickerText",
+                c == null ? null : c.tickerText, "1"});
+        return out;
     }
 
     /** v2.24: EVERY text value in the playing app's own
@@ -346,6 +519,29 @@ public class NaviNotificationListener extends NotificationListenerService {
         if (c.names != null && !c.names.isEmpty())
             Diag.lyricFieldNames = "noti: " + c.names;
         return new java.util.ArrayList<>(c.all);
+    }
+
+    /** v2.60: deep-scan candidates WITH field names, for
+     *  candidate-level diagnostics ({field, value} pairs;
+     *  values stay in memory, only fingerprints logged). */
+    public static java.util.List<String[]>
+            notificationAllEntriesFor(String pkg,
+                    String songTitle, String artist) {
+        java.util.List<String[]> out = new java.util.ArrayList<>();
+        Cached c = lookup(pkg, songTitle, artist);
+        if (c == null) return out;
+        if (c.names != null && !c.names.isEmpty())
+            Diag.lyricFieldNames = "noti: " + c.names;
+        for (int i = 0; i < c.all.size(); i++)
+            out.add(new String[]{
+                    i < c.allNames.size() ? c.allNames.get(i)
+                            : "noti:extras",
+                    c.all.get(i)});
+        return out;
+    }
+
+    private static String present(String v) {
+        return v != null && !v.trim().isEmpty() ? "有" : "空";
     }
 
     private static String str(CharSequence cs) {
@@ -381,7 +577,18 @@ public class NaviNotificationListener extends NotificationListenerService {
                                     ? "是" : "否")
                             + " 有正文=" + (snap.text != null
                                     && !snap.text.trim().isEmpty()
-                                    ? "是" : "否"));
+                                    ? "是" : "否")
+                            // v2.62 presence only, no content:
+                            // which extended fields this
+                            // notification actually carries
+                            + " 扩展字段[big="
+                            + present(snap.bigText)
+                            + " info=" + present(snap.infoText)
+                            + " summary="
+                            + present(snap.summaryText)
+                            + " lines=" + snap.textLines.size()
+                            + " ticker="
+                            + present(snap.tickerText) + "]");
             }
             java.util.function.Consumer<String> ping = musicPing;
             if (ping != null) {

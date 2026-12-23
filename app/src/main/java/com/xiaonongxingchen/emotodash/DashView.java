@@ -44,6 +44,11 @@ public class DashView extends View {
     public float leanDeg, pitchDeg;
     public boolean leanValid;
     public float headingDeg = -1, altitudeM, gForce, maxLeanL, maxLeanR;
+    // v2.63: top nav bar open -> compass strip stays at the
+    // top edge and is simply not drawn while the bar is
+    // open (user: pushed-down compass collided with the
+    // dial; no pushing, no collision)
+    public boolean navTopOpen;
     public double tripM, odoM, avgKmh, maxSpeedKmh;
     public int batteryPct = -1;
     public boolean charging;
@@ -1348,7 +1353,7 @@ public class DashView extends View {
 
     private void drawCompassStrip(Canvas canvas, int w, int h, float s,
                                   float cx, float bottomY) {
-        if (headingDeg < 0) return;
+        if (headingDeg < 0 || navTopOpen) return;
         // v2.21: strip hugs the top edge (backing top 4s below the
         // safe-area top), clear of the arc-top tick label and the
         // corner clock/GPS pills. Moon style has no strip.

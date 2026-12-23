@@ -146,9 +146,12 @@ public class MusicFullView extends View {
                 sonicFx, sonicTunnelInward);
         if (sonicFx) {
             sonic.feedBands(sonicRealActive ? sonicBands
-                    : null, dt);
+                    : null, dt, playing);
+            // v2.69: real capture proven silent -> simulated
+            // beats/glow take over so 音波/光晕 never vanish
             sonic.update(dt, playing, waveAmp, waveSens,
-                    !sonicRealActive, sonicSpeed);
+                    !sonicRealActive || sonic.silentFallback(),
+                    sonicSpeed);
             if (sonicBeatsQueued > 0) {
                 sonic.spawnBeat(sonicBeatStrength);
                 sonicBeatsQueued = 0;
@@ -175,11 +178,9 @@ public class MusicFullView extends View {
         int idx = MusicState.lyricIndexAt(lyricTimes, positionMs);
         if (idx >= 0) return idx;
         // untimed multi-line: match the current line text if known
-        if (lyric != null) {
-            for (int i = 0; i < lyricLines.length; i++)
-                if (lyric.equals(lyricLines[i])) return i;
-        }
-        return -1;
+        // v2.60: tolerant match — exact equality failed on
+        // cleaned/truncated lines and 上下句 collapsed to one
+        return MusicState.lyricIndexForLine(lyricLines, lyric);
     }
 
     private int a(int color, float alpha01) {
@@ -215,6 +216,7 @@ public class MusicFullView extends View {
                 : Typeface.DEFAULT);
         ellipPaint.setTextAlign(Paint.Align.CENTER);
         ellipPaint.setTextSize(size);
+        float tw0=ellipPaint.measureText(str); if(tw0>maxW&&tw0>0) ellipPaint.setTextSize(Math.max(size*0.62f,size*maxW/tw0)); // v2.67 long names shrink first
         ellipPaint.setColor(color);
         CharSequence shown = TextUtils.ellipsize(str, ellipPaint,
                 Math.max(0f, maxW), TextUtils.TruncateAt.END);
@@ -444,10 +446,8 @@ public class MusicFullView extends View {
                     a(lyric != null ? MusicState.lyricColor(waveColor) : Ui.SUB,
                             alpha * lyricAlpha),
                     lyric != null, Paint.Align.CENTER);
-            if (lyric != null)
-                fitText(cv, "当前歌词句", rcx, midY + 30f * s, 12f * s,
-                        rRight - rx, a(Ui.SUB, 0.8f * alpha), false,
-                        Paint.Align.CENTER);
+            // v2.59: no 「当前歌词句」 caption under the line —
+            // it read as a placeholder lyric to the user
         }
 
         // ---- progress (seekable when the session supports it) ----
@@ -485,13 +485,18 @@ public class MusicFullView extends View {
 
         // ---- transport controls under the lyrics ----
         float btnCy = waveTop - 34f * s;
-        float playR = 31f * s, sideR = 25f * s, gap = 34f * s;
-        float volR = 18f * s;
-        setBtn(B_PREV, rcx - gap - sideR - playR, btnCy, sideR);
-        setBtn(B_PLAY, rcx, btnCy, playR);
-        setBtn(B_NEXT, rcx + gap + sideR + playR, btnCy, sideR);
-        setBtn(B_VOLDN, rx + volR, btnCy, volR);
-        setBtn(B_VOLUP, rRight - volR, btnCy, volR);
+        // v2.69: five buttons at their ORIGINAL sizes
+        // (play 31 / prev-next 25 / volume 18, gap 34) —
+        // v2.68 read ctl[5] (play radius) for every button,
+        // enlarging prev/next/volume to play size
+        float[] ctl = MusicState.musicControlLayout(rx,
+                rRight, rcx, s, 31f, 25f, 18f, 34f);
+        float volR = ctl[7];
+        setBtn(B_VOLDN, ctl[0], btnCy, volR);
+        setBtn(B_PREV, ctl[1], btnCy, ctl[6]);
+        setBtn(B_PLAY, ctl[2], btnCy, ctl[5]);
+        setBtn(B_NEXT, ctl[3], btnCy, ctl[6]);
+        setBtn(B_VOLUP, ctl[4], btnCy, volR);
         drawRoundBtn(cv, B_PREV, s, alpha, false);
         drawPrevNext(cv, btns[B_PREV], true, s, alpha);
         drawRoundBtn(cv, B_PLAY, s, alpha, true);

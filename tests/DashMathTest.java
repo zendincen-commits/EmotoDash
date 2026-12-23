@@ -837,26 +837,76 @@ public class DashMathTest {
                 "parked deadband rests flat");
 
 
-        // ---- v2.23 icon nav rail edge summon ----
+        // ---- v2.62 top nav bar summon (bracket blocks left) ----
+        // top-centre zone only: centre x, y within 28dp of top
+        ok(DashMath.navTopStart(1024, 0, 2048, 0, 2.5f)
+                && DashMath.navTopStart(1024 + 76 * 2.5f, 28 * 2.5f,
+                        2048, 0, 2.5f),
+                "top-centre zone summons (28dp tall, +-76dp wide)");
+        ok(!DashMath.navTopStart(1024, 28 * 2.5f + 1, 2048, 0, 2.5f)
+                && !DashMath.navTopStart(60, 10, 2048, 0, 2.5f)
+                && !DashMath.navTopStart(1988, 10, 2048, 0, 2.5f),
+                "below zone / far left / far right never summon");
+        ok(DashMath.navTopStart(1024, 90 + 70, 2048, 90, 2.5f)
+                && !DashMath.navTopStart(1024, 90 + 71, 2048, 90, 2.5f),
+                "top zone shifts with cutout inset");
+        ok(DashMath.navTopSwipeOpens(10, 70, 2.5f),
+                "decisive downward top swipe opens");
+        ok(!DashMath.navTopSwipeOpens(0, 69, 2.5f)
+                && !DashMath.navTopSwipeOpens(90, 80, 2.5f)
+                && !DashMath.navTopSwipeOpens(0, -80, 2.5f),
+                "short/horizontal/upward top moves do not open");
+        // nav position setting: default top, left restores rail
+        ok(DashMath.clampNavPosition(DashMath.NAV_POS_LEFT)
+                        == DashMath.NAV_POS_LEFT
+                && DashMath.clampNavPosition(DashMath.NAV_POS_TOP)
+                        == DashMath.NAV_POS_TOP
+                && DashMath.clampNavPosition(99)
+                        == DashMath.NAV_POS_TOP
+                && DashMath.clampNavPosition(-1)
+                        == DashMath.NAV_POS_TOP
+                && DashMath.NAV_POS_NAMES[DashMath.NAV_POS_LEFT]
+                        .equals("左边")
+                && DashMath.NAV_POS_NAMES[DashMath.NAV_POS_TOP]
+                        .equals("上面"),
+                "nav position left/top, unknown falls back to top");
+        // left summon: far-left 24dp zone only
         ok(DashMath.navEdgeStart(0, 0, 2.5f)
-                && DashMath.navEdgeStart(60, 0, 2.5f),
-                "edge zone 24dp at density 2.5 = 60px");
-        ok(!DashMath.navEdgeStart(61, 0, 2.5f)
-                && !DashMath.navEdgeStart(400, 0, 2.5f),
-                "outside edge zone never summons (map/music safe)");
-        ok(DashMath.navEdgeStart(150, 90, 2.5f)
-                && !DashMath.navEdgeStart(151, 90, 2.5f),
-                "edge zone shifts with cutout inset");
-        ok(DashMath.navEdgeSwipeOpens(70, 10, 2.5f),
-                "decisive rightward edge swipe opens");
-        ok(!DashMath.navEdgeSwipeOpens(69, 0, 2.5f)
+                && DashMath.navEdgeStart(24 * 2.5f, 0, 2.5f)
+                && !DashMath.navEdgeStart(24 * 2.5f + 1, 0, 2.5f)
+                && !DashMath.navEdgeStart(1024, 0, 2.5f),
+                "left-edge zone summons (24dp wide)");
+        ok(DashMath.navEdgeStart(90 + 60, 90, 2.5f)
+                && !DashMath.navEdgeStart(90 + 61, 90, 2.5f),
+                "left zone shifts with cutout inset");
+        ok(DashMath.navEdgeSwipeOpens(70, 10, 2.5f)
+                && !DashMath.navEdgeSwipeOpens(69, 0, 2.5f)
                 && !DashMath.navEdgeSwipeOpens(80, 90, 2.5f)
                 && !DashMath.navEdgeSwipeOpens(-80, 0, 2.5f),
-                "short/vertical/leftward edge moves do not open");
+                "decisive rightward edge swipe opens, others not");
+        // left rail rect flush left, 58dp, full height; icons fit
+        float[] lr = DashMath.navLeftRailRect(930, 2.6f);
+        ok(lr[0] == 0 && lr[1] == 0 && lr[3] == 930
+                && Math.abs(lr[2] - 58 * 2.6f) < 0.01f,
+                "left rail flush left, 58dp wide, full height");
+        for (float[] sz : new float[][]{{930, 2.6f},
+                {720, 2.2f}, {540, 2.0f}, {360, 1.8f}}) {
+            float[] fit = DashMath.navLeftRailFit(sz[0], sz[1], 4);
+            ok(fit[2] <= sz[0] - 16 * sz[1] + 0.01f
+                    && fit[0] >= 22 * sz[1]
+                    && fit[0] <= 44 * sz[1] + 0.01f,
+                    "left rail icons fit height h=" + sz[0]);
+        }
         DashMath.DrawerState rail = new DashMath.DrawerState();
         rail.openFor(1000, 4500);
         ok(rail.isOpen() && !rail.tick(5499) && rail.tick(5500),
                 "double-tap peek holds 4.5s then retracts");
+        // v2.63 compass: strip hugs top edge, never pushed
+        // down for the nav bar (DashView hides it while open)
+        float[] comp0 = DashMath.compassStripLayout(0, 2.58f);
+        ok(comp0[0] < 12f * 2.58f && comp0[2] > comp0[0]
+                && comp0[1] > comp0[0] && comp0[1] < comp0[2],
+                "v2.63 compass strip at top edge, not pushed");
 
         // ---- v2.23 guide lines ----
         float[] gp = DashMath.guideLinePoints(200, 300, 2.5f);
@@ -930,24 +980,47 @@ public class DashMathTest {
         float[] few2 = DashMath.centeredColumnLayout(890, 2.5f, 2);
         ok(few2[5] > full6[5] + 50f,
                 "fewer modules sit lower (centred), not top-stuck");
-        // nav rail flush to the far-left edge, full height
-        float[] rr = DashMath.navRailRect(0, 0, 0, 930, 2.2f);
-        ok(rr[0] == 0 && rr[1] == 0 && rr[3] == 930
-                && Math.abs(rr[2] - 58 * 2.2f) < 0.01f,
-                "rail flush left, full height");
-        float[] rrc = DashMath.navRailRect(90, 0, 0, 930, 2.2f);
-        ok(rrc[0] == 0, "v2.26 rail flush x=0 even with cutout inset");
-        // v2.26 icon fit: 10 icons on 930px @2.6 density fit+centre
+        // v2.62 top bar flush with the top edge, centred,
+        // icons in a row; speed/compass-chip clear on map page
+        float[] rr = DashMath.navTopBarRect(2048, 0, 0, 2.6f, 4);
+        ok(rr[1] == 0 && Math.abs(rr[3] - 56 * 2.6f) < 0.01f
+                && Math.abs((rr[0] + rr[2]) / 2f - 1024f) < 0.01f
+                && Math.abs(rr[2] - rr[0] - 248 * 2.6f) < 0.01f,
+                "top bar flush top, centred, 248dp wide");
+        float[] rrc = DashMath.navTopBarRect(2048, 90, 0, 2.6f, 4);
+        ok(rrc[0] >= 90 && rrc[2] <= 2048 && rrc[1] == 0,
+                "top bar inside safe width with cutout inset");
+        for (float[] sz : new float[][]{{2048, 2.6f},
+                {1600, 2.2f}, {1280, 2.0f}, {960, 1.8f}}) {
+            float[] bar = DashMath.navTopBarRect(sz[0], 0, 0,
+                    sz[1], 4);
+            ok(bar[0] >= 0 && bar[2] <= sz[0] && bar[1] == 0,
+                    "top bar inside screen w=" + sz[0]);
+            float[] fit = DashMath.navTopBarFit(bar[2] - bar[0],
+                    sz[1], 4);
+            ok(fit[3] <= bar[2] - bar[0] - 16 * sz[1] + 0.01f
+                    && fit[0] >= 40 * sz[1]
+                    && fit[1] <= 44 * sz[1] + 0.01f,
+                    "top bar icons fit, tappable w=" + sz[0]);
+        }
         ok(DashMath.navRailItemCount(1) == 4
                 && DashMath.navRailItemCount(0) == 4,
-                "v2.28 slim rail counts pure4/map4 style both");
-        float[] fit10 = DashMath.navRailFit(930, 2.6f, 10);
-        ok(fit10[2] <= 930 - 16 * 2.6f + 0.01f,
-                "10 rail icons fit screen height, no overflow");
-        ok(fit10[0] < 44 * 2.6f, "icons shrink to fit");
-        float[] fit7 = DashMath.navRailFit(930, 2.6f, 7);
-        ok(Math.abs(fit7[0] - 44 * 2.6f) < 0.01f
-                && fit7[2] < 930, "7 icons full size, centred group");
+                "v2.28 slim bar counts pure4/map4 style both");
+        // map page: bar clears compass chip + speed cabin/disc
+        DashMath.MapChrome mcBar = DashMath.mapChromeLayout(
+                2048, 930, 0, 0, 0, 0, 2.6f, true, false, true,
+                700, 2048 - 8f * 2.6f, 6);
+        ok(mcBar.r[DashMath.CH_COMPASS][2] < rr[0],
+                "v2.62 top bar clear of map compass chip");
+        ok(mcBar.r[DashMath.CH_DISC][1] > rr[3],
+                "v2.62 top bar clear of scatter speed disc");
+        DashMath.MapChrome mcCab = DashMath.mapChromeLayout(
+                2048, 930, 0, 0, 0, 0, 2.6f, false, false, true,
+                700, 1300, 6);
+        float cabinCx = (mcCab.r[DashMath.CH_CABIN][0]
+                + mcCab.r[DashMath.CH_CABIN][2]) / 2f;
+        ok(rr[2] < cabinCx,
+                "v2.62 top bar clear of cabin speed centre");
         // map chrome: no dock rect, modules use freed bottom
         // space; v2.27 纯仪表 pill gone, follow bottom-left
         DashMath.MapChrome mc24 = DashMath.mapChromeLayout(
