@@ -184,6 +184,110 @@ public class SpeedFusionTest {
             ok(dx.update(0f, 2000, 30f) == 0, "exit demo returns to 0 at once");
         }
 
+        // v2.54 launch: stationary IMU pull-away shows
+        // provisional speed gradually (no 0 -> 10 snap),
+        // unconfirmed decays to steady 0, GPS confirmation
+        // seeds/blends instead of snapping.
+        {
+            SpeedFusion f54 = new SpeedFusion();
+            // rest: bias learn, steady 0
+            for (int i = 0; i < 100; i++)
+                f54.onImu(0f, 0.01f, false, 75);
+            ok(f54.launchKmh() == 0f, "v2.54 parked launch 0");
+            // throttle: ~2.5 m/s^2 forward for 1.2 s while
+            // MotionFilter still unconfirmed (moving=false)
+            float prev = 0f; boolean gradual = true;
+            for (int i = 0; i < 120; i++) {
+                f54.onImu(2.5f, 0.01f, false, 75);
+                if (f54.launchKmh() - prev > 0.35f) gradual = false;
+                prev = f54.launchKmh();
+            }
+            ok(gradual, "v2.54 launch rises gradually");
+            ok(f54.launchKmh() > 3f && f54.launchKmh() <= 14f,
+                    "v2.54 launch provisional speed: " + f54.launchKmh());
+            ok(f54.speedKmh() == 0f,
+                    "v2.54 fused stays 0 until GPS proof");
+            float launchAtConfirm = f54.launchKmh();
+            f54.onGps(10f, 8f, true, 75, 6f);
+            ok(f54.speedKmh() > launchAtConfirm
+                    && f54.speedKmh() < 10f,
+                    "v2.54 confirm blends not snaps: "
+                            + launchAtConfirm + "->" + f54.speedKmh());
+            // unconfirmed launch decays back to 0
+            SpeedFusion g = new SpeedFusion();
+            for (int i = 0; i < 100; i++)
+                g.onImu(0f, 0.01f, false, 75);
+            for (int i = 0; i < 80; i++)
+                g.onImu(2.5f, 0.01f, false, 75);
+            ok(g.launchKmh() > 1f, "v2.54 launch before decay");
+            for (int i = 0; i < 400; i++)
+                g.onImu(0f, 0.01f, false, 75);
+            ok(g.launchKmh() == 0f,
+                    "v2.54 unconfirmed launch decays to steady 0");
+            // vibration / brief bump must not fake speed
+            SpeedFusion h = new SpeedFusion();
+            for (int i = 0; i < 100; i++)
+                h.onImu(0f, 0.01f, false, 75);
+            for (int i = 0; i < 8; i++)
+                h.onImu(3f, 0.01f, false, 75);
+            for (int i = 0; i < 100; i++)
+                h.onImu(0f, 0.01f, false, 75);
+            ok(h.launchKmh() < 0.6f,
+                    "v2.54 brief bump no fake speed: " + h.launchKmh());
+        }
+        // v2.54 digit flicker ~25: sawtooth across boundary
+        // must not strobe; real trend still moves promptly.
+        {
+            SpeedFusion.Digit d54 = new SpeedFusion.Digit();
+            int changes = 0, prevD = -1;
+            for (int i = 0; i <= 600; i++) { // 10 s at 60 fps
+                double t = i / 60.0;
+                float v = 25f + (float) (0.85 * Math.sin(t * 6.28));
+                int dig = d54.update(v, i * 16L, 8f);
+                if (prevD >= 0 && dig != prevD) changes++;
+                prevD = dig;
+            }
+            ok(changes <= 3,
+                    "v2.54 25km/h sawtooth no strobe, changes=" + changes);
+            // steady real acceleration 20 -> 30 over 3 s: digit
+            // follows with < ~0.5 s lag, monotonic
+            SpeedFusion.Digit d54b = new SpeedFusion.Digit();
+            int prev2 = -1; boolean mono = true; int at15 = -1;
+            for (int i = 0; i <= 240; i++) {
+                float v = 20f + Math.min(10f, i / 60f * 3.33f);
+                int dig = d54b.update(v, i * 16L, 8f);
+                if (prev2 >= 0 && dig < prev2) mono = false;
+                if (i == 90) at15 = dig; // v=25 at 1.5 s
+                prev2 = dig;
+            }
+            ok(mono, "v2.54 accel digit monotonic");
+            ok(at15 >= 24, "v2.54 accel digit no added lag: " + at15);
+            ok(prev2 >= 29, "v2.54 accel digit reaches 30: " + prev2);
+            // steady cruise exactly on boundary stays put
+            SpeedFusion.Digit d54c = new SpeedFusion.Digit();
+            int c3 = 0, p3 = -1;
+            for (int i = 0; i <= 300; i++) {
+                float v = 25.5f + (i % 2 == 0 ? 0.12f : -0.12f);
+                int dig = d54c.update(v, i * 16L, 8f);
+                if (p3 >= 0 && dig != p3) c3++;
+                p3 = dig;
+            }
+            ok(c3 <= 1, "v2.54 boundary cruise steady, changes=" + c3);
+        }
+        // v2.54 poor GPS: anchor pulls less, IMU weighs more
+        {
+            SpeedFusion good = new SpeedFusion();
+            SpeedFusion poor = new SpeedFusion();
+            good.onGps(25f, 5f, true, 75, 0f);
+            poor.onGps(25f, 40f, true, 75, 0f);
+            good.onGps(30f, 5f, true, 75, 0f);
+            poor.onGps(30f, 40f, true, 75, 0f);
+            ok(poor.speedKmh() < good.speedKmh() - 1.5f,
+                    "v2.54 poor GPS anchor weaker: good="
+                            + good.speedKmh() + " poor=" + poor.speedKmh());
+            ok(poor.speedKmh() > 25f,
+                    "v2.54 poor GPS still anchors some");
+        }
         System.out.println("SpeedFusionTest OK (" + checks + " checks)");
     }
 }

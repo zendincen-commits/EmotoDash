@@ -21,6 +21,123 @@ public class NaviNotificationListener extends NotificationListenerService {
     // package match only, read on demand, nothing stored.
     private static volatile NaviNotificationListener instance;
 
+    // v2.54: last posted notification text per package (memory
+    // only). User log 2026-12-23: 网易云 lyric line was in its
+    // notification (title「歌名-歌手」, text=current line) yet
+    // getActiveNotifications yielded zero noti: fields — vivo
+    // hides / re-posts media notifications so the active list
+    // misses them, while onNotificationPosted still sees each
+    // lyric update. Cache those (title/text/sub + all text
+    // extras + field names) and fall back to the cache; also
+    // match a media-session notification posted under another
+    // package when its title names the playing song.
+    static final class Cached {
+        String pkg, title, text, sub, names;
+        java.util.List<String> all = new java.util.ArrayList<>();
+        boolean media;
+        long atMs;
+    }
+    private static final java.util.Map<String, Cached> CACHE =
+            new java.util.concurrent.ConcurrentHashMap<>();
+    /** How the last lookup hit: 活动通知/缓存/媒体匹配/无. */
+    public static volatile String lastHitHow = "无";
+
+    private static Cached snapshot(StatusBarNotification sbn) {
+        try {
+            Notification n = sbn.getNotification();
+            if (n == null || n.extras == null) return null;
+            Bundle ex = n.extras;
+            Cached c = new Cached();
+            c.pkg = sbn.getPackageName();
+            c.title = str(ex.getCharSequence(Notification.EXTRA_TITLE));
+            c.text = str(ex.getCharSequence(Notification.EXTRA_TEXT));
+            c.sub = str(ex.getCharSequence(Notification.EXTRA_SUB_TEXT));
+            c.media = ex.containsKey(Notification.EXTRA_MEDIA_SESSION)
+                    || (n.category != null
+                        && n.category.equals(Notification.CATEGORY_TRANSPORT));
+            c.atMs = System.currentTimeMillis();
+            StringBuilder names = new StringBuilder();
+            String[] keys = {Notification.EXTRA_TEXT,
+                    Notification.EXTRA_BIG_TEXT,
+                    Notification.EXTRA_SUB_TEXT,
+                    Notification.EXTRA_SUMMARY_TEXT,
+                    Notification.EXTRA_INFO_TEXT,
+                    Notification.EXTRA_TITLE,
+                    Notification.EXTRA_TITLE_BIG};
+            for (String k : keys) {
+                String v = str(ex.getCharSequence(k));
+                if (v != null && !v.trim().isEmpty()
+                        && !c.all.contains(v)) c.all.add(v);
+            }
+            CharSequence[] lines =
+                    ex.getCharSequenceArray(Notification.EXTRA_TEXT_LINES);
+            if (lines != null)
+                for (CharSequence l : lines)
+                    if (l != null && l.length() > 0
+                            && !c.all.contains(l.toString()))
+                        c.all.add(l.toString());
+            for (String k : ex.keySet()) {
+                Object v = null;
+                try { v = ex.get(k); } catch (Throwable ignored) {}
+                if (names.length() < 400) names.append(k).append(' ');
+                if (v instanceof CharSequence
+                        && ((CharSequence) v).length() > 0) {
+                    String s = v.toString();
+                    if (!c.all.contains(s)) c.all.add(s);
+                }
+            }
+            c.names = names.toString().trim();
+            return c;
+        } catch (Throwable ignored) { return null; }
+    }
+
+    private static Cached lookup(String pkg, String songTitle,
+                                 String artist) {
+        NaviNotificationListener self = instance;
+        if (self != null) {
+            try {
+                StatusBarNotification[] all =
+                        self.getActiveNotifications();
+                if (all != null) {
+                    Cached mediaMatch = null;
+                    for (StatusBarNotification sbn : all) {
+                        if (pkg != null
+                                && pkg.equals(sbn.getPackageName())) {
+                            Cached c = snapshot(sbn);
+                            if (c != null) {
+                                lastHitHow = "活动通知";
+                                return c;
+                            }
+                        } else if (mediaMatch == null) {
+                            Cached c = snapshot(sbn);
+                            if (c != null && c.media
+                                    && MusicState.notiTitleMatchesSong(
+                                            c.title, songTitle, artist))
+                                mediaMatch = c;
+                        }
+                    }
+                    if (mediaMatch != null) {
+                        lastHitHow = "媒体匹配";
+                        return mediaMatch;
+                    }
+                }
+            } catch (Throwable ignored) {}
+        }
+        Cached c = pkg == null ? null : CACHE.get(pkg);
+        if (c != null) { lastHitHow = "缓存"; return c; }
+        // media notification cached under another package
+        Cached best = null;
+        for (Cached v : CACHE.values()) {
+            if (v.media && MusicState.notiTitleMatchesSong(
+                    v.title, songTitle, artist)
+                    && (best == null || v.atMs > best.atMs))
+                best = v;
+        }
+        if (best != null) { lastHitHow = "媒体匹配缓存"; return best; }
+        lastHitHow = instance == null ? "监听未连接" : "无";
+        return null;
+    }
+
     @Override
     public void onListenerConnected() { instance = this; }
 
@@ -33,26 +150,15 @@ public class NaviNotificationListener extends NotificationListenerService {
      *  notification, or null. Only ever called with the active
      *  media session's package (music lyric line). */
     public static String[] notificationTextFor(String pkg) {
-        NaviNotificationListener self = instance;
-        if (self == null || pkg == null) return null;
-        try {
-            StatusBarNotification[] all = self.getActiveNotifications();
-            if (all == null) return null;
-            for (StatusBarNotification sbn : all) {
-                if (!pkg.equals(sbn.getPackageName())) continue;
-                Notification n = sbn.getNotification();
-                if (n == null || n.extras == null) continue;
-                Bundle ex = n.extras;
-                return new String[]{
-                        str(ex.getCharSequence(Notification.EXTRA_TITLE)),
-                        str(ex.getCharSequence(Notification.EXTRA_TEXT)),
-                        str(ex.getCharSequence(Notification.EXTRA_SUB_TEXT))};
-                // (all-extras scan: notificationAllTextFor)
-            }
-        } catch (Throwable ignored) {}
-        return null;
+        return notificationTextFor(pkg, null, null);
     }
 
+    public static String[] notificationTextFor(String pkg,
+            String songTitle, String artist) {
+        Cached c = lookup(pkg, songTitle, artist);
+        if (c == null) return null;
+        return new String[]{c.title, c.text, c.sub};
+    }
 
     /** v2.24: EVERY text value in the playing app's own
      *  notification extras (big text, summary, info, text lines
@@ -62,53 +168,16 @@ public class NaviNotificationListener extends NotificationListenerService {
      *  (never values) go to Diag for troubleshooting. */
     public static java.util.List<String> notificationAllTextFor(
             String pkg) {
-        java.util.List<String> out = new java.util.ArrayList<>();
-        NaviNotificationListener self = instance;
-        if (self == null || pkg == null) return out;
-        try {
-            StatusBarNotification[] all = self.getActiveNotifications();
-            if (all == null) return out;
-            StringBuilder names = new StringBuilder();
-            for (StatusBarNotification sbn : all) {
-                if (!pkg.equals(sbn.getPackageName())) continue;
-                Notification n = sbn.getNotification();
-                if (n == null || n.extras == null) continue;
-                Bundle ex = n.extras;
-                // well-known fields first (most likely lyric hosts)
-                String[] keys = {Notification.EXTRA_TEXT,
-                        Notification.EXTRA_BIG_TEXT,
-                        Notification.EXTRA_SUB_TEXT,
-                        Notification.EXTRA_SUMMARY_TEXT,
-                        Notification.EXTRA_INFO_TEXT,
-                        Notification.EXTRA_TITLE,
-                        Notification.EXTRA_TITLE_BIG};
-                for (String k : keys) {
-                    String v = str(ex.getCharSequence(k));
-                    if (v != null && !v.trim().isEmpty()) out.add(v);
-                }
-                CharSequence[] lines =
-                        ex.getCharSequenceArray(Notification.EXTRA_TEXT_LINES);
-                if (lines != null)
-                    for (CharSequence l : lines)
-                        if (l != null && l.length() > 0)
-                            out.add(l.toString());
-                // then every other text extra under custom keys
-                for (String k : ex.keySet()) {
-                    Object v = null;
-                    try { v = ex.get(k); } catch (Throwable ignored) {}
-                    if (names.length() < 400)
-                        names.append(k).append(' ');
-                    if (v instanceof CharSequence
-                            && ((CharSequence) v).length() > 0) {
-                        String s = v.toString();
-                        if (!out.contains(s)) out.add(s);
-                    }
-                }
-            }
-            if (names.length() > 0)
-                Diag.lyricFieldNames = "noti: " + names.toString().trim();
-        } catch (Throwable ignored) {}
-        return out;
+        return notificationAllTextFor(pkg, null, null);
+    }
+
+    public static java.util.List<String> notificationAllTextFor(
+            String pkg, String songTitle, String artist) {
+        Cached c = lookup(pkg, songTitle, artist);
+        if (c == null) return new java.util.ArrayList<>();
+        if (c.names != null && !c.names.isEmpty())
+            Diag.lyricFieldNames = "noti: " + c.names;
+        return new java.util.ArrayList<>(c.all);
     }
 
     private static String str(CharSequence cs) {
@@ -124,6 +193,10 @@ public class NaviNotificationListener extends NotificationListenerService {
     public void onNotificationPosted(StatusBarNotification sbn) {
         try {
             if (sbn == null) return;
+            Cached snap = snapshot(sbn);
+            if (snap != null && snap.pkg != null
+                    && (snap.media || GAODE_PKG.equals(snap.pkg)))
+                CACHE.put(snap.pkg, snap);
             java.util.function.Consumer<String> ping = musicPing;
             if (ping != null) {
                 try { ping.accept(sbn.getPackageName()); }
@@ -158,6 +231,8 @@ public class NaviNotificationListener extends NotificationListenerService {
     public void onNotificationRemoved(StatusBarNotification sbn) {
         try {
             if (sbn == null) return;
+            if (sbn.getPackageName() != null)
+                CACHE.remove(sbn.getPackageName());
             // v2.25: music lyric may have vanished with the
             // notification — let the music page re-read (no stale)
             java.util.function.Consumer<String> ping = musicPing;

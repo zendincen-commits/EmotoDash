@@ -68,7 +68,7 @@ public class Engine implements LocationListener {
     public float accelKmhS() {
         boolean imuFresh = imuAccelMs != 0
                 && System.currentTimeMillis() - imuAccelMs < 800;
-        if (stationary) return 0f;
+        if (stationary && fusion.launchKmh() <= 0.5f) return 0f;
         return fusion.accelKmhS(imuFresh);
     }
     /** IMU longitudinal acceleration (m/s^2, + = speeding up),
@@ -92,7 +92,10 @@ public class Engine implements LocationListener {
      *  fresh (near follow-the-hand); GPS lead prediction as the
      *  fallback when sensors are unavailable. Parked hard 0. */
     public float displaySpeedKmh() {
-        if (stationary) return 0f;
+        // v2.54: provisional IMU launch speed while GPS motion
+        // proof is still pending — display only, stats/mileage
+        // unchanged; decays to steady 0 if unconfirmed.
+        if (stationary) return fusion.launchKmh();
         boolean imuFresh = imuAccelMs != 0
                 && System.currentTimeMillis() - imuAccelMs < 1500;
         if (imuFresh && fusion.imuSeen()) return fusion.speedKmh();

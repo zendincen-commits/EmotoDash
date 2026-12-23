@@ -406,6 +406,13 @@ public final class MusicState {
             // is not a current line — cleanLyric would pin its
             // first line and block the position-aware deep scan
             if (lyricStampCount(candidates[i]) >= 2) continue;
+            // v2.54: 网易云通知标题「歌名-歌手」无空格组合
+            // 不是歌词句，曾以高分抢过正文当前句
+            if (splitTightCombo(candidates[i], songTitle, artist)
+                    != null) continue;
+            String[] sc2 = splitCombo(candidates[i]);
+            if (sc2 != null && (isEcho(sc2[0], songTitle)
+                    || isEcho(sc2[1], artist))) continue;
             String v = cleanLyric(candidates[i], songTitle,
                     artist, album);
             if (v == null) continue;
@@ -495,6 +502,8 @@ public final class MusicState {
                 v = lines[idx];
                 sc = lyricScore(v) + (atPos ? 25 : -30);
             } else {
+                if (splitTightCombo(c, songTitle, artist) != null)
+                    continue;
                 v = cleanLyric(c, songTitle, artist, album);
                 if (v == null) continue;
                 sc = lyricScore(v);
@@ -658,9 +667,14 @@ public final class MusicState {
         String plainArtist = firstText(artist, albumArtist);
         String[] combo = null;
         String[] comboSrc = {displaySubtitle, notiTitle, notiText,
-                plainArtist, albumArtist};
+                displayTitle, plainArtist, albumArtist};
         for (int i = 0; i < comboSrc.length; i++) {
             combo = splitCombo(comboSrc[i]);
+            // v2.54: 网易云无空格组合「歌名-歌手」（通知标题/
+            // 显示标题），一半与已知歌名/歌手互证才拆
+            if (combo == null && i <= 2)
+                combo = splitTightCombo(comboSrc[i], titleField,
+                        plainArtist);
             if (combo == null) continue;
             // v2.29: an English lyric line with " - " in the
             // notification title/text ("I don't wanna - see u
@@ -669,7 +683,7 @@ public final class MusicState {
             // both halves read as sentence fragments; it stays
             // available as a lyric candidate below instead of
             // hijacking the song title.
-            if ((i == 1 || i == 2)
+            if ((i == 1 || i == 2 || i == 3)
                     && (titleField != null || plainArtist != null)
                     && isSentenceFragment(combo[0])
                     && isSentenceFragment(combo[1])
@@ -755,6 +769,51 @@ public final class MusicState {
                 || isNonLyricText(lyricCand)))
             lyricCand = null;
         return new String[]{title, singer, lyricCand};
+    }
+
+    /** v2.54: 网易云通知标题是无空格组合「歌名-歌手」、正文是
+     *  当前歌词句。splitCombo 只认带空格分隔符，无空格组合
+     *  拆不开时标题/歌手对不上、歌词句易被回声误拒。仅当
+     *  一半与已知歌名或歌手互证（回声）时才按无空格 '-'/'—'
+     *  拆分，避免误拆带连字符的真歌名/歌词句。 */
+    static String[] splitTightCombo(String s, String knownTitle,
+                                    String knownArtist) {
+        if (s == null) return null;
+        String t = s.trim();
+        for (String sep : new String[]{"-", "\u2014", "\u2013"}) {
+            int i = t.lastIndexOf(sep);
+            if (i <= 0 || i + sep.length() >= t.length()) continue;
+            String l = t.substring(0, i).trim();
+            String r = t.substring(i + sep.length()).trim();
+            if (l.isEmpty() || r.isEmpty()) continue;
+            if (isEcho(l, knownTitle) || isEcho(r, knownArtist)
+                    || isEcho(l, knownArtist)
+                    || isEcho(r, knownTitle))
+                return new String[]{l, r};
+        }
+        return null;
+    }
+
+    /** v2.54: does a notification title name this song? Used
+     *  when the playing app's media notification is posted
+     *  under another package (vivo media island / systemui)
+     *  so exact-package lookup finds nothing — the log showed
+     *  zero noti: fields for 网易云 while its notification
+     *  clearly carried the current lyric line. Title must
+     *  echo the song title or be a tight/spaced combo whose
+     *  one half echoes title/artist. */
+    public static boolean notiTitleMatchesSong(String notiTitle,
+            String songTitle, String artist) {
+        if (notiTitle == null || notiTitle.trim().isEmpty())
+            return false;
+        if (songTitle != null && !songTitle.trim().isEmpty()
+                && isEcho(notiTitle, songTitle)) return true;
+        String[] c = splitCombo(notiTitle);
+        if (c == null) c = splitTightCombo(notiTitle, songTitle,
+                artist);
+        if (c == null) return false;
+        return isEcho(c[0], songTitle) || isEcho(c[1], artist)
+                || isEcho(c[0], artist) || isEcho(c[1], songTitle);
     }
 
     private static String firstText(String a, String b) {

@@ -1829,6 +1829,51 @@ public class MusicStateTest {
                         midMax + 2f * lineH + 11f, lyrBottomMax,
                         lineH) == 0f,
                 "v2.53 max sens still separated");
+        // v2.54 网易云: notification title tight combo
+        // 「歌名-歌手」, text = current lyric line
+        {
+            String[] r = MusicState.resolveTitleArtist(
+                    "Take Me (To The Moon)", "Take Me (To The Moon)",
+                    "Ian Asher/D A N N Y", null, "Ian Asher/D A N N Y",
+                    "Take Me (To The Moon)-Ian Asher/D A N N Y",
+                    "Where we both fell in love");
+            eq(r[0], "Take Me (To The Moon)", "v2.54 netease title");
+            eq(r[1], "Ian Asher/D A N N Y", "v2.54 netease artist");
+            eq(MusicState.pickLyric(null,
+                    "Take Me (To The Moon)-Ian Asher/D A N N Y",
+                    "Where we both fell in love", null,
+                    r[0], r[1]),
+                    "Where we both fell in love",
+                    "v2.54 netease noti lyric picked");
+            eq(MusicState.pickLyric(null,
+                    "Lonely Day (孤寂的日子)-Jurrivh",
+                    "纯音乐，请欣赏", null,
+                    "Lonely Day (孤寂的日子)", "Jurrivh"),
+                    "纯音乐，请欣赏",
+                    "v2.54 netease instrumental line shown as-is");
+            ok(MusicState.notiTitleMatchesSong(
+                    "Take Me (To The Moon)-Ian Asher/D A N N Y",
+                    "Take Me (To The Moon)", "Ian Asher/D A N N Y"),
+                    "v2.54 media noti title matches song");
+            ok(!MusicState.notiTitleMatchesSong(
+                    "别的歌-别人", "Take Me (To The Moon)",
+                    "Ian Asher/D A N N Y"),
+                    "v2.54 other song noti rejected");
+            ok(!MusicState.notiTitleMatchesSong(null, "x", "y"),
+                    "v2.54 null noti title rejected");
+            // hyphenated real title must not split without proof
+            String[] r54b = MusicState.resolveTitleArtist(
+                    "Spider-Man Theme", null, "某歌手", null, null,
+                    "Spider-Man Theme", "风吹过山岗");
+            eq(r54b[0], "Spider-Man Theme",
+                    "v2.54 hyphen title intact");
+            // 汽水 regression: title-field lyric still wins
+            String[] r54d = MusicState.resolveTitleArtist(
+                    "风吹过山岗", null, null, null, "山岗 — 某歌手",
+                    "山岗 — 某歌手", null);
+            eq(r54d[0], "山岗", "v2.54 luna title intact");
+            eq(r54d[2], "风吹过山岗", "v2.54 luna title lyric intact");
+        }
         System.out.println("MusicStateTest OK (" + checks + " checks)");
     }
 }

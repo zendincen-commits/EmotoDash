@@ -35,6 +35,24 @@ public final class SpeedFusion {
     private float gpsAccelKmhS;  // last GPS-difference accel
     private boolean imuSeen;
     private boolean gpsAnchored;
+    // v2.54 provisional launch speed (display only): while
+    // MotionFilter still needs 2 GPS fixes to prove motion
+    // (~2 s at 1 Hz), the old code pinned fused speed to 0
+    // (ZUPT) and then snapped k=1 to the first confirmed GPS
+    // speed — rider: "加速延迟，反应过来一下就到10". Other
+    // dashboards (GPS+IMU Kalman speedometers) predict with
+    // the accelerometer between fixes and compensate GPS
+    // latency instead of waiting for proof. Here: sustained
+    // forward IMU accel while stationary integrates a capped
+    // provisional speed for the DISPLAY only (mileage/max/
+    // recording still wait for MotionFilter proof); GPS
+    // confirmation seeds fusion from it (no snap), and if no
+    // confirmation arrives it decays back to steady 0.
+    private float lastAccuracyM = -1f; // v2.54 GPS quality
+    private float launchKmh;
+    private float launchSustainSec;
+    private float launchAgeSec;
+    public float launchKmh() { return launchKmh; }
 
     public float speedKmh() { return vKmh; }
     public float biasKmhS() { return biasKmhS; }
@@ -65,20 +83,53 @@ public final class SpeedFusion {
         float dt = DashMath.clamp(DashMath.finiteOr(dtSec, 0.02f), 0f, 0.1f);
         imuSeen = true;
         // Fast EMA: mount vibration averaged, throttle step kept.
+        // v2.54: poor GPS accuracy -> accelerometer carries
+        // more weight (shorter tau, lower deadband below, GPS
+        // anchor gain cut in onGps): rider noted flicker/lag
+        // is worst when positioning is inaccurate.
+        boolean poorGps = lastAccuracyM > 15f;
         float tau = 0.05f + 0.10f * (1f - Sensitivity.clamp(speedSens) / 100f);
+        if (poorGps) tau *= 0.6f;
         imuRawEma += DashMath.smoothAlpha(Math.max(dt, 0.005f), tau)
                 * (raw - imuRawEma);
         float a = scale * imuRawEma - biasKmhS;
         if (!moving) {
-            // ZUPT: pin speed, relearn bias from the rest reading.
+            // ZUPT: pin fused speed, relearn bias at rest.
+            // v2.54: but integrate a provisional launch speed
+            // for display when forward accel is sustained
+            // (throttle pull-away), capped so handling the
+            // phone / vibration can never fake real speed.
+            if (a >= 2.0f) {
+                launchSustainSec += Math.max(dt, 0.005f);
+                if (launchSustainSec >= 0.15f) {
+                    launchKmh = DashMath.clamp(
+                            launchKmh + a * dt, 0f, 14f);
+                    launchAgeSec = 0f;
+                }
+            } else {
+                launchSustainSec = 0f;
+                launchAgeSec += Math.max(dt, 0.005f);
+                // unconfirmed: bleed back to steady 0
+                float decay = launchAgeSec > 1.2f ? 14f : 5f;
+                launchKmh = Math.max(0f, launchKmh - decay * dt);
+                if (a < -1.0f)
+                    launchKmh = Math.max(0f,
+                            launchKmh + a * dt);
+            }
             vKmh = 0f;
+            // accel effect follows the launch too (was pinned 0
+            // until GPS proof, so particles answered late)
+            float aTarget = launchKmh > 0.5f
+                    ? DashMath.clamp(a, -25f, 25f) : 0f;
             accelKmhS += DashMath.smoothAlpha(Math.max(dt, 0.005f), 0.08f)
-                    * (0f - accelKmhS);
+                    * (aTarget - accelKmhS);
             biasKmhS += 0.02f * (scale * imuRawEma - biasKmhS);
             biasKmhS = DashMath.clamp(biasKmhS, -6f, 6f);
             return;
         }
-        if (Math.abs(a) < 0.45f) a = 0f; // vibration/tilt deadband
+        launchKmh = 0f; launchSustainSec = 0f; launchAgeSec = 0f;
+        float deadband = poorGps ? 0.25f : 0.45f;
+        if (Math.abs(a) < deadband) a = 0f; // vibration/tilt deadband
         a = DashMath.clamp(a, -25f, 25f);
         vKmh = DashMath.clamp(vKmh + a * dt, 0f, 220f);
         float aTau = Sensitivity.accelTau(speedSens) * 0.55f;
@@ -92,27 +143,45 @@ public final class SpeedFusion {
      */
     public void onGps(float gpsKmh, float accuracyM, boolean moving,
                       int speedSens, float gpsAccel) {
+        lastAccuracyM = accuracyM;
         gpsAccelKmhS = DashMath.clamp(
                 DashMath.finiteOr(gpsAccel, 0f), -45f, 45f);
         if (!moving) { vKmh = 0f; accelKmhS = 0f; return; }
         float gps = DashMath.clamp(DashMath.finiteOr(gpsKmh, 0f), 0f, 220f);
         float sensF = Sensitivity.clamp(speedSens) / 100f;
         float k = 0.40f + 0.45f * sensF;         // 0.40..0.85
-        if (accuracyM > 30f) k *= 0.45f;
-        else if (accuracyM > 15f) k *= 0.7f;
-        else if (accuracyM < 0f) k *= 0.8f;
+        // v2.54: inaccurate positioning -> trust IMU more,
+        // GPS anchor pulls much less (was 0.45/0.7/0.8)
+        if (accuracyM > 30f) k *= 0.22f;
+        else if (accuracyM > 15f) k *= 0.45f;
+        else if (accuracyM < 0f) k *= 0.6f;
         float err = gps - vKmh;
-        if (!gpsAnchored) k = 1f;
+        // v2.54: small anchor errors are mostly GPS noise /
+        // latency sawtooth (digit flicker ~25 km/h) — pull
+        // gently; large errors still anchor hard.
+        if (gpsAnchored && Math.abs(err) < 2.5f) k *= 0.45f;
+        // v2.54: first confirmed fix seeds from the provisional
+        // launch speed and blends (k<1) instead of snapping
+        // 0 -> GPS speed in one frame; GPS latency means the
+        // fix already trails the IMU estimate.
+        if (!gpsAnchored && launchKmh > 0.5f) {
+            vKmh = launchKmh;
+            err = gps - vKmh;
+            k = Math.max(k, 0.55f);
+        } else if (!gpsAnchored) k = 1f;
         else if (Math.abs(err) > 25f) k = Math.max(k, 0.92f);
+        launchKmh = 0f;
         gpsAnchored = true;
         vKmh = DashMath.clamp(vKmh + k * err, 0f, 220f);
         // Bias learning: fused speed persistently above GPS means
         // the IMU over-reads; raise bias (subtracted) to compensate.
-        biasKmhS = DashMath.clamp(biasKmhS - 0.03f * err, -6f, 6f);
+        float biasRate = accuracyM > 15f ? 0.008f : 0.03f;
+        biasKmhS = DashMath.clamp(biasKmhS - biasRate * err, -6f, 6f);
         // Axis self-calibration on clear acceleration segments:
         // scale that maps raw IMU onto GPS acceleration, sign
         // included (a flipped mount converges to negative scale).
-        if (imuSeen && Math.abs(gpsAccelKmhS) > 2.5f
+        if (imuSeen && accuracyM >= 0f && accuracyM <= 20f
+                && Math.abs(gpsAccelKmhS) > 2.5f
                 && Math.abs(imuRawEma) > Math.max(2f, 0.6f * Math.abs(gpsAccelKmhS))) {
             float inst = (gpsAccelKmhS + biasKmhS) / imuRawEma;
             if (Math.abs(inst) >= 0.4f && Math.abs(inst) <= 1.8f) {
@@ -171,6 +240,7 @@ public final class SpeedFusion {
         private int candidate = -1;
         private long candidateSinceMs;
         private long lastSwitchMs;
+        private int lastSwitchDir; // v2.54 +1/-1 of last change
 
         public int update(float vKmh, long nowMs, float accuracyM) {
             float v = DashMath.clamp(DashMath.finiteOr(vKmh, 0f), 0f, 220f);
@@ -182,6 +252,7 @@ public final class SpeedFusion {
             }
             int want = Math.round(v);
             if (want == shown) { candidate = -1; return shown; }
+            int dir = want > shown ? 1 : -1;
             float dist = Math.abs(v - shown);
             if (dist >= 2.2f) {
                 // Real speed change: move now, rate-limited to a
@@ -190,6 +261,7 @@ public final class SpeedFusion {
                 int allowed = 1 + (int) (elapsed / 70);
                 int step = Math.min(Math.abs(want - shown), allowed);
                 shown += want > shown ? step : -step;
+                lastSwitchDir = dir;
                 candidate = -1;
                 lastSwitchMs = nowMs;
                 return shown;
@@ -197,9 +269,30 @@ public final class SpeedFusion {
             // ±1 zone: require crossing a hysteresis band beyond
             // the .5 boundary, sustained briefly. Poor accuracy
             // widens the band and the sustain time.
+            // v2.54 rider: around 25 km/h the digit flicked back
+            // and forth — IMU integration + 1 Hz GPS anchoring
+            // sawtooths the fused value across the .5 boundary.
+            // A REVERSAL of the last switch direction is
+            // almost always that sawtooth, not real speed
+            // change: demand a wider band + longer sustain.
+            // Same-direction moves (real accel/decel trend)
+            // keep the fast path, so no added lag.
             boolean poor = accuracyM > 25f;
-            float band = poor ? 0.85f : 0.72f;
-            long sustainMs = poor ? 190 : 110;
+            boolean reversal = lastSwitchDir != 0
+                    && dir != lastSwitchDir;
+            float band = poor ? 0.88f : 0.75f;
+            long sustainMs = poor ? 200 : 110;
+            if (reversal) {
+                band = Math.max(band, 1.15f);
+                sustainMs = Math.max(sustainMs, 650);
+                // minimum dwell: a ±1 reversal sooner than
+                // 1.4 s after the last switch is sawtooth;
+                // real decel reaches the dist>=2.2 fast path
+                if (nowMs - lastSwitchMs < 1400) {
+                    candidate = -1;
+                    return shown;
+                }
+            }
             if (dist < band) { candidate = -1; return shown; }
             if (candidate != want) {
                 candidate = want;
@@ -208,6 +301,7 @@ public final class SpeedFusion {
             }
             if (nowMs - candidateSinceMs >= sustainMs) {
                 shown = want;
+                lastSwitchDir = dir;
                 candidate = -1;
                 lastSwitchMs = nowMs;
             }
@@ -222,6 +316,7 @@ public final class SpeedFusion {
         public void reset() {
             shown = -1; candidate = -1;
             candidateSinceMs = 0; lastSwitchMs = 0;
+            lastSwitchDir = 0;
         }
     }
 }

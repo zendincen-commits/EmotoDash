@@ -543,7 +543,8 @@ public final class MusicController {
     private void readLyricInner() {
         String[] noti = controller != null
                 ? NaviNotificationListener.notificationTextFor(
-                        controller.getPackageName())
+                        controller.getPackageName(),
+                        rawTitle, rawArtist)
                 : null;
         // v2.15: resolve title/artist against the notification
         // title first — 汽水音乐 puts the lyric line in the
@@ -632,7 +633,8 @@ public final class MusicController {
                 ? controller.getPackageName() : "";
         java.util.List<String> notiAll =
                 NaviNotificationListener.notificationAllTextFor(
-                        controller != null ? pkg : null);
+                        controller != null ? pkg : null,
+                        title, artist);
         java.util.List<String> notiFieldNames =
                 new java.util.ArrayList<>();
         // notificationAllTextFor publishes field NAMES to Diag
@@ -697,7 +699,9 @@ public final class MusicController {
                     + " pos=" + (posMs / 1000) + "s"
                     + " 整段行数=" + lyricLines.length
                     + " 标题句=" + (titleLyric != null
-                            ? "有" : "无"));
+                            ? "有" : "无")
+                    + " 通知命中="
+                    + NaviNotificationListener.lastHitHow);
         if (lyric == null) {
             lyricLines = new String[0]; lyricTimes = new long[0];
         }
