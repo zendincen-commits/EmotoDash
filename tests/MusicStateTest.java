@@ -1873,6 +1873,34 @@ public class MusicStateTest {
                     "山岗 — 某歌手", null);
             eq(r54d[0], "山岗", "v2.54 luna title intact");
             eq(r54d[2], "风吹过山岗", "v2.54 luna title lyric intact");
+            // v2.55: cache survives island removal, guarded
+            ok(MusicState.notiCacheUsable(true, 10*60*1000),
+                    "v2.55 matched cache usable 10min");
+            ok(!MusicState.notiCacheUsable(true, 31*60*1000),
+                    "v2.55 matched cache expires 30min");
+            ok(MusicState.notiCacheUsable(false, 60*1000),
+                    "v2.55 unmatched cache brief grace");
+            ok(!MusicState.notiCacheUsable(false, 3*60*1000),
+                    "v2.55 unmatched cache rejected stale");
+            ok(MusicState.isKnownMusicPkg("com.netease.cloudmusic"),
+                    "v2.55 netease known music pkg");
+            ok(MusicState.isKnownMusicPkg("com.luna.music"),
+                    "v2.55 luna known music pkg");
+            ok(!MusicState.isKnownMusicPkg("com.example.chat"),
+                    "v2.55 chat pkg not music");
+            ok(!MusicState.isKnownMusicPkg(null),
+                    "v2.55 null pkg not music");
+            // screenshot case: Moments tight combo + line
+            ok(MusicState.notiTitleMatchesSong(
+                    "Moments (时光)-Leo Stannard/Kidnap",
+                    "Moments (时光)", "Leo Stannard/Kidnap"),
+                    "v2.55 Moments noti title matches");
+            eq(MusicState.pickLyric(null,
+                    "Moments (时光)-Leo Stannard/Kidnap",
+                    "纯音乐，请欣赏", null,
+                    "Moments (时光)", "Leo Stannard/Kidnap"),
+                    "纯音乐，请欣赏",
+                    "v2.55 Moments noti line picked");
         }
         System.out.println("MusicStateTest OK (" + checks + " checks)");
     }

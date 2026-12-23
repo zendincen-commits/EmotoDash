@@ -816,6 +816,44 @@ public final class MusicState {
                 || isEcho(c[0], artist) || isEcho(c[1], songTitle);
     }
 
+    /** v2.55: is a cached notification still usable as the
+     *  lyric source? vivo's media island removes the original
+     *  notification right after posting, so deleting the cache
+     *  on removal (v2.54) left 网易云 with nothing. Keep it,
+     *  but guard staleness: a title that still names this
+     *  song is trusted up to 30 min (paused line stays
+     *  valid); an unmatched title only briefly (2 min, the
+     *  song metadata may not have caught up yet). */
+    public static boolean notiCacheUsable(boolean titleMatches,
+                                          long ageMs) {
+        if (ageMs < 0) return true;
+        return titleMatches ? ageMs <= 30L * 60 * 1000
+                            : ageMs <= 2L * 60 * 1000;
+    }
+
+    /** v2.55: known music packages whose notifications are
+     *  cached even when the media flag is missing — 网易云
+     *  on vivo posts without EXTRA_MEDIA_SESSION/category
+     *  transport (or the island strips them), so the v2.54
+     *  media-only cache admission never stored its lyric
+     *  notification. Exact-package read still applies. */
+    public static boolean isKnownMusicPkg(String pkg) {
+        if (pkg == null) return false;
+        switch (pkg) {
+            case "com.netease.cloudmusic":
+            case "com.luna.music":
+            case "com.tencent.qqmusic":
+            case "com.kugou.android":
+            case "cn.kuwo.player":
+            case "com.miui.player":
+            case "com.spotify.music":
+            case "com.apple.android.music":
+                return true;
+            default:
+                return false;
+        }
+    }
+
     private static String firstText(String a, String b) {
         if (a != null && !a.trim().isEmpty()) return a.trim();
         if (b != null && !b.trim().isEmpty()) return b.trim();

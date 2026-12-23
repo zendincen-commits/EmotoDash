@@ -1,6 +1,8 @@
 package com.xiaonongxingchen.emotodash;
 
 import android.app.Notification;
+import android.content.ComponentName;
+import android.content.Context;
 import android.os.Bundle;
 import android.service.notification.NotificationListenerService;
 import android.service.notification.StatusBarNotification;
@@ -41,6 +43,39 @@ public class NaviNotificationListener extends NotificationListenerService {
             new java.util.concurrent.ConcurrentHashMap<>();
     /** How the last lookup hit: 活动通知/缓存/媒体匹配/无. */
     public static volatile String lastHitHow = "无";
+    /** v2.55 diag (package names / counts only, no content):
+     *  listener state, active-notification count, cached
+     *  packages, last posted package + media flag. The
+     *  v2.54 log carried none of this on the lines that
+     *  actually appeared, so the miss was undiagnosable. */
+    public static volatile String lastDiag = "监听=未知";
+    private static volatile String lastPosted = "无";
+    private static final java.util.Set<String> LOGGED_POST =
+            java.util.concurrent.ConcurrentHashMap.newKeySet();
+    private static volatile long lastRebindMs;
+
+    /** v2.55: after an overwrite install / process restart
+     *  the listener may stay unbound while media sessions
+     *  still answer — then no notification is ever seen.
+     *  Ask the system to rebind (throttled). */
+    public static void ensureBound(Context ctx) {
+        if (instance != null || ctx == null) return;
+        long now = System.currentTimeMillis();
+        if (now - lastRebindMs < 30000) return;
+        lastRebindMs = now;
+        try {
+            requestRebind(new ComponentName(ctx,
+                    NaviNotificationListener.class));
+            ErrorLog.log("lyric", "通知监听未连接，已请求重新绑定");
+        } catch (Throwable ignored) {}
+    }
+
+    private static void refreshDiag(int activeCount) {
+        lastDiag = "监听=" + (instance != null ? "已连接" : "未连接")
+                + " 活动通知=" + activeCount
+                + " 缓存包=" + CACHE.keySet()
+                + " 最近通知=" + lastPosted;
+    }
 
     private static Cached snapshot(StatusBarNotification sbn) {
         try {
@@ -93,28 +128,52 @@ public class NaviNotificationListener extends NotificationListenerService {
 
     private static Cached lookup(String pkg, String songTitle,
                                  String artist) {
+        long now = System.currentTimeMillis();
         NaviNotificationListener self = instance;
+        int activeCount = -1;
+        Cached activeExact = null;
         if (self != null) {
             try {
                 StatusBarNotification[] all =
                         self.getActiveNotifications();
                 if (all != null) {
+                    activeCount = all.length;
                     Cached mediaMatch = null;
                     for (StatusBarNotification sbn : all) {
-                        if (pkg != null
-                                && pkg.equals(sbn.getPackageName())) {
-                            Cached c = snapshot(sbn);
-                            if (c != null) {
-                                lastHitHow = "活动通知";
-                                return c;
-                            }
-                        } else if (mediaMatch == null) {
-                            Cached c = snapshot(sbn);
-                            if (c != null && c.media
-                                    && MusicState.notiTitleMatchesSong(
-                                            c.title, songTitle, artist))
-                                mediaMatch = c;
+                        Cached c = snapshot(sbn);
+                        if (c == null) continue;
+                        // seed/refresh cache from active list
+                        if (c.media || GAODE_PKG.equals(c.pkg)
+                                || MusicState.isKnownMusicPkg(c.pkg))
+                            CACHE.put(c.pkg, c);
+                        if (pkg != null && pkg.equals(c.pkg)) {
+                            // an empty/island placeholder from
+                            // the playing app must not shadow a
+                            // usable cached lyric notification
+                            boolean usable =
+                                    MusicState.notiTitleMatchesSong(
+                                            c.title, songTitle, artist)
+                                    || (c.title != null
+                                        && !c.title.trim().isEmpty()
+                                        && c.text != null
+                                        && !c.text.trim().isEmpty());
+                            if (usable && activeExact == null)
+                                activeExact = c;
+                        } else if (mediaMatch == null
+                                && c.text != null
+                                && !c.text.trim().isEmpty()
+                                && MusicState.notiTitleMatchesSong(
+                                        c.title, songTitle, artist)) {
+                            // v2.55: title naming this song is
+                            // proof enough; media flag may be
+                            // stripped by the island
+                            mediaMatch = c;
                         }
+                    }
+                    refreshDiag(activeCount);
+                    if (activeExact != null) {
+                        lastHitHow = "活动通知";
+                        return activeExact;
                     }
                     if (mediaMatch != null) {
                         lastHitHow = "媒体匹配";
@@ -123,13 +182,23 @@ public class NaviNotificationListener extends NotificationListenerService {
                 }
             } catch (Throwable ignored) {}
         }
+        refreshDiag(activeCount);
         Cached c = pkg == null ? null : CACHE.get(pkg);
-        if (c != null) { lastHitHow = "缓存"; return c; }
+        if (c != null && MusicState.notiCacheUsable(
+                MusicState.notiTitleMatchesSong(c.title,
+                        songTitle, artist),
+                now - c.atMs)) {
+            lastHitHow = "缓存";
+            return c;
+        }
         // media notification cached under another package
         Cached best = null;
         for (Cached v : CACHE.values()) {
-            if (v.media && MusicState.notiTitleMatchesSong(
-                    v.title, songTitle, artist)
+            if (v.text != null && !v.text.trim().isEmpty()
+                    && MusicState.notiTitleMatchesSong(
+                            v.title, songTitle, artist)
+                    && MusicState.notiCacheUsable(true,
+                            now - v.atMs)
                     && (best == null || v.atMs > best.atMs))
                 best = v;
         }
@@ -139,7 +208,25 @@ public class NaviNotificationListener extends NotificationListenerService {
     }
 
     @Override
-    public void onListenerConnected() { instance = this; }
+    public void onListenerConnected() {
+        instance = this;
+        // v2.55: seed the cache with already-active media /
+        // music notifications — after an update the playing
+        // app may not re-post until the next lyric line.
+        try {
+            StatusBarNotification[] all = getActiveNotifications();
+            if (all != null)
+                for (StatusBarNotification sbn : all) {
+                    Cached c = snapshot(sbn);
+                    if (c != null && (c.media
+                            || GAODE_PKG.equals(c.pkg)
+                            || MusicState.isKnownMusicPkg(c.pkg)))
+                        CACHE.put(c.pkg, c);
+                }
+            refreshDiag(all == null ? -1 : all.length);
+        } catch (Throwable ignored) {}
+        ErrorLog.log("lyric", "通知监听已连接 " + lastDiag);
+    }
 
     @Override
     public void onListenerDisconnected() {
@@ -194,9 +281,27 @@ public class NaviNotificationListener extends NotificationListenerService {
         try {
             if (sbn == null) return;
             Cached snap = snapshot(sbn);
-            if (snap != null && snap.pkg != null
-                    && (snap.media || GAODE_PKG.equals(snap.pkg)))
-                CACHE.put(snap.pkg, snap);
+            if (snap != null && snap.pkg != null) {
+                lastPosted = snap.pkg + "/media="
+                        + (snap.media ? "是" : "否");
+                // v2.55: known music packages cached even
+                // without the media flag (网易云 on vivo)
+                if (snap.media || GAODE_PKG.equals(snap.pkg)
+                        || MusicState.isKnownMusicPkg(snap.pkg))
+                    CACHE.put(snap.pkg, snap);
+                if ((snap.media
+                        || MusicState.isKnownMusicPkg(snap.pkg))
+                        && LOGGED_POST.add(snap.pkg))
+                    ErrorLog.log("lyric", "通知到达 pkg="
+                            + snap.pkg + " media="
+                            + (snap.media ? "是" : "否")
+                            + " 有标题=" + (snap.title != null
+                                    && !snap.title.trim().isEmpty()
+                                    ? "是" : "否")
+                            + " 有正文=" + (snap.text != null
+                                    && !snap.text.trim().isEmpty()
+                                    ? "是" : "否"));
+            }
             java.util.function.Consumer<String> ping = musicPing;
             if (ping != null) {
                 try { ping.accept(sbn.getPackageName()); }
@@ -231,8 +336,11 @@ public class NaviNotificationListener extends NotificationListenerService {
     public void onNotificationRemoved(StatusBarNotification sbn) {
         try {
             if (sbn == null) return;
-            if (sbn.getPackageName() != null)
-                CACHE.remove(sbn.getPackageName());
+            // v2.55: do NOT drop the cached lyric
+            // notification on removal — vivo's media island
+            // removes the original right after posting, which
+            // wiped the v2.54 cache before it was ever read.
+            // Staleness is guarded by notiCacheUsable.
             // v2.25: music lyric may have vanished with the
             // notification — let the music page re-read (no stale)
             java.util.function.Consumer<String> ping = musicPing;

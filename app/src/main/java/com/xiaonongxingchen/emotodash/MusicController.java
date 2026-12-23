@@ -175,12 +175,15 @@ public final class MusicController {
         if (started) { refresh(); return; }
         started = true;
         NaviNotificationListener.musicPing = pkg -> {
-            if (controller != null
-                    && pkg != null
-                    && pkg.equals(controller.getPackageName())) {
+            // v2.55: re-read on ANY notification post — the
+            // lyric notification may be posted under another
+            // package (vivo media island / systemui), and the
+            // same-package-only ping missed every update.
+            // The 1s lyric tick bounds the cost anyway.
+            if (controller != null)
                 handler.post(() -> { readLyric(); notifyChanged(); });
-            }
         };
+        NaviNotificationListener.ensureBound(ctx);
         try {
             sessionManager = (MediaSessionManager)
                     ctx.getSystemService(Context.MEDIA_SESSION_SERVICE);
@@ -215,6 +218,7 @@ public final class MusicController {
      *  getActiveSessions throws SecurityException without
      *  notification access). */
     public void refresh() {
+        NaviNotificationListener.ensureBound(ctx);
         List<MediaController> list = null;
         try {
             if (sessionManager == null)
@@ -752,6 +756,11 @@ public final class MusicController {
                 // v2.33: was the winning candidate raw LRC text?
                 + " 带时间戳=" + (candPresent
                         ? (candStamped ? "是" : "否") : "无")
+                // v2.55: hit path + listener diag on EVERY
+                // lyric log line (v2.54 only logged it on
+                // keeper events, which never fired here)
+                + " 通知命中=" + NaviNotificationListener.lastHitHow
+                + " " + NaviNotificationListener.lastDiag
                 + " " + diag;
         java.util.Set<String> fieldSet =
                 new java.util.TreeSet<>(fieldNames);
