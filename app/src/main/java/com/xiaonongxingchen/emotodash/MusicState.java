@@ -2023,6 +2023,12 @@ public final class MusicState {
      *  strength ~0.6..1.3, or 0 for no beat. */
     public static final class BeatDetector {
         private float mean = -1f, prev;
+        // v2.71 onset valley: recent low-water mark of the
+        // low band. A drum hit is a fast rise FROM the valley
+        // (flux), not merely a high absolute level — sustained
+        // bass swells no longer fire, and a hit right after a
+        // loud passage still counts if it jumps from its dip.
+        private float valley = -1f;
         // v2.40 per-song calibration （每一首歌鼓都不一样）:
         // variance of THIS song's low-band energy, so the
         // threshold follows the song's own distribution —
@@ -2053,8 +2059,11 @@ public final class MusicState {
             if (meanShare < 0f) meanShare = share;
             // gate: clearly not low-dominant AND share well
             // under this song's own typical low share
-            boolean otherShaped = like < 0.30f
-                    && share < meanShare * 0.85f
+            // v2.71: gate loosened (0.30 -> 0.22) — real kicks
+            // with snare/hat layered on top were being rejected
+            // as other-instrument shaped （漏踩）.
+            boolean otherShaped = like < 0.22f
+                    && share < meanShare * 0.80f
                     && tot > 0.02f;
             meanShare += (share - meanShare) * 0.02f;
             if (otherShaped) {
@@ -2064,38 +2073,52 @@ public final class MusicState {
                 feed(lo * 0.25f, nowMs);
                 return 0f;
             }
-            return feed(lo * (0.35f + 0.65f * like), nowMs);
+            // v2.71 gentler likeness scaling: the old 0.35 floor
+            // shrank layered kicks below threshold.
+            return feed(lo * (0.55f + 0.45f * like), nowMs);
         }
         public float feed(float energy, long nowMs) {
             float e = energy < 0f ? 0f : Math.min(energy, 1.5f);
             feeds++;
             if (e > peakEnergy) peakEnergy = e;
-            if (mean < 0f) { mean = e; prev = e; return 0f; }
-            // v2.40 more sensitive + per-song adaptive: bar =
-            // max(ratio over this song's mean, mean + k*sd of
-            // this song's energy spread) + small floor.
+            if (mean < 0f) { mean = e; prev = e; valley = e; return 0f; }
+            // v2.71 onset-flux detection （鼓点踩不准）: bar is
+            // per-song adaptive as before but a touch lower, and
+            // firing also needs a real rise from the recent
+            // valley — catches hits the absolute bar swallowed
+            // after loud passages, rejects slow bass swells.
             float sd = (float) Math.sqrt(Math.max(0f, var));
-            float threshold = Math.max(mean * 1.22f,
-                    mean + 1.15f * sd) + 0.006f;
+            float threshold = Math.max(mean * 1.16f,
+                    mean + 1.0f * sd) + 0.005f;
+            float flux = e - valley;
             float strength = 0f;
-            if (e > threshold && e > prev * 1.03f
-                    && nowMs - lastBeatMs >= 140) {
+            boolean hit = e > threshold
+                    && flux >= Math.max(0.008f, 0.35f * e)
+                    && (e > prev * 1.01f || flux >= 0.5f * e)
+                    && nowMs - lastBeatMs >= 120;
+            if (hit) {
                 strength = 0.6f + Math.min(0.7f,
                         (e / threshold - 1f) * 0.9f);
                 lastBeatMs = nowMs;
                 hits++;
             }
-            // asymmetric mean: rise slowly toward peaks (so a
-            // loud passage does not raise the bar and swallow
-            // the next hits), fall faster in quiet parts.
-            float dev = e - mean;
-            mean += dev * (e > mean ? 0.02f : 0.08f);
-            var += (dev * dev - var) * 0.03f;
+            // v2.71: hit frames do NOT teach the baseline —
+            // learning from peaks raised mean/var and swallowed
+            // the following hits in dense patterns.
+            if (!hit) {
+                float dev = e - mean;
+                mean += dev * (e > mean ? 0.02f : 0.08f);
+                var += (dev * dev - var) * 0.03f;
+            }
+            // valley: drop instantly to dips, creep up slowly
+            if (e < valley) valley = e;
+            else valley += (e - valley) * 0.05f;
             prev = e;
             return strength;
         }
         public void reset() {
             mean = -1f; prev = 0f; var = 0f; meanShare = -1f;
+            valley = -1f; lastBeatMs = -1000;
             feeds = 0; hits = 0; rejectedOther = 0;
             peakEnergy = 0f;
         }

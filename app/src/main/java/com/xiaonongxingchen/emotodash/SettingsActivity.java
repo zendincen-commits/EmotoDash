@@ -481,7 +481,7 @@ public class SettingsActivity extends Activity {
         // v2.17 responsiveness: presets + two sliders. Sliders save
         // immediately; long-press demo on the home page previews the
         // feel at the current setting.
-        final SeekBar[] sensBars = new SeekBar[2];
+        final SeekBar[] sensBars = new SeekBar[4];
         int presetSel = 1;
         for (int i = 0; i < Sensitivity.PRESETS.length; i++)
             if (Prefs.speedSensitivity(this) == Sensitivity.PRESETS[i]
@@ -493,8 +493,10 @@ public class SettingsActivity extends Activity {
                     int v = Sensitivity.PRESETS[idx];
                     Prefs.setSpeedSensitivity(this, v);
                     Prefs.setFxSensitivity(this, v);
-                    if (sensBars[0] != null) sensBars[0].setProgress(v);
-                    if (sensBars[1] != null) sensBars[1].setProgress(v);
+                    Prefs.setAccelFxSensitivity(this, v);
+                    Prefs.setBrakeFxSensitivity(this, v);
+                    for (SeekBar b : sensBars)
+                        if (b != null) b.setProgress(v);
                     Toast.makeText(this, Sensitivity.PRESET_NAMES[idx]
                             + "灵敏度，返回主页生效；长按速度盘可演示预览",
                             Toast.LENGTH_SHORT).show();
@@ -513,6 +515,20 @@ public class SettingsActivity extends Activity {
                 v -> Prefs.setFxSensitivity(this, v));
         sensBars[1] = findSeekBar(fxSensRow);
         card.addView(fxSensRow);
+        card.addView(Ui.divider(this));
+        LinearLayout accelSensRow = sliderRow(Icons.BOLT, "加速动画灵敏度",
+                "越高轻拧油门动画越明显。",
+                0, 100, 5, Prefs.accelFxSensitivity(this), "",
+                v -> Prefs.setAccelFxSensitivity(this, v));
+        sensBars[2] = findSeekBar(accelSensRow);
+        card.addView(accelSensRow);
+        card.addView(Ui.divider(this));
+        LinearLayout brakeSensRow = sliderRow(Icons.GAUGE, "刹车动画灵敏度",
+                "越高轻刹/滑行红效越明显。",
+                0, 100, 5, Prefs.brakeFxSensitivity(this), "",
+                v -> Prefs.setBrakeFxSensitivity(this, v));
+        sensBars[3] = findSeekBar(brakeSensRow);
+        card.addView(brakeSensRow);
         card.addView(Ui.divider(this));
         card.addView(switchRow(Icons.MOON, "外太空背景",
                 "月球风格的深空背景。",

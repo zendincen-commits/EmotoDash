@@ -142,6 +142,31 @@ public class SpeedFusionTest {
             hard = DashMath.envelopeStep(hard, 0.1f, -15f, 1f / 60f, 0.5f);
         }
         ok(light > hard, "light-brake afterglow outlives hard brake");
+        // v2.71 separate accel/brake animation sensitivity
+        ok(SpeedFusion.brakeTarget(-1.2f, 40f, 75) > 0.3f,
+                "v2.71 coast brake clearly visible");
+        ok(SpeedFusion.brakeTarget(-1.2f, 40f, 100)
+                > SpeedFusion.brakeTarget(-1.2f, 40f, 25),
+                "v2.71 brake slider monotonic");
+        ok(SpeedFusion.brakeTarget(-1.2f, 40f, 0) == 0f,
+                "v2.71 brake slider 0 calm");
+        ok(SpeedFusion.accelTarget(1.2f, 100)
+                > SpeedFusion.accelTarget(1.2f, 25),
+                "v2.71 accel slider monotonic");
+        ok(DashMath.brakeIntensity(-2f, 90)
+                > DashMath.brakeIntensity(-2f, 30),
+                "v2.71 DashMath brake sens");
+        float bEnv71 = 0f;
+        for (int i = 0; i < 12; i++)
+            bEnv71 = DashMath.brakeEnvelopeStep(bEnv71, -2f,
+                    1f / 60f, 0.5f, 75);
+        ok(bEnv71 > 0.3f, "v2.71 brake tint lands fast " + bEnv71);
+        float bFade = bEnv71;
+        for (int i = 0; i < 30; i++)
+            bFade = DashMath.brakeEnvelopeStep(bFade, 0f,
+                    1f / 60f, 0.5f, 75);
+        ok(bFade > 0.02f && bFade < bEnv71,
+                "v2.71 brake tint fades gradually " + bFade);
 
         // ---- v2.19 demo display chain: demoAt -> display smoothing
         // -> digit, exactly as MainActivity's frame loop now wires it.
@@ -209,8 +234,13 @@ public class SpeedFusionTest {
                     "v2.54 fused stays 0 until GPS proof");
             float launchAtConfirm = f54.launchKmh();
             f54.onGps(10f, 8f, true, 75, 6f);
-            ok(f54.speedKmh() > launchAtConfirm
-                    && f54.speedKmh() < 10f,
+            // v2.70: launch integration no longer loses accel
+            // to bias learning, so it may sit slightly above
+            // the (latency-lagged) GPS fix; confirmation must
+            // blend toward GPS, not snap.
+            ok(Math.abs(f54.speedKmh() - 10f)
+                    < Math.abs(launchAtConfirm - 10f) + 0.5f
+                    && Math.abs(f54.speedKmh() - launchAtConfirm) < 2f,
                     "v2.54 confirm blends not snaps: "
                             + launchAtConfirm + "->" + f54.speedKmh());
             // unconfirmed launch decays back to 0
@@ -234,6 +264,33 @@ public class SpeedFusionTest {
                 h.onImu(0f, 0.01f, false, 75);
             ok(h.launchKmh() < 0.6f,
                     "v2.54 brief bump no fake speed: " + h.launchKmh());
+        }
+        // v2.70 launch earlier: gentle pull-away, immediate
+        // accel effect, bias must not absorb launch accel.
+        {
+            SpeedFusion f70 = new SpeedFusion();
+            for (int i = 0; i < 100; i++) f70.onImu(0f, 0.01f, false, 75);
+            // gentle 0.5 m/s^2 pull-away for 0.3 s
+            for (int i = 0; i < 30; i++) f70.onImu(0.5f, 0.01f, false, 75);
+            ok(f70.launchKmh() > 0.2f,
+                    "v2.70 gentle launch moves early: " + f70.launchKmh());
+            ok(f70.accelKmhS(true) > 0.6f,
+                    "v2.70 accel effect immediate: " + f70.accelKmhS(true));
+            float biasBefore = f70.biasKmhS();
+            for (int i = 0; i < 100; i++) f70.onImu(1.5f, 0.01f, false, 75);
+            ok(Math.abs(f70.biasKmhS() - biasBefore) < 0.5f,
+                    "v2.70 bias does not chase launch: " + f70.biasKmhS());
+            ok(f70.launchKmh() > 3f, "v2.70 launch keeps rising: " + f70.launchKmh());
+            float accBefore = f70.accelKmhS(true);
+            f70.onGps(0f, 10f, false, 75, 0f);
+            ok(f70.accelKmhS(true) > 0.5f * accBefore,
+                    "v2.70 unconfirmed GPS keeps launch accel");
+            // parked alternating vibration: steady 0
+            SpeedFusion v70 = new SpeedFusion();
+            for (int i = 0; i < 100; i++) v70.onImu(0f, 0.01f, false, 75);
+            for (int i = 0; i < 200; i++)
+                v70.onImu(i % 2 == 0 ? 0.25f : -0.25f, 0.01f, false, 75);
+            ok(v70.launchKmh() == 0f, "v2.70 parked vibration steady 0");
         }
         // v2.54 digit flicker ~25: sawtooth across boundary
         // must not strobe; real trend still moves promptly.

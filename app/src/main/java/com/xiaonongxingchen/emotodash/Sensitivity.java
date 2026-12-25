@@ -28,6 +28,8 @@ public final class Sensitivity {
 
     public static final int DEFAULT_SPEED = 75;
     public static final int DEFAULT_FX = 75;
+    public static final int DEFAULT_ACCEL_FX = 75;
+    public static final int DEFAULT_BRAKE_FX = 75;
     /** Presets {稳定， 均衡， 灵敏} applied to both sliders. */
     public static final int[] PRESETS = {35, 75, 95};
     public static final String[] PRESET_NAMES = {"稳定", "均衡", "灵敏"};
@@ -117,6 +119,17 @@ public final class Sensitivity {
     /** Lean/moon spring stiffness multiplier: 0.7 -> 1.9. Response
      *  speed only — travel amplitude is untouched. */
     public static float leanSpringScale(int s) { return expLerp(0.7f, 1.9f, s); }
+
+    // ---- v2.71 separate accel/brake animation sensitivity ----
+    /** Decel (km/h/s) where brake animation starts: 2.4 -> 0.30.
+     *  Default 75 -> ~0.5, so light brake/coast reliably shows. */
+    public static float brakeThreshold(int s) { return expLerp(2.4f, 0.30f, s); }
+    /** Decel for full brake animation: 20 -> 9 (default ~11). */
+    public static float brakeFull(int s) { return expLerp(20f, 9f, s); }
+    /** Accel (km/h/s) where accel animation starts: 1.8 -> 0.25. */
+    public static float accelThreshold(int s) { return expLerp(1.8f, 0.25f, s); }
+    /** Accel for full accel animation: 16 -> 8 (default ~9.5). */
+    public static float accelFull(int s) { return expLerp(16f, 8f, s); }
 
     /** Music waveform envelope rate multiplier: 0.7 -> 2.2. */
     public static float waveRateScale(int s) { return expLerp(0.7f, 2.2f, s); }

@@ -432,6 +432,24 @@ public final class Prefs {
         get(c).edit().putInt("fx_sens", Sensitivity.clamp(s)).apply();
     }
 
+    /** v2.71 separate accel/brake animation sensitivity. */
+    public static int accelFxSensitivity(Context c) {
+        return Sensitivity.clamp(get(c).getInt("accel_fx_sens",
+                Sensitivity.DEFAULT_ACCEL_FX));
+    }
+    public static void setAccelFxSensitivity(Context c, int s) {
+        get(c).edit().putInt("accel_fx_sens",
+                Sensitivity.clamp(s)).apply();
+    }
+    public static int brakeFxSensitivity(Context c) {
+        return Sensitivity.clamp(get(c).getInt("brake_fx_sens",
+                Sensitivity.DEFAULT_BRAKE_FX));
+    }
+    public static void setBrakeFxSensitivity(Context c, int s) {
+        get(c).edit().putInt("brake_fx_sens",
+                Sensitivity.clamp(s)).apply();
+    }
+
     /** v2.18 IMU axis self-calibration (signed scale + bias),
      *  learned during GPS acceleration segments / at rest. */
     public static float imuScale(Context c) { return get(c).getFloat("imu_scale", 1f); }

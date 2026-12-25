@@ -35,7 +35,9 @@ public class MapDashView extends View {
     public String addressText = "", weatherText = "", statusText = "";
     public int recState;
     public boolean spaceBg = true, asteroidBelt = true, tunnelRings = true;
-    public int fxSens = Sensitivity.DEFAULT_FX; // v2.17
+    public int fxSens = Sensitivity.DEFAULT_FX;
+    public int accelSens = Sensitivity.DEFAULT_ACCEL_FX; // v2.71
+    public int brakeSens = Sensitivity.DEFAULT_BRAKE_FX; // v2.17
     public int moduleMask = DashMath.MODULE_ALL; // v2.24
 
     /** v2.29 模块透明度， refreshed from Prefs every frame. */
@@ -92,11 +94,11 @@ public class MapDashView extends View {
                         * Sensitivity.fxTauScale(fxSens);
         pulse += DashMath.smoothAlpha(dt, pulseTau) * (pulseT - pulse);
         float ti = DashMath.effectTarget(speedKmh, accelKmhS,
-                Sensitivity.fxGain(fxSens));
+                Sensitivity.fxGain(fxSens), accelSens);
         intensity = DashMath.envelopeStep(intensity, ti, accelKmhS, dt,
                 Sensitivity.fxTauScale(fxSens));
         brake = DashMath.brakeEnvelopeStep(brake, accelKmhS, dt,
-                Sensitivity.fxTauScale(fxSens));
+                Sensitivity.fxTauScale(fxSens), brakeSens);
         float flow = DashMath.particleFlow(speedKmh, intensity, brake,
                 Sensitivity.fxGain(fxSens));
         float signed = flow * (1f - 1.75f * brake);

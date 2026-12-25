@@ -53,7 +53,9 @@ public class ScatterDashView extends View {
     // (user request); address · weather still shows as the cabin's
     // bottom line (MapDashView), so the data is not lost.
     public boolean tunnelRings = true;
-    public int fxSens = Sensitivity.DEFAULT_FX; // v2.17
+    public int fxSens = Sensitivity.DEFAULT_FX;
+    public int accelSens = Sensitivity.DEFAULT_ACCEL_FX; // v2.71
+    public int brakeSens = Sensitivity.DEFAULT_BRAKE_FX; // v2.17
     public int moduleMask = DashMath.MODULE_ALL; // v2.24
 
     /** 0 = inside the cabin, 1 = fully dispersed. Driven by activity. */
@@ -126,6 +128,7 @@ public class ScatterDashView extends View {
         clockText = m.clockText; dateText = m.dateText;
         gpsText = m.gpsText;
         tunnelRings = m.tunnelRings; fxSens = m.fxSens;
+        accelSens = m.accelSens; brakeSens = m.brakeSens;
         moduleMask = m.moduleMask;
     }
 
@@ -142,18 +145,18 @@ public class ScatterDashView extends View {
                         * Sensitivity.fxTauScale(fxSens);
         pulse += DashMath.smoothAlpha(dt, pulseTau) * (pulseT - pulse);
         float ti = DashMath.effectTarget(speedKmh, accelKmhS,
-                Sensitivity.fxGain(fxSens));
+                Sensitivity.fxGain(fxSens), accelSens);
         intensity = DashMath.envelopeStep(intensity, ti, accelKmhS, dt,
                 Sensitivity.fxTauScale(fxSens));
         brake = DashMath.brakeEnvelopeStep(brake, accelKmhS, dt,
-                Sensitivity.fxTauScale(fxSens));
+                Sensitivity.fxTauScale(fxSens), brakeSens);
         float flow = DashMath.particleFlow(speedKmh, intensity, brake,
                 Sensitivity.fxGain(fxSens));
         wavePhase += dt * (0.10f + flow * 0.55f) * (1f - 1.45f * brake);
         // v2.7 arc fill: surges up under throttle, settles on braking
         arcFill = DashMath.arcFillStep(arcFill,
                 DashMath.arcFillTarget(speedKmh, maxKmh, accelKmhS,
-                        Sensitivity.fxGain(fxSens)),
+                        Sensitivity.fxGain(fxSens), accelSens),
                 accelKmhS, dt, Sensitivity.fxTauScale(fxSens));
         float insetTarget = minimal ? 0f : 1f;
         arcInsetT += DashMath.smoothAlpha(dt, 0.22f)

@@ -350,6 +350,8 @@ public class MainActivity extends Activity implements Engine.Listener, MapPane.H
         dashView.particleLevel = Prefs.particleLevel(this);
         dashView.speedSens = Prefs.speedSensitivity(this);
         dashView.fxSens = Prefs.fxSensitivity(this);
+        dashView.accelSens = Prefs.accelFxSensitivity(this);
+        dashView.brakeSens = Prefs.brakeFxSensitivity(this);
         dashView.spaceBg = Prefs.spaceBg(this);
         dashView.asteroidBelt = Prefs.asteroidBelt(this);
         dashView.meteors = Prefs.meteors(this);
@@ -379,6 +381,8 @@ public class MainActivity extends Activity implements Engine.Listener, MapPane.H
         mapDash.speedKmh = displaySpeedKmh;
         mapDash.speedDigit = speedDigit;
         mapDash.fxSens = Prefs.fxSensitivity(this);
+        mapDash.accelSens = Prefs.accelFxSensitivity(this);
+        mapDash.brakeSens = Prefs.brakeFxSensitivity(this);
         mapDash.accelKmhS = engine.accelKmhS();
         if (demoMode && demoInMap) {
             // v2.5 map-page demo drives the cabin; real stats untouched

@@ -99,13 +99,30 @@ public final class SpeedFusion {
             // for display when forward accel is sustained
             // (throttle pull-away), capped so handling the
             // phone / vibration can never fake real speed.
-            if (a >= 2.0f) {
+            // v2.70: rider still saw 0 for a while + no accel
+            // animation. Causes: 2.0 km/h/s threshold is high
+            // for a gentle e-moto pull-away, 0.15 s sustain
+            // discarded the first integral, and bias learning
+            // below chased the launch accel itself. Now a
+            // lower threshold, shorter sustain, and the
+            // sustain integral is kept (candidate), so the
+            // digit starts moving ~0.08 s after throttle.
+            if (a >= 1.1f) {
                 launchSustainSec += Math.max(dt, 0.005f);
-                if (launchSustainSec >= 0.15f) {
+                if (launchSustainSec >= 0.08f) {
                     launchKmh = DashMath.clamp(
-                            launchKmh + a * dt, 0f, 14f);
+                            launchKmh + a * Math.max(dt, 0.005f)
+                                    + (launchKmh == 0f
+                                       ? a * launchSustainSec * 0.5f
+                                       : 0f),
+                            0f, 14f);
                     launchAgeSec = 0f;
                 }
+            } else if (a >= 0.7f && launchKmh > 0f) {
+                // gentle continued pull-away keeps integrating
+                launchKmh = DashMath.clamp(
+                        launchKmh + a * dt, 0f, 14f);
+                launchAgeSec = 0f;
             } else {
                 launchSustainSec = 0f;
                 launchAgeSec += Math.max(dt, 0.005f);
@@ -119,16 +136,28 @@ public final class SpeedFusion {
             vKmh = 0f;
             // accel effect follows the launch too (was pinned 0
             // until GPS proof, so particles answered late)
-            float aTarget = launchKmh > 0.5f
+            // v2.70: particles answer the throttle at once,
+            // not only after provisional speed passes 0.5.
+            float aTarget = a > 0.6f || launchKmh > 0.5f
                     ? DashMath.clamp(a, -25f, 25f) : 0f;
             accelKmhS += DashMath.smoothAlpha(Math.max(dt, 0.005f), 0.08f)
                     * (aTarget - accelKmhS);
-            biasKmhS += 0.02f * (scale * imuRawEma - biasKmhS);
-            biasKmhS = DashMath.clamp(biasKmhS, -6f, 6f);
+            // v2.70: only learn bias near rest. Learning
+            // during pull-away (0.02/sample at ~100 Hz)
+            // absorbed the launch accel into bias within
+            // ~0.5 s, cancelling the provisional speed.
+            if (Math.abs(a) < 0.8f) {
+                biasKmhS += 0.02f * (scale * imuRawEma - biasKmhS);
+                biasKmhS = DashMath.clamp(biasKmhS, -6f, 6f);
+            }
             return;
         }
         launchKmh = 0f; launchSustainSec = 0f; launchAgeSec = 0f;
-        float deadband = poorGps ? 0.25f : 0.45f;
+        // v2.71: asymmetric deadband — braking/coast decel is
+        // small on an e-moto and the old symmetric 0.45 erased
+        // light-brake signal before the effect ever saw it
+        // ("刹车时有时候触发不了"). Negative side keeps 0.18.
+        float deadband = a < 0f ? 0.18f : (poorGps ? 0.25f : 0.45f);
         if (Math.abs(a) < deadband) a = 0f; // vibration/tilt deadband
         a = DashMath.clamp(a, -25f, 25f);
         vKmh = DashMath.clamp(vKmh + a * dt, 0f, 220f);
@@ -146,7 +175,13 @@ public final class SpeedFusion {
         lastAccuracyM = accuracyM;
         gpsAccelKmhS = DashMath.clamp(
                 DashMath.finiteOr(gpsAccel, 0f), -45f, 45f);
-        if (!moving) { vKmh = 0f; accelKmhS = 0f; return; }
+        if (!moving) {
+            vKmh = 0f;
+            // v2.70: an unconfirmed GPS fix must not zero the
+            // launch accel effect every second.
+            if (launchKmh <= 0f) accelKmhS = 0f;
+            return;
+        }
         float gps = DashMath.clamp(DashMath.finiteOr(gpsKmh, 0f), 0f, 220f);
         float sensF = Sensitivity.clamp(speedSens) / 100f;
         float k = 0.40f + 0.45f * sensF;         // 0.40..0.85
@@ -198,7 +233,12 @@ public final class SpeedFusion {
     /** Fused acceleration for effects: IMU-led, GPS keeps honest. */
     public float accelKmhS(boolean imuFresh) {
         if (!imuFresh) return gpsAccelKmhS;
-        return DashMath.clamp(0.78f * accelKmhS + 0.22f * gpsAccelKmhS,
+        // v2.71: while braking, laggy 1 Hz GPS accel (still
+        // positive from before the brake) diluted/cancelled the
+        // IMU decel — weight IMU higher on the negative side so
+        // brake onset is not averaged away.
+        float w = accelKmhS < 0f ? 0.90f : 0.78f;
+        return DashMath.clamp(w * accelKmhS + (1f - w) * gpsAccelKmhS,
                 -45f, 45f);
     }
 
@@ -212,19 +252,42 @@ public final class SpeedFusion {
      * -2 light brake is clearly visible, -8 strong, -15 full.
      */
     public static float brakeTarget(float accelKmhS, float speedKmh) {
+        return brakeTarget(accelKmhS, speedKmh,
+                Sensitivity.DEFAULT_BRAKE_FX);
+    }
+
+    /** v2.71 brake animation law, sensitivity-driven: threshold
+     *  and full-scale come from the brake slider, and crossing
+     *  the threshold already yields a clearly visible tint
+     *  (lifted floor, envelope smooths the step) instead of the
+     *  old near-invisible sqrt toe that made light braking
+     *  look untriggered. Coast (~1-1.5) shows, light brake
+     *  (~2-3) is obvious, hard brake saturates. */
+    public static float brakeTarget(float accelKmhS, float speedKmh,
+                                    int brakeSens) {
         float decel = -DashMath.finiteOr(accelKmhS, 0f);
-        if (speedKmh < 2f || decel < 0.8f) return 0f;
-        float f = DashMath.clamp((decel - 0.8f) / 14.2f, 0f, 1f);
-        return (float) Math.sqrt(f); // lift the light end
+        float thr = Sensitivity.brakeThreshold(brakeSens);
+        if (speedKmh < 2f || decel <= thr) return 0f;
+        float full = Math.max(thr + 1f, Sensitivity.brakeFull(brakeSens));
+        float f = DashMath.clamp((decel - thr) / (full - thr), 0f, 1f);
+        return DashMath.clamp(0.22f + 0.78f * (float) Math.sqrt(f), 0f, 1f);
     }
 
     /** Acceleration-effect strength 0..1, same e-moto scale:
      *  a gentle throttle twist (+2) already answers. */
     public static float accelTarget(float accelKmhS) {
+        return accelTarget(accelKmhS, Sensitivity.DEFAULT_ACCEL_FX);
+    }
+
+    /** v2.71 accel animation law, sensitivity-driven (own
+     *  slider, separate from brake). */
+    public static float accelTarget(float accelKmhS, int accelSens) {
         float a = DashMath.finiteOr(accelKmhS, 0f);
-        if (a < 0.6f) return 0f;
-        float f = DashMath.clamp((a - 0.6f) / 11.4f, 0f, 1f);
-        return (float) Math.sqrt(f);
+        float thr = Sensitivity.accelThreshold(accelSens);
+        if (a <= thr) return 0f;
+        float full = Math.max(thr + 1f, Sensitivity.accelFull(accelSens));
+        float f = DashMath.clamp((a - thr) / (full - thr), 0f, 1f);
+        return DashMath.clamp(0.15f + 0.85f * (float) Math.sqrt(f), 0f, 1f);
     }
 
     // ---------- digit anti-flicker ----------

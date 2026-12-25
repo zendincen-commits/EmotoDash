@@ -101,6 +101,11 @@ public final class DashMath {
         return SpeedFusion.brakeTarget(accelKmhS, 99f);
     }
 
+    /** v2.71: brake-sensitivity slider driven. */
+    public static float brakeIntensity(float accelKmhS, int brakeSens) {
+        return SpeedFusion.brakeTarget(accelKmhS, 99f, brakeSens);
+    }
+
     // ================= v2.4 effect envelope (braking afterglow) =================
     /** Effect target intensity: acceleration + speed, with a small idle
      *  floor so particles drift slowly even parked. Braking does NOT
@@ -113,8 +118,15 @@ public final class DashMath {
      *  (effect sensitivity); ceiling and idle floor unchanged. */
     public static float effectTarget(float speedKmh, float accelKmhS,
                                      float gain) {
+        return effectTarget(speedKmh, accelKmhS, gain,
+                Sensitivity.DEFAULT_ACCEL_FX);
+    }
+
+    /** v2.71: accel-sensitivity slider driven threshold/full. */
+    public static float effectTarget(float speedKmh, float accelKmhS,
+                                     float gain, int accelSens) {
         float g = clamp(finiteOr(gain, 1f), 0.2f, 4f);
-        float byAccel = SpeedFusion.accelTarget(accelKmhS * g);
+        float byAccel = SpeedFusion.accelTarget(accelKmhS * g, accelSens);
         float bySpeed = clamp(speedKmh / 110f, 0f, 1f) * 0.35f;
         return clamp(0.055f + byAccel * 0.85f + bySpeed, 0f, 1f);
     }
@@ -157,11 +169,21 @@ public final class DashMath {
 
     public static float brakeEnvelopeStep(float current, float accelKmhS,
                                           float dtSec, float tauScale) {
+        return brakeEnvelopeStep(current, accelKmhS, dtSec, tauScale,
+                Sensitivity.DEFAULT_BRAKE_FX);
+    }
+
+    /** v2.71: fast attack (brake tint lands with the lever),
+     *  gradual decay — afterglow fades over ~0.5-2.2 s tau,
+     *  never cuts when the decel signal flickers. */
+    public static float brakeEnvelopeStep(float current, float accelKmhS,
+                                          float dtSec, float tauScale,
+                                          int brakeSens) {
         float cur = clamp(finiteOr(current, 0f), 0f, 1f);
-        float tgt = brakeIntensity(accelKmhS);
+        float tgt = brakeIntensity(accelKmhS, brakeSens);
         float scale = clamp(finiteOr(tauScale, 1f), 0.1f, 4f);
-        float tau = (tgt > cur ? 0.09f
-                : clamp(envelopeDecayTau(accelKmhS) * 0.55f, 0.3f, 1.8f)) * scale;
+        float tau = (tgt > cur ? 0.06f
+                : clamp(envelopeDecayTau(accelKmhS) * 0.7f, 0.5f, 2.2f)) * scale;
         return cur + smoothAlpha(dtSec, tau) * (tgt - cur);
     }
 
@@ -179,11 +201,19 @@ public final class DashMath {
 
     public static float arcFillTarget(float speedKmh, float gaugeMaxKmh,
                                       float accelKmhS, float gain) {
+        return arcFillTarget(speedKmh, gaugeMaxKmh, accelKmhS, gain,
+                Sensitivity.DEFAULT_ACCEL_FX);
+    }
+
+    public static float arcFillTarget(float speedKmh, float gaugeMaxKmh,
+                                      float accelKmhS, float gain,
+                                      int accelSens) {
         float max = Math.max(40f, finiteOr(gaugeMaxKmh, 120f));
         float ratio = clamp(finiteOr(speedKmh, 0f) / max, 0f, 1f);
         float bySpeed = (float) Math.sqrt(ratio) * 0.92f;
         float g = clamp(finiteOr(gain, 1f), 0.2f, 4f);
-        float surge = SpeedFusion.accelTarget(finiteOr(accelKmhS, 0f) * g) * 0.22f;
+        float surge = SpeedFusion.accelTarget(
+                finiteOr(accelKmhS, 0f) * g, accelSens) * 0.22f;
         return clamp(0.04f + bySpeed + surge, 0.04f, 1f);
     }
 

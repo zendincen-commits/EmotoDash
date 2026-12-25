@@ -58,6 +58,8 @@ public class DashView extends View {
     public int particleLevel = 2;           // 0低 1中 2高 3极致
     public int speedSens = Sensitivity.DEFAULT_SPEED; // v2.17
     public int fxSens = Sensitivity.DEFAULT_FX;
+    public int accelSens = Sensitivity.DEFAULT_ACCEL_FX; // v2.71
+    public int brakeSens = Sensitivity.DEFAULT_BRAKE_FX;
     // v2.4 effect switches (Settings, default on)
     public boolean spaceBg = true, asteroidBelt = true;
     public boolean meteors = true, tunnelRings = true;
@@ -257,9 +259,9 @@ public class DashView extends View {
         // faster but still smoothly, never cutting to nothing.
         float fxGain = Sensitivity.fxGain(fxSens);
         float fxTau = Sensitivity.fxTauScale(fxSens);
-        float targetI = DashMath.effectTarget(speedSpring[0], accel, fxGain);
+        float targetI = DashMath.effectTarget(speedSpring[0], accel, fxGain, accelSens);
         intensity = DashMath.envelopeStep(intensity, targetI, accel, dt, fxTau);
-        brake = DashMath.brakeEnvelopeStep(brake, accel, dt, fxTau);
+        brake = DashMath.brakeEnvelopeStep(brake, accel, dt, fxTau, brakeSens);
 
         float[] mo = DashMath.moonOffset(leanSpring[0], pitchDeg, leanValid);
         // v2.3: stiffer springs with light overshoot — the moon reacts

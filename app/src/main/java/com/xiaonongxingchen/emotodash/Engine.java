@@ -68,7 +68,9 @@ public class Engine implements LocationListener {
     public float accelKmhS() {
         boolean imuFresh = imuAccelMs != 0
                 && System.currentTimeMillis() - imuAccelMs < 800;
-        if (stationary && fusion.launchKmh() <= 0.5f) return 0f;
+        // v2.70: launch accel reaches particles immediately
+        // (fusion itself gates parked vibration); the old
+        // launch>0.5 gate hid the start animation.
         return fusion.accelKmhS(imuFresh);
     }
     /** IMU longitudinal acceleration (m/s^2, + = speeding up),

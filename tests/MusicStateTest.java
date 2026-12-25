@@ -1589,6 +1589,26 @@ public class MusicStateTest {
                 bassHits++;
         ok(bassHits <= 1,
                 "gated detector: sustained bass no machine gun");
+        // v2.71 onset-flux: dense hits all counted (hit frames
+        // no longer raise the baseline), slow swell no fire
+        MusicState.BeatDetector bdD = new MusicState.BeatDetector();
+        for (int i = 0; i < 60; i++)
+            bdD.feedFrame(0.05f, 0.04f, 0.02f, i * 23L);
+        int dense = 0;
+        for (int kk = 0; kk < 8; kk++) {
+            if (bdD.feedFrame(0.30f, 0.06f, 0.03f,
+                    2000 + kk * 250L) > 0) dense++;
+            for (int i = 1; i <= 4; i++)
+                bdD.feedFrame(0.06f, 0.04f, 0.02f,
+                        2000 + kk * 250L + i * 50L);
+        }
+        ok(dense >= 7, "v2.71 dense kicks counted " + dense);
+        MusicState.BeatDetector bdS = new MusicState.BeatDetector();
+        int swell = 0;
+        for (int i = 0; i < 200; i++)
+            if (bdS.feedFrame(0.05f + i * 0.0012f, 0.04f, 0.02f,
+                    i * 50L) > 0) swell++;
+        ok(swell <= 1, "v2.71 slow bass swell no fire " + swell);
 
         // v2.46 independent flashlight blobs + mirror layers
         boolean blobMove=false, blobSlots=true;
