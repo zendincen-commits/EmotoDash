@@ -97,8 +97,8 @@ public class MapDashView extends View {
                 Sensitivity.fxGain(fxSens), accelSens);
         intensity = DashMath.envelopeStep(intensity, ti, accelKmhS, dt,
                 Sensitivity.fxTauScale(fxSens));
-        brake = DashMath.brakeEnvelopeStep(brake, accelKmhS, dt,
-                Sensitivity.fxTauScale(fxSens), brakeSens);
+        brake = DashMath.brakeEnvelopeStep(brake, accelKmhS, speedKmh,
+                dt, Sensitivity.fxTauScale(fxSens), brakeSens);
         float flow = DashMath.particleFlow(speedKmh, intensity, brake,
                 Sensitivity.fxGain(fxSens));
         float signed = flow * (1f - 1.75f * brake);

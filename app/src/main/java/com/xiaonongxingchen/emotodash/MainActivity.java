@@ -248,16 +248,14 @@ public class MainActivity extends Activity implements Engine.Listener, MapPane.H
             // with the sensitivity-chosen tau. Parked target is 0.
             float target = demoMode ? demoSpeedKmh
                     : engine.displaySpeedKmh();
-            float diff = target - displaySpeedKmh;
             // v2.18: fused speed is already IMU-smooth; only a
             // light display layer remains (was double-smoothing).
+            // v2.72: slew-rate limited so GPS confirmation can
+            // never jump the number 0 -> current speed.
             float tau = Sensitivity.speedTau(Prefs.speedSensitivity(MainActivity.this)) * 0.45f;
             if (target == 0f && displaySpeedKmh < 10f) tau *= 0.55f;
-            float k = DashMath.smoothAlpha(1f / 60f, tau);
-            displaySpeedKmh += diff * k;
-            if (Math.abs(diff) < 0.05f
-                    || (target == 0f && displaySpeedKmh < 0.6f))
-                displaySpeedKmh = target;
+            displaySpeedKmh = DashMath.displayStep(displaySpeedKmh,
+                    target, 1f / 60f, tau);
             // demo is a clean simulated source: don't let poor real
             // GPS accuracy widen the digit hysteresis during demo
             speedDigit = speedDigitStabilizer.update(displaySpeedKmh,

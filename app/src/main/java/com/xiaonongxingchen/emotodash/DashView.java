@@ -261,7 +261,7 @@ public class DashView extends View {
         float fxTau = Sensitivity.fxTauScale(fxSens);
         float targetI = DashMath.effectTarget(speedSpring[0], accel, fxGain, accelSens);
         intensity = DashMath.envelopeStep(intensity, targetI, accel, dt, fxTau);
-        brake = DashMath.brakeEnvelopeStep(brake, accel, dt, fxTau, brakeSens);
+        brake = DashMath.brakeEnvelopeStep(brake, accel, speedSpring[0], dt, fxTau, brakeSens);
 
         float[] mo = DashMath.moonOffset(leanSpring[0], pitchDeg, leanValid);
         // v2.3: stiffer springs with light overshoot — the moon reacts

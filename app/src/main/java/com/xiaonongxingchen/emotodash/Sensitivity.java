@@ -121,15 +121,24 @@ public final class Sensitivity {
     public static float leanSpringScale(int s) { return expLerp(0.7f, 1.9f, s); }
 
     // ---- v2.71 separate accel/brake animation sensitivity ----
-    /** Decel (km/h/s) where brake animation starts: 2.4 -> 0.30.
-     *  Default 75 -> ~0.5, so light brake/coast reliably shows. */
-    public static float brakeThreshold(int s) { return expLerp(2.4f, 0.30f, s); }
-    /** Decel for full brake animation: 20 -> 9 (default ~11). */
-    public static float brakeFull(int s) { return expLerp(20f, 9f, s); }
-    /** Accel (km/h/s) where accel animation starts: 1.8 -> 0.25. */
-    public static float accelThreshold(int s) { return expLerp(1.8f, 0.25f, s); }
-    /** Accel for full accel animation: 16 -> 8 (default ~9.5). */
-    public static float accelFull(int s) { return expLerp(16f, 8f, s); }
+    // v2.72 recalibration: rider reported brake animation too
+    // sensitive and the slider felt useless. The v2.71 range
+    // (threshold 2.4 -> 0.30, default ~0.5) meant even slider=0
+    // triggered on ordinary coast/road-noise decel, and the
+    // lifted floor in the curve made every trigger obvious.
+    // Now the range is wide enough that 0 is genuinely calm
+    // (coast ~1.5-3 never triggers), default 75 starts at
+    // ~1.0 (coast faint, light brake clear), 100 starts at
+    // 0.6 for riders who want coast to show.
+    /** Decel (km/h/s) where brake animation starts: 4.5 -> 0.6. */
+    public static float brakeThreshold(int s) { return expLerp(4.5f, 0.6f, s); }
+    /** Decel for full brake animation: 30 -> 7 (default ~10). */
+    public static float brakeFull(int s) { return expLerp(30f, 7f, s); }
+    /** Accel (km/h/s) where accel animation starts: 3.0 -> 0.4
+     *  (default ~0.67; slider 0 genuinely calm too). */
+    public static float accelThreshold(int s) { return expLerp(3.0f, 0.4f, s); }
+    /** Accel for full accel animation: 20 -> 6.5 (default ~8.6). */
+    public static float accelFull(int s) { return expLerp(20f, 6.5f, s); }
 
     /** Music waveform envelope rate multiplier: 0.7 -> 2.2. */
     public static float waveRateScale(int s) { return expLerp(0.7f, 2.2f, s); }

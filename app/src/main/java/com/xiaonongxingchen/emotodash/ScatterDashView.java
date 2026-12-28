@@ -148,8 +148,8 @@ public class ScatterDashView extends View {
                 Sensitivity.fxGain(fxSens), accelSens);
         intensity = DashMath.envelopeStep(intensity, ti, accelKmhS, dt,
                 Sensitivity.fxTauScale(fxSens));
-        brake = DashMath.brakeEnvelopeStep(brake, accelKmhS, dt,
-                Sensitivity.fxTauScale(fxSens), brakeSens);
+        brake = DashMath.brakeEnvelopeStep(brake, accelKmhS, speedKmh,
+                dt, Sensitivity.fxTauScale(fxSens), brakeSens);
         float flow = DashMath.particleFlow(speedKmh, intensity, brake,
                 Sensitivity.fxGain(fxSens));
         wavePhase += dt * (0.10f + flow * 0.55f) * (1f - 1.45f * brake);

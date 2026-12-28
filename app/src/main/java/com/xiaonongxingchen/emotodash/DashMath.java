@@ -106,6 +106,35 @@ public final class DashMath {
         return SpeedFusion.brakeTarget(accelKmhS, 99f, brakeSens);
     }
 
+    /** v2.72: speed-gated — brake animation must not fire
+     *  parked / crawling (views previously passed no speed,
+     *  so the gate inside brakeTarget never applied). */
+    public static float brakeIntensity(float accelKmhS, float speedKmh,
+                                       int brakeSens) {
+        return SpeedFusion.brakeTarget(accelKmhS, speedKmh, brakeSens);
+    }
+
+    /** v2.72 display-speed step: light smoothing plus a
+     *  plausible slew-rate limit (rise 20 km/h/s, fall
+     *  30 km/h/s — beyond e-moto accel/brake). Whatever the
+     *  source does (GPS confirmation, reacquire), the shown
+     *  number ramps instead of jumping 0 -> current speed;
+     *  normal riding accel is below the cap, unaffected. */
+    public static float displayStep(float prevKmh, float targetKmh,
+                                    float dtSec, float tauSec) {
+        float prev = clamp(finiteOr(prevKmh, 0f), 0f, 220f);
+        float tgt = clamp(finiteOr(targetKmh, 0f), 0f, 220f);
+        float dt = clamp(finiteOr(dtSec, 1f / 60f), 0.001f, 0.1f);
+        if (tgt == 0f && prev < 0.6f) return 0f;
+        float next = prev + smoothAlpha(dt, Math.max(0.01f, tauSec))
+                * (tgt - prev);
+        float maxRise = 20f * dt, maxFall = 30f * dt;
+        if (next - prev > maxRise) next = prev + maxRise;
+        if (prev - next > maxFall) next = prev - maxFall;
+        if (Math.abs(tgt - next) < 0.05f) next = tgt;
+        return clamp(next, 0f, 220f);
+    }
+
     // ================= v2.4 effect envelope (braking afterglow) =================
     /** Effect target intensity: acceleration + speed, with a small idle
      *  floor so particles drift slowly even parked. Braking does NOT
@@ -179,8 +208,16 @@ public final class DashMath {
     public static float brakeEnvelopeStep(float current, float accelKmhS,
                                           float dtSec, float tauScale,
                                           int brakeSens) {
+        return brakeEnvelopeStep(current, accelKmhS, 99f, dtSec,
+                tauScale, brakeSens);
+    }
+
+    /** v2.72: speed-gated brake envelope (see brakeIntensity). */
+    public static float brakeEnvelopeStep(float current, float accelKmhS,
+                                          float speedKmh, float dtSec,
+                                          float tauScale, int brakeSens) {
         float cur = clamp(finiteOr(current, 0f), 0f, 1f);
-        float tgt = brakeIntensity(accelKmhS, brakeSens);
+        float tgt = brakeIntensity(accelKmhS, speedKmh, brakeSens);
         float scale = clamp(finiteOr(tauScale, 1f), 0.1f, 4f);
         float tau = (tgt > cur ? 0.06f
                 : clamp(envelopeDecayTau(accelKmhS) * 0.7f, 0.5f, 2.2f)) * scale;

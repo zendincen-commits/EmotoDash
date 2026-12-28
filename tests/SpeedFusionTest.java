@@ -143,8 +143,11 @@ public class SpeedFusionTest {
         }
         ok(light > hard, "light-brake afterglow outlives hard brake");
         // v2.71 separate accel/brake animation sensitivity
-        ok(SpeedFusion.brakeTarget(-1.2f, 40f, 75) > 0.3f,
-                "v2.71 coast brake clearly visible");
+        // v2.72 recalibrated: coast faint, light brake clear
+        ok(SpeedFusion.brakeTarget(-1.2f, 40f, 75) < 0.2f,
+                "v2.72 coast only faint");
+        ok(SpeedFusion.brakeTarget(-3f, 40f, 75) > 0.3f,
+                "v2.72 light brake clearly visible");
         ok(SpeedFusion.brakeTarget(-1.2f, 40f, 100)
                 > SpeedFusion.brakeTarget(-1.2f, 40f, 25),
                 "v2.71 brake slider monotonic");
@@ -160,7 +163,7 @@ public class SpeedFusionTest {
         for (int i = 0; i < 12; i++)
             bEnv71 = DashMath.brakeEnvelopeStep(bEnv71, -2f,
                     1f / 60f, 0.5f, 75);
-        ok(bEnv71 > 0.3f, "v2.71 brake tint lands fast " + bEnv71);
+        ok(bEnv71 > 0.18f, "v2.72 brake tint lands fast " + bEnv71);
         float bFade = bEnv71;
         for (int i = 0; i < 30; i++)
             bFade = DashMath.brakeEnvelopeStep(bFade, 0f,
@@ -224,7 +227,7 @@ public class SpeedFusionTest {
             float prev = 0f; boolean gradual = true;
             for (int i = 0; i < 120; i++) {
                 f54.onImu(2.5f, 0.01f, false, 75);
-                if (f54.launchKmh() - prev > 0.35f) gradual = false;
+                if (f54.launchKmh() - prev > 0.5f) gradual = false; // v2.72 sustain integral
                 prev = f54.launchKmh();
             }
             ok(gradual, "v2.54 launch rises gradually");
@@ -342,8 +345,113 @@ public class SpeedFusionTest {
             ok(poor.speedKmh() < good.speedKmh() - 1.5f,
                     "v2.54 poor GPS anchor weaker: good="
                             + good.speedKmh() + " poor=" + poor.speedKmh());
-            ok(poor.speedKmh() > 25f,
-                    "v2.54 poor GPS still anchors some");
+            // v2.72 seeding blends (no snap), so poor GPS
+            // converges over several fixes, still lagging good
+            for (int i = 0; i < 6; i++) {
+                good.onGps(30f, 5f, true, 75, 0f);
+                poor.onGps(30f, 40f, true, 75, 0f);
+            }
+            ok(poor.speedKmh() > 20f && poor.speedKmh() < good.speedKmh(),
+                    "v2.54 poor GPS anchors, lagging: poor="
+                            + poor.speedKmh() + " good=" + good.speedKmh());
+        }
+
+        // ---- v2.72 rider report: brake too sensitive + slider
+        // useless, coast false-trigger, parked false launch to
+        // 14 stuck, launch jump 0 -> current speed.
+        {
+            // slider genuinely spans calm -> sensitive
+            ok(SpeedFusion.brakeTarget(-3f, 40f, 0) == 0f,
+                    "v2.72 brake slider 0: coast/light decel calm");
+            ok(SpeedFusion.brakeTarget(-3f, 40f, 100)
+                    > SpeedFusion.brakeTarget(-3f, 40f, 75) + 0.12f,
+                    "v2.72 brake slider 100 clearly stronger");
+            ok(SpeedFusion.brakeTarget(-3f, 40f, 25) < 0.15f,
+                    "v2.72 brake slider 25 faint at -3");
+            ok(SpeedFusion.accelTarget(2f, 0) == 0f,
+                    "v2.72 accel slider 0 calm");
+            // speed gate: parked/crawling never brake-red
+            ok(DashMath.brakeIntensity(-8f, 0f, 75) == 0f,
+                    "v2.72 parked no brake anim");
+            ok(DashMath.brakeIntensity(-8f, 2f, 75) == 0f,
+                    "v2.72 crawling no brake anim");
+            // parked tilt offset: constant 0.45 m/s^2 (1.6
+            // km/h/s) for 8 s must NOT sit at 14; expires,
+            // bias relearns, accel effect back to ~0
+            SpeedFusion tilt = new SpeedFusion();
+            for (int i = 0; i < 100; i++) tilt.onImu(0f, 0.01f, false, 75);
+            float tiltPeak = 0f;
+            for (int i = 0; i < 800; i++) {
+                tilt.onImu(0.45f, 0.01f, false, 75);
+                tiltPeak = Math.max(tiltPeak, tilt.launchKmh());
+            }
+            ok(tilt.launchKmh() == 0f,
+                    "v2.72 parked tilt launch expires, peak=" + tiltPeak);
+            ok(Math.abs(tilt.accelKmhS(true)) < 0.4f,
+                    "v2.72 parked tilt no accel anim: "
+                            + tilt.accelKmhS(true));
+            // GPS contradiction: launch showing but raw GPS
+            // speed ~0 twice -> expire well before timeout
+            SpeedFusion contra = new SpeedFusion();
+            for (int i = 0; i < 100; i++) contra.onImu(0f, 0.01f, false, 75);
+            for (int i = 0; i < 200; i++) contra.onImu(0.45f, 0.01f, false, 75);
+            ok(contra.launchKmh() > 2f,
+                    "v2.72 false launch rising: " + contra.launchKmh());
+            contra.onGps(0f, 8f, false, 75, 0f, 0.5f);
+            for (int i = 0; i < 100; i++) contra.onImu(0.45f, 0.01f, false, 75);
+            contra.onGps(0f, 8f, false, 75, 0f, 0.5f);
+            for (int i = 0; i < 150; i++) contra.onImu(0.45f, 0.01f, false, 75);
+            ok(contra.launchKmh() == 0f,
+                    "v2.72 GPS contradiction kills false launch");
+            // real launch raw GPS speed rising: not contradicted
+            SpeedFusion real = new SpeedFusion();
+            for (int i = 0; i < 100; i++) real.onImu(0f, 0.01f, false, 75);
+            for (int i = 0; i < 200; i++) real.onImu(1.2f, 0.01f, false, 75);
+            real.onGps(0f, 8f, false, 75, 0f, 9f);
+            for (int i = 0; i < 50; i++) real.onImu(1.2f, 0.01f, false, 75);
+            ok(real.launchKmh() > 3f,
+                    "v2.72 real launch survives GPS fixes: "
+                            + real.launchKmh());
+            // handover every launch: stop, launch again, seed
+            // from provisional instead of snapping to GPS
+            real.onGps(18f, 8f, true, 75, 8f, 18f);
+            ok(real.speedKmh() < 17f && real.speedKmh() > 8f,
+                    "v2.72 confirm blends: " + real.speedKmh());
+            real.onGps(0f, 8f, false, 75, 0f, 0f); // stopped
+            for (int i = 0; i < 100; i++) real.onImu(0f, 0.01f, false, 75);
+            for (int i = 0; i < 100; i++) real.onImu(1.2f, 0.01f, false, 75);
+            float preConfirm = real.launchKmh();
+            real.onGps(16f, 8f, true, 75, 8f, 16f);
+            ok(real.speedKmh() > preConfirm
+                    && real.speedKmh() < 15f,
+                    "v2.72 second launch blends too: " + preConfirm
+                            + "->" + real.speedKmh());
+            // display slew limit: 0 -> 30 target ramps, no jump;
+            // normal accel tracking unaffected
+            float disp = 0f, maxStep = 0f;
+            for (int i = 0; i < 120; i++) {
+                float nd = DashMath.displayStep(disp, 30f, 1f / 60f, 0.04f);
+                maxStep = Math.max(maxStep, nd - disp);
+                disp = nd;
+            }
+            ok(maxStep <= 20f / 60f + 0.001f,
+                    "v2.72 display rise rate capped: " + maxStep);
+            ok(disp > 28f, "v2.72 display reaches target: " + disp);
+            ok(DashMath.displayStep(0.4f, 0f, 1f / 60f, 0.04f) == 0f,
+                    "v2.72 display parked snap 0");
+            // brake spike rejection: 0.1 s negative spike while
+            // cruising must not read as braking; sustained does
+            SpeedFusion spike = new SpeedFusion();
+            spike.onGps(40f, 6f, true, 75, 0f);
+            for (int i = 0; i < 100; i++) spike.onImu(0f, 0.01f, true, 75);
+            for (int i = 0; i < 10; i++) spike.onImu(-2f, 0.01f, true, 75);
+            ok(spike.accelKmhS(true) > -3.5f,
+                    "v2.72 bump spike attenuated: "
+                            + spike.accelKmhS(true));
+            for (int i = 0; i < 60; i++) spike.onImu(-1.2f, 0.01f, true, 75);
+            ok(spike.accelKmhS(true) < -2.7f,
+                    "v2.72 sustained brake reads: "
+                            + spike.accelKmhS(true));
         }
         System.out.println("SpeedFusionTest OK (" + checks + " checks)");
     }

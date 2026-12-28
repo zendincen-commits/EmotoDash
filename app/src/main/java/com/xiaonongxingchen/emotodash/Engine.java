@@ -266,9 +266,14 @@ public class Engine implements LocationListener {
         // fixed 0.35 s layer on top of the spring lag).
         if (mr.moving && prevFixSpeedKmh >= 0 && prevFixSpeedMs != 0) {
             float dtFix = (now - prevFixSpeedMs) / 1000f;
-            gpsAccelKmhS = DashMath.accelStep(gpsAccelKmhS,
+            // v2.72: GPS-difference accel smoothed over ~1.2 s
+            // and clamped — fix-to-fix speed sawtooth otherwise
+            // injects fake decel spikes into the brake effect.
+            gpsAccelKmhS = DashMath.clamp(DashMath.accelStep(gpsAccelKmhS,
                     (float) prevFixSpeedKmh, (float) spd, dtFix,
-                    Sensitivity.accelTau(Prefs.speedSensitivity(app)));
+                    Math.max(1.2f,
+                            Sensitivity.accelTau(Prefs.speedSensitivity(app)))),
+                    -18f, 18f);
         } else if (!mr.moving) {
             gpsAccelKmhS = 0f;
         }
@@ -277,7 +282,8 @@ public class Engine implements LocationListener {
         // v2.18: GPS anchors the IMU-integrated speed + learns
         // axis scale/bias; persist calibration at most 1/min.
         fusion.onGps((float) spd, accuracyM, mr.moving,
-                Prefs.speedSensitivity(app), gpsAccelKmhS);
+                Prefs.speedSensitivity(app), gpsAccelKmhS,
+                (float) gpsSpd);
         if (now - lastImuCalSaveMs > 60000) {
             lastImuCalSaveMs = now;
             Prefs.setImuCal(app, fusion.scale(), fusion.biasKmhS());

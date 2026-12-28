@@ -52,6 +52,21 @@ public final class SpeedFusion {
     private float launchKmh;
     private float launchSustainSec;
     private float launchAgeSec;
+    // v2.72 false-launch guard: rider put the phone on the
+    // parked bike and speed crept to the 14 cap and stayed,
+    // with accel animation. A constant tilt/bias offset
+    // (new mount orientation vs bias learned in hand) reads
+    // as sustained forward accel >= threshold forever: the
+    // age reset every sample, bias learning was frozen
+    // (|a| >= 0.8), and stationary GPS fixes never
+    // contradicted it. Now an unconfirmed launch episode
+    // expires (timeout or GPS raw speed ~0 twice), decays
+    // to 0, and locks out while bias relearns the new rest
+    // orientation; a hard throttle (a >= 3.5) breaks lockout.
+    private float launchEpisodeSec;
+    private boolean launchLockout;
+    private float lockoutRestSec;
+    private int gpsContradictCount;
     public float launchKmh() { return launchKmh; }
 
     public float speedKmh() { return vKmh; }
@@ -95,37 +110,50 @@ public final class SpeedFusion {
         float a = scale * imuRawEma - biasKmhS;
         if (!moving) {
             // ZUPT: pin fused speed, relearn bias at rest.
-            // v2.54: but integrate a provisional launch speed
-            // for display when forward accel is sustained
-            // (throttle pull-away), capped so handling the
-            // phone / vibration can never fake real speed.
-            // v2.70: rider still saw 0 for a while + no accel
-            // animation. Causes: 2.0 km/h/s threshold is high
-            // for a gentle e-moto pull-away, 0.15 s sustain
-            // discarded the first integral, and bias learning
-            // below chased the launch accel itself. Now a
-            // lower threshold, shorter sustain, and the
-            // sustain integral is kept (candidate), so the
-            // digit starts moving ~0.08 s after throttle.
-            if (a >= 1.1f) {
-                launchSustainSec += Math.max(dt, 0.005f);
-                if (launchSustainSec >= 0.08f) {
+            // Provisional launch speed for display while GPS
+            // motion proof is pending (v2.54/v2.70), with the
+            // v2.72 false-launch expiry/lockout above.
+            gpsAnchored = false; // next launch seeds/blends again
+            float step = Math.max(dt, 0.005f);
+            if (launchLockout && a >= 3.5f) {
+                // real hard throttle breaks the lockout
+                launchLockout = false;
+                launchEpisodeSec = 0f;
+                gpsContradictCount = 0;
+            }
+            if (launchLockout) {
+                launchSustainSec = 0f;
+                launchKmh = Math.max(0f, launchKmh - 16f * dt);
+                // relearn bias for the new rest orientation
+                biasKmhS += 0.04f * (scale * imuRawEma - biasKmhS);
+                biasKmhS = DashMath.clamp(biasKmhS, -6f, 6f);
+                if (Math.abs(a) < 0.5f) {
+                    lockoutRestSec += step;
+                    if (lockoutRestSec >= 0.4f && launchKmh == 0f) {
+                        launchLockout = false;
+                        launchEpisodeSec = 0f;
+                        gpsContradictCount = 0;
+                    }
+                } else lockoutRestSec = 0f;
+            } else if (a >= 0.9f) {
+                launchSustainSec += step;
+                if (launchSustainSec >= 0.09f) {
                     launchKmh = DashMath.clamp(
-                            launchKmh + a * Math.max(dt, 0.005f)
+                            launchKmh + a * step
                                     + (launchKmh == 0f
                                        ? a * launchSustainSec * 0.5f
                                        : 0f),
                             0f, 14f);
                     launchAgeSec = 0f;
                 }
-            } else if (a >= 0.7f && launchKmh > 0f) {
+            } else if (a >= 0.45f && launchKmh > 0f) {
                 // gentle continued pull-away keeps integrating
                 launchKmh = DashMath.clamp(
                         launchKmh + a * dt, 0f, 14f);
                 launchAgeSec = 0f;
             } else {
                 launchSustainSec = 0f;
-                launchAgeSec += Math.max(dt, 0.005f);
+                launchAgeSec += step;
                 // unconfirmed: bleed back to steady 0
                 float decay = launchAgeSec > 1.2f ? 14f : 5f;
                 launchKmh = Math.max(0f, launchKmh - decay * dt);
@@ -133,35 +161,55 @@ public final class SpeedFusion {
                     launchKmh = Math.max(0f,
                             launchKmh + a * dt);
             }
+            if (!launchLockout && launchKmh > 0f) {
+                launchEpisodeSec += step;
+                if (launchEpisodeSec > 3.2f) {
+                    // GPS never confirmed: this was tilt/bias,
+                    // not a launch. Expire + lockout + relearn.
+                    launchLockout = true;
+                    lockoutRestSec = 0f;
+                }
+            } else if (launchKmh == 0f && !launchLockout) {
+                launchEpisodeSec = 0f;
+                gpsContradictCount = 0;
+            }
             vKmh = 0f;
-            // accel effect follows the launch too (was pinned 0
-            // until GPS proof, so particles answered late)
-            // v2.70: particles answer the throttle at once,
-            // not only after provisional speed passes 0.5.
-            float aTarget = a > 0.6f || launchKmh > 0.5f
+            // Accel animation only while a launch is actually
+            // integrating — a parked tilt offset alone (a > 0.6
+            // with launch still 0 / locked out) must not light
+            // the particles (v2.72 parked accel animation).
+            float aTarget = launchKmh > 0.05f && !launchLockout
                     ? DashMath.clamp(a, -25f, 25f) : 0f;
-            accelKmhS += DashMath.smoothAlpha(Math.max(dt, 0.005f), 0.08f)
+            accelKmhS += DashMath.smoothAlpha(step, 0.08f)
                     * (aTarget - accelKmhS);
-            // v2.70: only learn bias near rest. Learning
-            // during pull-away (0.02/sample at ~100 Hz)
-            // absorbed the launch accel into bias within
-            // ~0.5 s, cancelling the provisional speed.
-            if (Math.abs(a) < 0.8f) {
+            // v2.70: only learn bias near rest, or launch accel
+            // is absorbed into bias and cancels itself. (Lockout
+            // above relearns faster for a new rest orientation.)
+            if (!launchLockout && Math.abs(a) < 0.8f) {
                 biasKmhS += 0.02f * (scale * imuRawEma - biasKmhS);
                 biasKmhS = DashMath.clamp(biasKmhS, -6f, 6f);
             }
             return;
         }
         launchKmh = 0f; launchSustainSec = 0f; launchAgeSec = 0f;
+        launchEpisodeSec = 0f; launchLockout = false;
+        gpsContradictCount = 0;
         // v2.71: asymmetric deadband — braking/coast decel is
         // small on an e-moto and the old symmetric 0.45 erased
         // light-brake signal before the effect ever saw it
         // ("刹车时有时候触发不了"). Negative side keeps 0.18.
-        float deadband = a < 0f ? 0.18f : (poorGps ? 0.25f : 0.45f);
+        float deadband = a < 0f ? 0.25f : (poorGps ? 0.25f : 0.45f);
         if (Math.abs(a) < deadband) a = 0f; // vibration/tilt deadband
         a = DashMath.clamp(a, -25f, 25f);
         vKmh = DashMath.clamp(vKmh + a * dt, 0f, 220f);
         float aTau = Sensitivity.accelTau(speedSens) * 0.55f;
+        // v2.72: brake-side accel is smoothed harder. Road
+        // bumps / mount vibration throw short negative spikes
+        // that read as braking ("不刹车时有时候会触发减速动画");
+        // real braking is sustained, so a ~0.18 s tau on the
+        // negative side attenuates spikes while a real brake
+        // still lands well within a third of a second.
+        if (a < 0f) aTau = Math.max(aTau * 2.2f, 0.18f);
         accelKmhS += DashMath.smoothAlpha(Math.max(dt, 0.005f), aTau)
                 * (a - accelKmhS);
     }
@@ -172,14 +220,41 @@ public final class SpeedFusion {
      */
     public void onGps(float gpsKmh, float accuracyM, boolean moving,
                       int speedSens, float gpsAccel) {
+        onGps(gpsKmh, accuracyM, moving, speedSens, gpsAccel, gpsKmh);
+    }
+
+    /** rawGpsKmh: provider speed before MotionFilter gating
+     *  (NaN if unreported); used only to contradict a false
+     *  provisional launch while stationary. */
+    public void onGps(float gpsKmh, float accuracyM, boolean moving,
+                      int speedSens, float gpsAccel, float rawGpsKmh) {
         lastAccuracyM = accuracyM;
         gpsAccelKmhS = DashMath.clamp(
                 DashMath.finiteOr(gpsAccel, 0f), -45f, 45f);
         if (!moving) {
             vKmh = 0f;
+            gpsAnchored = false;
+            // v2.72 GPS contradiction: launch has been showing
+            // for a while but provider speed still reads ~0 —
+            // parked tilt/bias, not a launch. Two such fixes
+            // expire it into lockout/bias-relearn instead of
+            // sitting at the 14 cap. A real launch's raw speed
+            // rises, so it is never contradicted this way.
+            boolean rawStill = Float.isFinite(rawGpsKmh)
+                    ? rawGpsKmh < 2.5f : launchEpisodeSec > 2.5f;
+            if (launchKmh > 2f && launchEpisodeSec > 1.6f
+                    && rawStill && !launchLockout) {
+                if (++gpsContradictCount >= 2) {
+                    launchLockout = true;
+                    lockoutRestSec = 0f;
+                }
+            } else if (Float.isFinite(rawGpsKmh)
+                    && rawGpsKmh >= 4f) {
+                gpsContradictCount = 0;
+            }
             // v2.70: an unconfirmed GPS fix must not zero the
             // launch accel effect every second.
-            if (launchKmh <= 0f) accelKmhS = 0f;
+            if (launchKmh <= 0f || launchLockout) accelKmhS = 0f;
             return;
         }
         float gps = DashMath.clamp(DashMath.finiteOr(gpsKmh, 0f), 0f, 220f);
@@ -199,13 +274,32 @@ public final class SpeedFusion {
         // launch speed and blends (k<1) instead of snapping
         // 0 -> GPS speed in one frame; GPS latency means the
         // fix already trails the IMU estimate.
-        if (!gpsAnchored && launchKmh > 0.5f) {
-            vKmh = launchKmh;
-            err = gps - vKmh;
-            k = Math.max(k, 0.55f);
-        } else if (!gpsAnchored) k = 1f;
+        if (!gpsAnchored) {
+            // v2.72: seed from provisional launch (even 0) and
+            // blend — never snap 0 -> GPS speed in one frame
+            // ("等一会，然后直接从零直接到当前时速"). IMU
+            // integration + following fixes close the gap over
+            // the next second, display rate limit smooths rest.
+            // gpsAnchored is reset while stationary, so this
+            // seeding happens on EVERY launch, not just first.
+            if (launchKmh > 0.5f) {
+                vKmh = launchKmh;
+                err = gps - vKmh;
+                k = Math.abs(err) > 4f
+                        ? DashMath.clamp(k, 0.5f, 0.7f)
+                        : Math.max(k, 0.55f);
+            } else {
+                // No provisional launch (app opened mid-ride,
+                // or pre-display never fired): fusion takes GPS
+                // truth; the display slew limit ramps the
+                // shown number instead of jumping.
+                k = 1f;
+            }
+        }
         else if (Math.abs(err) > 25f) k = Math.max(k, 0.92f);
         launchKmh = 0f;
+        launchEpisodeSec = 0f; launchLockout = false;
+        gpsContradictCount = 0;
         gpsAnchored = true;
         vKmh = DashMath.clamp(vKmh + k * err, 0f, 220f);
         // Bias learning: fused speed persistently above GPS means
@@ -237,8 +331,13 @@ public final class SpeedFusion {
         // positive from before the brake) diluted/cancelled the
         // IMU decel — weight IMU higher on the negative side so
         // brake onset is not averaged away.
-        float w = accelKmhS < 0f ? 0.90f : 0.78f;
-        return DashMath.clamp(w * accelKmhS + (1f - w) * gpsAccelKmhS,
+        // v2.72: GPS-difference accel sawtooths between fixes
+        // (speed drops one fix, jumps the next); at 10% weight
+        // a -10 spike still added -1 fake decel in coast.
+        // Clamp its range and weight IMU 95% on brake side.
+        float w = accelKmhS < 0f ? 0.95f : 0.82f;
+        float g = DashMath.clamp(gpsAccelKmhS, -18f, 18f);
+        return DashMath.clamp(w * accelKmhS + (1f - w) * g,
                 -45f, 45f);
     }
 
@@ -267,10 +366,16 @@ public final class SpeedFusion {
                                     int brakeSens) {
         float decel = -DashMath.finiteOr(accelKmhS, 0f);
         float thr = Sensitivity.brakeThreshold(brakeSens);
-        if (speedKmh < 2f || decel <= thr) return 0f;
+        if (speedKmh < 3f || decel <= thr) return 0f;
         float full = Math.max(thr + 1f, Sensitivity.brakeFull(brakeSens));
         float f = DashMath.clamp((decel - thr) / (full - thr), 0f, 1f);
-        return DashMath.clamp(0.22f + 0.78f * (float) Math.sqrt(f), 0f, 1f);
+        // v2.72: low floor + gentler toe. v2.71's 0.22 floor
+        // made any threshold crossing (coast, noise) clearly
+        // red and flattened the slider's effect; now just
+        // past threshold is faint, light brake is clear,
+        // and moving the slider visibly moves the result.
+        return DashMath.clamp(0.08f + 0.92f * (float) Math.pow(f, 0.7),
+                0f, 1f);
     }
 
     /** Acceleration-effect strength 0..1, same e-moto scale:
@@ -287,7 +392,8 @@ public final class SpeedFusion {
         if (a <= thr) return 0f;
         float full = Math.max(thr + 1f, Sensitivity.accelFull(accelSens));
         float f = DashMath.clamp((a - thr) / (full - thr), 0f, 1f);
-        return DashMath.clamp(0.15f + 0.85f * (float) Math.sqrt(f), 0f, 1f);
+        return DashMath.clamp(0.10f + 0.90f * (float) Math.pow(f, 0.7),
+                0f, 1f);
     }
 
     // ---------- digit anti-flicker ----------
